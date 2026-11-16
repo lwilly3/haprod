@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from ...core import jobs, system
 from ..animations import kit
 from ..youtube import service as youtube
-from . import (asset_tasks, assets, autoderush, cleanup, derush, free_audio, kit_adapt, library, migrate, montage, publish, render, roast, runtime, script, rush_search, sound_ideas, sound_place,
+from . import (asset_tasks, assets, autoderush, cleanup, derush, free_audio, kit_adapt, library, migrate, montage, publish, quality, render, roast, runtime, script, rush_search, sound_ideas, sound_place,
                service, storyboard, storyboard_chat, thumbs, timeline, transitions)
 from . import beat_anim
 
@@ -1033,6 +1033,29 @@ def search_rushes(pid: str, q: str):
         return rush_search.search(service.load(pid), q)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+
+@router.get("/{pid}/montage/quality")
+def quality_report(pid: str):
+    """Le contrôle qualité du montage : passages lointains, voix faible, silences."""
+    _check(pid)
+    project = service.load(pid)
+    return quality.report(project, project["jobs"].get("quality"))
+
+
+@router.post("/{pid}/montage/quality")
+def quality_analyze(pid: str):
+    """Fait regarder et écouter la vidéo source (une fois : le rapport suit ensuite les coupes tout seul)."""
+    _check(pid)
+    if not montage._source(service.load(pid)):
+        raise HTTPException(409, "pas de vidéo source")
+    try:
+        job = service.requeue(f"{pid}-quality", quality.KIND, {"project": pid}, {})
+    except ValueError as e:
+        raise HTTPException(409, "le contrôle est déjà en cours") from e
+    with service.editing(pid) as p:
+        p["jobs"]["quality"] = job.id
+    return quality.report(service.load(pid), job.id)
 
 
 @router.get("/{pid}/montage/find")

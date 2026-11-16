@@ -25,6 +25,7 @@ import MonteurChat from "./montage/MonteurChat.vue";
 import TaskQueue from "./montage/TaskQueue.vue";
 import { addMedia, bladeAroll, bladeItem, frameStep, insertAroll, isVideo, pauseMotion, remove, unpauseMotion, type Shift } from "./montage/ops";
 import Preview from "./montage/Preview.vue";
+import QualityCheck from "./montage/QualityCheck.vue";
 import StylePicker from "./montage/StylePicker.vue";
 import Timeline from "./montage/Timeline.vue";
 import { clipStarts, fxSpan, isImage, needsAnim, spanOf, tcd, trackLabel, TYPE_COLOR, type AnimState, type Beat, type AvailableMedia, type Broll, type MediaTab, type MontageTask, type Motion, type Selection, type Shot, type Timeline as TL, type Track } from "./montage/types";
@@ -428,6 +429,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <MediaPicker v-model="edgeTab" :available="M.available.value" :t="t" :place="edge"
             @insert="(m: AvailableMedia) => insertClip(m, edge === 'start' ? 0 : M.total.value)" />
           <FindSaid :pid="project.id" @seek="seek" />
+          <QualityCheck :pid="project.id" @seek="seek" />
           <button v-if="toAnimate.length" class="btn sm" :disabled="M.busy.value" :title="tr('editing.storyboard.createAllTitle')"
             @click="createAnimations(toAnimate.map((b) => b.id))">
             {{ tr("editing.storyboard.createAll", toAnimate.length) }}
