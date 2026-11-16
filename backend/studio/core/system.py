@@ -44,6 +44,27 @@ def has_filter(name: str) -> bool:
 
 
 @functools.cache
+def _ffmpeg_major() -> int | None:
+    """Le numero majeur de ffmpeg (None : build sans numero, pris sur la branche de developpement)."""
+    out = subprocess.run([tool("ffmpeg"), "-hide_banner", "-version"], capture_output=True, text=True).stdout
+    words = out.split()
+    version = words[2] if len(words) > 2 else ""
+    digits = version.lstrip("n").split(".")[0]
+    return int(digits) if digits.isdigit() else None
+
+
+def filter_script(script: Path) -> list[str]:
+    """
+    Le graphe de filtres lu dans un fichier. ffmpeg 8 a retire -filter_complex_script ; depuis ffmpeg 7,
+    « -/option fichier » lit la valeur de n'importe quelle option dans un fichier.
+    """
+    major = _ffmpeg_major()
+    if major is not None and major < 7:
+        return ["-filter_complex_script", str(script)]
+    return ["-/filter_complex", str(script)]
+
+
+@functools.cache
 def _videotoolbox() -> bool:
     """L'encodeur matériel des Mac (STUDIO_ENCODER=x264 pour garder libx264)."""
     if not MAC or os.environ.get("STUDIO_ENCODER", "auto") == "x264":

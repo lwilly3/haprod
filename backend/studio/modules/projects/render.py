@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Callable
 
 from ...core import jobs
-from ...core.system import h264, need_drawtext, tool
+from ...core.system import filter_script, h264, need_drawtext, tool
 from ...core.tasks import TaskContext
 from . import media, montage, service
 
@@ -414,7 +414,7 @@ def segment_args(p: dict, seg: dict, dest: Path) -> list[str]:
                       f"[aa][ab]acrossfade=ns={samples}:c1=tri:c2=tri,{sound}[a]"]
     script = dest.with_suffix(".txt")
     script.write_text(";\n".join(graph), encoding="utf-8")
-    return args + ["-filter_complex_script", str(script), "-map", "[v]", "-map", "[a]", "-frames:v", str(n),
+    return args + filter_script(script) + ["-map", "[v]", "-map", "[a]", "-frames:v", str(n),
                    *h264(12, "veryfast"), "-pix_fmt", "yuv420p",
                    "-c:a", "pcm_s16le", str(dest)]
 
@@ -583,7 +583,7 @@ def chunk_args(p: dict, aroll: Path, span: tuple[int, int], dest: Path, script: 
         video = f"[w{n}]"
     graph.append(f"{video}format=yuv420p[vout]")
     script.write_text(";\n".join(graph), encoding="utf-8")
-    return args + ["-filter_complex_script", str(script), "-map", "[vout]", "-frames:v", str(frames), "-r", rate,
+    return args + filter_script(script) + ["-map", "[vout]", "-frames:v", str(frames), "-r", rate,
                    *h264(18, "medium"), "-pix_fmt", "yuv420p", str(dest)]
 
 
@@ -617,7 +617,7 @@ def mix_args(p: dict, aroll: Path, dest: Path, script: Path) -> list[str]:
         graph.append("[0:a]anull[aout]")
     script.write_text(";\n".join(graph), encoding="utf-8")
     # en flottant : ce qui dépasse 0 dB n'est écrêté qu'à l'encodage final
-    return args + ["-filter_complex_script", str(script), "-map", "[aout]", "-c:a", "pcm_f32le",
+    return args + filter_script(script) + ["-map", "[aout]", "-c:a", "pcm_f32le",
                    "-ar", str(AUDIO_RATE), str(dest)]
 
 
