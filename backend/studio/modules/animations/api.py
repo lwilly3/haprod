@@ -199,6 +199,23 @@ def update_captions(job_id: str, req: CaptionsRequest):
     return service.detail(job)
 
 
+class CaptionGroupChanges(BaseModel):
+    text: str | None = None
+    emoji: str | None = None
+    keys: list[int] | None = None
+
+
+@router.put("/jobs/{job_id}/captions/groups/{index}")
+def update_caption_group(job_id: str, index: int, req: CaptionGroupChanges):
+    """Correction a la main d'un groupe de sous-titres (texte, emoji, mots cles)."""
+    job = _idle(job_id)
+    try:
+        service.edit_caption_group(job, index, req.text, req.emoji, req.keys)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return service.detail(job)
+
+
 @router.post("/jobs/{job_id}/render")
 def render(job_id: str):
     """Rendu final en MP4 (video + slides + sous-titres)."""

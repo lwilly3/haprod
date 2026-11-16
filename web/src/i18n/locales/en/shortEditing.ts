@@ -45,7 +45,17 @@ export default {
   hintBusy: "Daryl is preparing the edit…",
   hintNone: "No slides: Daryl only adds one when a section calls for it. Ask for one in the chat.",
   captions: "Captions",
-  captionsHint: "Keywords, emojis, fixes: ask for them in the chat.",
+  captionsHint: "Click a caption on the timeline to fix it. You can also ask for keywords and emojis in the chat.",
+  caption: {
+    header: "Caption · {tc}",
+    textTitle: "The text shown: fix it, Enter to confirm. Same number of words: each keeps its timing",
+    emoji: "Emoji",
+    emojiTitle: "The emoji shown with this caption (empty: none)",
+    keyTitle: "Keyword: highlighted on screen",
+    pickTitle: "Fix this caption",
+    hint: "Click a word to make it a keyword.",
+    deleteConfirm: "Delete the caption “{text}”?",
+  },
   noCaptions: "No captions for this edit.",
   captionStyles: {
     pop: "Pop",

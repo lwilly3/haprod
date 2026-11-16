@@ -58,6 +58,7 @@ watch(() => short.value?.project, (id, old) => {
   if (id === old) return;
   montage.value = null;
   selectedId.value = null;
+  groupSel.value = null;
   t.value = 0;
   playing.value = false;
   loadMontage().catch(() => {});
@@ -207,6 +208,37 @@ watch(() => montage.value?.captions?.url, async (url) => {
   }
 }, { immediate: true });
 
+// --- correction à la main d'un groupe de sous-titres, choisi sur la timeline
+const groupSel = ref<number | null>(null);
+const group = computed<CaptionGroup | null>(() => (groupSel.value == null ? null : groups.value[groupSel.value] ?? null));
+const groupText = computed(() => group.value?.words.map((w) => w.text).join(" ") ?? "");
+function pickGroup(i: number) {
+  const g = groups.value[i];
+  if (!g) return;
+  playing.value = false;
+  groupSel.value = i;
+  // au milieu du groupe : tous ses mots sont à l'écran
+  const a = g.words[0]?.start ?? 0, b = g.words.at(-1)?.end ?? a;
+  t.value = Math.min(a + (b - a) * 0.6, Math.max(a, b - 0.02));
+}
+const patchGroup = (changes: { text?: string; emoji?: string; keys?: number[] }) =>
+  groupSel.value != null && call(`/captions/groups/${groupSel.value}`, "PUT", changes);
+function setGroupText(text: string) {
+  if (text.trim() === groupText.value) return;
+  if (!text.trim()) return removeGroup();
+  patchGroup({ text });
+}
+function toggleKey(i: number) {
+  const g = group.value;
+  if (g) patchGroup({ keys: g.words.flatMap((w, k) => ((k === i ? !w.key : w.key) ? [k] : [])) });
+}
+function removeGroup() {
+  if (group.value && confirm(tr("shortEditing.caption.deleteConfirm", { text: groupText.value }))) {
+    patchGroup({ text: "" });
+    groupSel.value = null;
+  }
+}
+
 // --- rendu final
 async function startRender() {
   await call("/render", "POST");
@@ -351,7 +383,25 @@ function seekAt(e: MouseEvent) {
                 <template v-if="montage.captions">
                   <Seg v-model="captionStyle" :options="STYLE_OPTIONS" size="sm" />
                   <Seg v-model="captionPosition" :options="POSITION_OPTIONS" size="sm" />
-                  <span class="hint">{{ tr("shortEditing.captionsHint") }}</span>
+                  <template v-if="group">
+                    <span class="sel-label">{{ tr("shortEditing.caption.header", { tc: mss(group.words[0]?.start ?? 0) }) }}</span>
+                    <div class="cap-row">
+                      <input :key="`t${groupSel}${groupText}`" class="input cap-text" :value="groupText" :title="tr('shortEditing.caption.textTitle')"
+                        @change="setGroupText(($event.target as HTMLInputElement).value)" @keydown.enter="($event.target as HTMLInputElement).blur()">
+                      <input :key="`e${groupSel}${group.emoji}`" class="input cap-emoji" :value="group.emoji" maxlength="8"
+                        :placeholder="tr('shortEditing.caption.emoji')" :title="tr('shortEditing.caption.emojiTitle')"
+                        @change="patchGroup({ emoji: ($event.target as HTMLInputElement).value })" @keydown.enter="($event.target as HTMLInputElement).blur()">
+                    </div>
+                    <div class="row">
+                      <button v-for="(w, i) in group.words" :key="i" type="button" class="word" :class="{ key: w.key }"
+                        :title="tr('shortEditing.caption.keyTitle')" @click="toggleKey(i)">{{ w.text }}</button>
+                    </div>
+                    <div class="row">
+                      <span class="hint">{{ tr("shortEditing.caption.hint") }}</span>
+                      <button class="link-btn" @click="removeGroup">{{ tr("common.delete") }}</button>
+                    </div>
+                  </template>
+                  <span v-else class="hint">{{ tr("shortEditing.captionsHint") }}</span>
                 </template>
                 <span v-else class="hint">{{ tr("shortEditing.noCaptions") }}</span>
               </div>
@@ -395,7 +445,8 @@ function seekAt(e: MouseEvent) {
               </div>
               <span class="lane">{{ tr("shortEditing.lanes.captions") }}</span>
               <div class="track subs" @click="seekAt">
-                <div v-for="(g, i) in groups" :key="i" class="sub" :class="{ on: i === curGroup }"
+                <div v-for="(g, i) in groups" :key="i" class="sub" :class="{ on: i === curGroup, sel: i === groupSel }"
+                  :title="tr('shortEditing.caption.pickTitle')" @click.stop="pickGroup(i)"
                   :style="{ left: P(g.words[0]?.start ?? 0), width: P((g.words.at(-1)?.end ?? 0) - (g.words[0]?.start ?? 0)) }">
                   {{ g.emoji }}{{ g.words.map((w) => w.text).join(" ") }}
                 </div>
@@ -504,5 +555,15 @@ function seekAt(e: MouseEvent) {
   color: var(--ink-2); padding: 0 4px; display: flex; align-items: center; overflow: hidden; white-space: nowrap;
 }
 .sub.on { background: var(--red-bg); }
+.sub { cursor: pointer; }
+.sub.sel { outline: 2px solid var(--ink); outline-offset: -2px; z-index: 1; }
+.cap-row { display: flex; gap: 8px; }
+.cap-text { flex: 1; min-width: 0; }
+.section .input.cap-emoji { width: 64px; text-align: center; padding: 0 4px; }
+.word {
+  height: 28px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 14px; background: #fff;
+  font-size: 12.5px; cursor: pointer; color: var(--ink-2);
+}
+.word.key { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .head { position: absolute; top: 16px; bottom: 0; width: 2px; margin-left: -1px; background: var(--red); pointer-events: none; }
 </style>

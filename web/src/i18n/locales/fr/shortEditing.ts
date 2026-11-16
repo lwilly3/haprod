@@ -45,7 +45,17 @@ export default {
   hintBusy: "Daryl prépare le montage…",
   hintNone: "Pas de slide : Daryl n’en ajoute que si un passage le justifie. Demande-en une dans le chat.",
   captions: "Sous-titres",
-  captionsHint: "Mots clés, emojis, corrections : demande-les dans le chat.",
+  captionsHint: "Clique un sous-titre sur la timeline pour le corriger. Tu peux aussi demander mots clés et emojis dans le chat.",
+  caption: {
+    header: "Sous-titre · {tc}",
+    textTitle: "Le texte affiché : corrige-le, Entrée pour valider. Même nombre de mots : chacun garde son instant",
+    emoji: "Emoji",
+    emojiTitle: "L’emoji affiché avec ce sous-titre (vide : aucun)",
+    keyTitle: "Mot clé : mis en valeur à l’écran",
+    pickTitle: "Corriger ce sous-titre",
+    hint: "Clique un mot pour en faire un mot clé.",
+    deleteConfirm: "Supprimer le sous-titre « {text} » ?",
+  },
   noCaptions: "Pas de sous-titres pour ce montage.",
   captionStyles: {
     pop: "Pop",

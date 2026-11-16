@@ -486,6 +486,46 @@ def set_captions(job: jobs.Job, style: str | None, position: str | None) -> None
     (directory / captions.JSON_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+def edit_caption_group(job: jobs.Job, index: int, text: str | None, emoji: str | None, keys: list[int] | None) -> None:
+    """
+    Corrige a la main un groupe de sous-titres : son texte, son emoji, ses mots cles (`keys` : leurs rangs).
+    Autant de mots qu'avant : chacun garde son instant. Sinon ils se partagent la duree du groupe, au prorata
+    de leur longueur. Un texte vide retire le groupe.
+    """
+    directory = project_dir(job)
+    data = captions.load(directory)
+    if data is None:
+        raise ValueError("ce projet n'a pas de sous-titres")
+    groups = data["groups"]
+    if not 0 <= index < len(groups) or not isinstance(groups[index], dict) or not groups[index].get("words"):
+        raise ValueError("sous-titre inconnu")
+    group = groups[index]
+    old = group["words"]
+    if text is not None:
+        texts = text.split()
+        if not texts:
+            groups.pop(index)
+        elif len(texts) == len(old):
+            group["words"] = [{**w, "text": t} for w, t in zip(old, texts)]
+        else:
+            start, end = float(old[0]["start"]), float(old[-1]["end"])
+            total = sum(len(t) for t in texts)
+            words, at = [], start
+            for t in texts:
+                until = at + (end - start) * len(t) / total
+                words.append({"text": t, "start": round(at, 3), "end": round(until, 3), "key": False})
+                at = until
+            words[-1]["end"] = round(end, 3)
+            group["words"] = words
+    if text is None or text.split():
+        if keys is not None:
+            group["words"] = [{**w, "key": i in keys} for i, w in enumerate(group["words"])]
+        if emoji is not None:
+            group["emoji"] = emoji.strip()
+    snapshot(directory)
+    (directory / captions.JSON_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
 def last_render(job: jobs.Job) -> jobs.Job | None:
     found = [j for j in jobs.list_jobs(MODULE) if j.kind == RENDER_KIND and j.payload["project"] == job.id]
     return found[-1] if found else None
