@@ -4,6 +4,9 @@
  * recherche. On écoute ou regarde l'élément choisi avant de le poser au-dessus de l'A-roll, ou (vidéo) de l'insérer
  * dans l'A-roll. On peut aussi le glisser sur la timeline : la popup s'efface le temps du glisser.
  * ↑ ↓ choisissent, Entrée pose au curseur, Échap ferme.
+ *
+ * Avec `place` (intro / outro) : on ne propose que les vidéos, et celle qu'on choisit entre dans l'A-roll, tout au
+ * début ou tout à la fin.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -12,7 +15,7 @@ import { duration as fmtDur } from "../../../lib/format";
 import { isVideo, MEDIA_DRAG } from "./ops";
 import { tcd, type AvailableMedia, type MediaTab } from "./types";
 
-const props = defineProps<{ available: AvailableMedia[]; t: number }>();
+const props = defineProps<{ available: AvailableMedia[]; t: number; place?: "start" | "end" }>();
 const emit = defineEmits<{ add: [AvailableMedia]; insert: [AvailableMedia] }>();
 const tab = defineModel<MediaTab | null>({ required: true });
 const { t: tr } = useI18n();
@@ -23,14 +26,17 @@ const dragging = ref(false);
 const search = ref<HTMLInputElement | null>(null);
 const listEl = ref<HTMLElement | null>(null);
 
+// intro / outro : seules les vidéos peuvent entrer dans l'A-roll
+const pool = computed(() => (props.place ? props.available.filter(isVideo) : props.available));
 const TABS = computed(() => {
-  const n = (c: MediaTab) => props.available.filter((m) => c === "all" || m.category === c).length;
+  const n = (c: MediaTab) => pool.value.filter((m) => c === "all" || m.category === c).length;
   return ([["all", "tabAll"], ["rush", "tabRush"], ["broll", "tabBroll"], ["sfx", "tabSfx"], ["musique", "tabMusic"]] as const)
+    .filter(([k]) => !props.place || (k !== "sfx" && k !== "musique"))
     .map(([k, label]) => [k, `${tr(`editing.picker.${label}`)} · ${n(k)}`] as const);
 });
 const list = computed(() => {
   const words = query.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return props.available.filter((m) => (tab.value === "all" || m.category === tab.value)
+  return pool.value.filter((m) => (tab.value === "all" || m.category === tab.value)
     && words.every((w) => `${m.name} ${m.description ?? ""}`.toLowerCase().includes(w)));
 });
 const shown = computed(() => list.value.slice(0, 300));
@@ -49,7 +55,11 @@ watch(tab, (v, old) => {
 watch(list, (l) => { if (!current.value || !l.includes(current.value)) current.value = l[0] ?? null; }, { immediate: true });
 
 function close() { tab.value = null; }
-function add(m: AvailableMedia) { emit("add", m); close(); }
+function add(m: AvailableMedia) {
+  if (props.place) emit("insert", m);
+  else emit("add", m);
+  close();
+}
 function insert(m: AvailableMedia) { emit("insert", m); close(); }
 
 function move(d: number) {
@@ -93,7 +103,7 @@ const label = (c: AvailableMedia["category"]) => tr(`editing.picker.${{ rush: "t
       <div class="backdrop" :class="{ dragging }" @click="close" />
       <div class="picker" :class="{ dragging }" role="dialog">
         <div class="head">
-          <span class="eyebrow">{{ tr("editing.picker.title", { tc: tcd(t) }) }}</span>
+          <span class="eyebrow">{{ place ? tr(`editing.picker.${place}Title`) : tr("editing.picker.title", { tc: tcd(t) }) }}</span>
           <span class="spacer" />
           <button class="x-btn" :title="tr('common.close')" @click="close">×</button>
         </div>
@@ -101,7 +111,7 @@ const label = (c: AvailableMedia["category"]) => tr(`editing.picker.${{ rush: "t
         <Seg v-model="tab" :options="TABS" size="sm" />
         <div class="body">
           <div ref="listEl" class="list">
-            <div v-for="m in shown" :key="m.src" class="m" :class="{ on: m === current }" draggable="true" :title="m.src"
+            <div v-for="m in shown" :key="m.src" class="m" :class="{ on: m === current }" :draggable="!place" :title="m.src"
               @click="current = m" @dblclick="add(m)" @dragstart="dragStart($event, m)" @dragend="dragEnd">
               <span class="n">{{ m.name }}</span>
               <span class="mono d">{{ m.duration ? fmtDur(m.duration) : "" }}</span>
@@ -118,14 +128,14 @@ const label = (c: AvailableMedia["category"]) => tr(`editing.picker.${{ rush: "t
               <span class="mono sub">{{ [label(current.category), current.where, current.duration ? fmtDur(current.duration) : ""].filter(Boolean).join(" · ") }}</span>
               <p v-if="current.description" class="desc">{{ current.description }}</p>
               <div class="row">
-                <button class="btn sm" @click="add(current)">{{ tr("editing.picker.add") }}</button>
-                <button v-if="isVideo(current)" class="btn sm" :title="tr('editing.inspector.insertArollTitle', { tc: tcd(t) })"
+                <button class="btn sm" @click="add(current)">{{ place ? tr(`editing.picker.${place}Add`) : tr("editing.picker.add") }}</button>
+                <button v-if="!place && isVideo(current)" class="btn sm" :title="tr('editing.inspector.insertArollTitle', { tc: tcd(t) })"
                   @click="insert(current)">{{ tr("editing.inspector.insertAroll") }}</button>
               </div>
             </template>
           </div>
         </div>
-        <p class="hint">{{ tr("editing.picker.hint") }}</p>
+        <p class="hint">{{ place ? tr(`editing.picker.${place}Hint`) : tr("editing.picker.hint") }}</p>
       </div>
     </template>
   </Teleport>

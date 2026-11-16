@@ -11,6 +11,10 @@ export default {
   exportedWithIssues: "Exporté avec {n} réserve : {list} | Exporté avec {n} réserves : {list}",
   exported: "{name} exporté dans le dossier du projet",
   toolbar: {
+    intro: "⇤ Intro",
+    introTitle: "Insérer une vidéo d’intro tout au début (la suite est décalée d’autant)",
+    outro: "Outro ⇥",
+    outroTitle: "Insérer une vidéo d’outro tout à la fin",
     select: "↖ Sélection",
     selectTitle: "Sélection (A)",
     blade: "✂ Lame",
@@ -135,6 +139,12 @@ export default {
     motionHint: "Motion design : sélectionne un passage (glisse sur la timeline) et demande-le à Daryl.",
   },
   picker: {
+    startTitle: "Intro · au tout début de la vidéo",
+    endTitle: "Outro · à la toute fin de la vidéo",
+    startAdd: "Mettre en intro",
+    endAdd: "Mettre en outro",
+    startHint: "↑ ↓ pour choisir, Entrée ou double-clic pour l’insérer au début de l’A-roll : tout le montage est décalé de sa durée. Ctrl+Z l’annule.",
+    endHint: "↑ ↓ pour choisir, Entrée ou double-clic pour l’ajouter à la fin de l’A-roll. Ctrl+Z l’annule.",
     title: "Médias · au curseur {tc}",
     search: "Chercher dans les rushes, le projet et la bibliothèque…",
     tabAll: "Tout",

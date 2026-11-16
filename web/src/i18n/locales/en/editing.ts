@@ -11,6 +11,10 @@ export default {
   exportedWithIssues: "Exported with {n} warning: {list} | Exported with {n} warnings: {list}",
   exported: "{name} exported to the project folder",
   toolbar: {
+    intro: "⇤ Intro",
+    introTitle: "Insert an intro video at the very start (everything after moves along)",
+    outro: "Outro ⇥",
+    outroTitle: "Insert an outro video at the very end",
     select: "↖ Select",
     selectTitle: "Select (A)",
     blade: "✂ Blade",
@@ -135,6 +139,12 @@ export default {
     motionHint: "Motion design: select a section (drag on the timeline) and ask Daryl for it.",
   },
   picker: {
+    startTitle: "Intro · at the very start of the video",
+    endTitle: "Outro · at the very end of the video",
+    startAdd: "Use as intro",
+    endAdd: "Use as outro",
+    startHint: "↑ ↓ to choose, Enter or double-click to insert it at the start of the A-roll: the whole edit moves along by its length. Ctrl+Z undoes it.",
+    endHint: "↑ ↓ to choose, Enter or double-click to add it at the end of the A-roll. Ctrl+Z undoes it.",
     title: "Media · at playhead {tc}",
     search: "Search rushes, the project and the library…",
     tabAll: "All",

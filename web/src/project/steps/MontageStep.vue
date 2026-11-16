@@ -20,13 +20,14 @@ import type { ImageTab } from "./montage/BeatImageModal.vue";
 import FindSaid from "./montage/FindSaid.vue";
 import ImageSearchQueue from "./montage/ImageSearchQueue.vue";
 import Inspector from "./montage/Inspector.vue";
+import MediaPicker from "./montage/MediaPicker.vue";
 import MonteurChat from "./montage/MonteurChat.vue";
 import TaskQueue from "./montage/TaskQueue.vue";
 import { addMedia, bladeAroll, bladeItem, frameStep, insertAroll, isVideo, pauseMotion, remove, unpauseMotion, type Shift } from "./montage/ops";
 import Preview from "./montage/Preview.vue";
 import StylePicker from "./montage/StylePicker.vue";
 import Timeline from "./montage/Timeline.vue";
-import { clipStarts, fxSpan, isImage, needsAnim, spanOf, tcd, trackLabel, TYPE_COLOR, type AnimState, type Beat, type AvailableMedia, type Broll, type MontageTask, type Motion, type Selection, type Shot, type Timeline as TL, type Track } from "./montage/types";
+import { clipStarts, fxSpan, isImage, needsAnim, spanOf, tcd, trackLabel, TYPE_COLOR, type AnimState, type Beat, type AvailableMedia, type Broll, type MediaTab, type MontageTask, type Motion, type Selection, type Shot, type Timeline as TL, type Track } from "./montage/types";
 import { useMontage } from "./montage/useMontage";
 import { useStoryboard } from "./montage/useStoryboard";
 
@@ -94,6 +95,15 @@ async function insertClip(m: AvailableMedia, at: number) {
   toast(tr("editing.inserted", { name: m.name, tc: tcd(from) }));
   await M.flush();
   await SB.load();
+}
+
+// --- intro / outro : une vidéo choisie dans les médias, insérée tout au début ou tout à la fin de l'A-roll
+const edgeTab = ref<MediaTab | null>(null);
+const edge = ref<"start" | "end">("start");
+function pickEdge(where: "start" | "end") {
+  edge.value = where;
+  edgeTab.value = "all";
+  M.loadAvailable();
 }
 
 /**
@@ -411,6 +421,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
             <button :title="tr('editing.toolbar.fitTitle')" @click="timeline?.fit()">{{ tr("editing.toolbar.fit") }}</button>
             <button :title="tr('editing.toolbar.zoomIn')" @click="timeline?.zoomBy(1.5)">+</button>
           </div>
+          <div class="tools">
+            <button :title="tr('editing.toolbar.introTitle')" @click="pickEdge('start')">{{ tr("editing.toolbar.intro") }}</button>
+            <button :title="tr('editing.toolbar.outroTitle')" @click="pickEdge('end')">{{ tr("editing.toolbar.outro") }}</button>
+          </div>
+          <MediaPicker v-model="edgeTab" :available="M.available.value" :t="t" :place="edge"
+            @insert="(m: AvailableMedia) => insertClip(m, edge === 'start' ? 0 : M.total.value)" />
           <FindSaid :pid="project.id" @seek="seek" />
           <button v-if="toAnimate.length" class="btn sm" :disabled="M.busy.value" :title="tr('editing.storyboard.createAllTitle')"
             @click="createAnimations(toAnimate.map((b) => b.id))">
