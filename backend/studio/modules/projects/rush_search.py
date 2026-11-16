@@ -164,7 +164,9 @@ def _said(project: dict, query: str) -> list[dict]:
         for seg in segments or []:
             words = _plain(seg.text).split()
             if all(any(w.startswith(q) for w in words) for q in wanted):
-                hits.append({"kind": "said", "rush": rush["id"], "name": rush["name"], "t": round(seg.start, 2),
+                # l'instant du premier mot cherché, pas le début de la phrase : le curseur tombe sur le mot
+                first = next((w.start for w in seg.words if _plain(w.text).strip().startswith(wanted[0])), seg.start)
+                hits.append({"kind": "said", "rush": rush["id"], "name": rush["name"], "t": round(first, 2),
                              "text": seg.text.strip()[:160], "score": 1.0})
     return hits
 

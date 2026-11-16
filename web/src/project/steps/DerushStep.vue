@@ -208,8 +208,10 @@ function applyAuto(cuts: AutoCut[]) {
 
 /** Va au passage trouvé par la recherche ; coupé du dérush, il n'est plus sur la timeline : on le dit. */
 function seekFound(rush: string, at: number) {
-  if (timeOf(flat.value, rush, at) == null) return toast(t("derush.search.cut"));
-  seekRush(rush, at);
+  const to = timeOf(flat.value, rush, at);
+  if (to == null) return toast(t("derush.search.cut"));
+  // pile sur le passage, sans lancer la lecture : c'est là qu'on veut poser le curseur pour couper
+  player.seek(Math.max(0, to));
 }
 
 /** Écoute un passage d'un rush : un peu avant, pour entendre ce qui précède la coupe. */
