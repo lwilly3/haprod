@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from ...core import claude, jobs
+from ...core import agent, claude, codex, jobs
 from ..transcript import service as transcript
 from . import service
 
@@ -33,8 +33,8 @@ def _idle(job_id: str) -> jobs.Job:
 @router.get("/info")
 def info():
     """Qui paie : le compte connecte dans Claude Code, et une eventuelle cle API qui serait ignoree."""
-    return {"auth": claude.auth_status(),
-            "api_key_in_env": any(os.environ.get(k) for k in claude.API_ENV)}
+    keys = codex.API_ENV if agent.provider() == "codex" else claude.API_ENV
+    return {"auth": agent.auth_status(), "api_key_in_env": any(os.environ.get(k) for k in keys)}
 
 
 @router.get("/transcripts")

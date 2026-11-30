@@ -6,7 +6,7 @@ import re
 import time
 from pathlib import Path
 
-from ...core import claude, jobs
+from ...core import agent, jobs
 from ...core.tasks import Task, TaskContext
 from ..projects import media
 from ..settings.service import claude_model
@@ -39,6 +39,7 @@ def chat(ctx: TaskContext) -> None:
     while messages and messages[-1]["role"] == "assistant":
         messages.pop()
     directory = service.project_dir(job)
+    state["session_id"] = agent.resumable(state.get("session_id"))
     # pas encore de session (premier tour, ou premier tour annule avant de demarrer)
     prompt = service.turn_prompt(job, first=not state.get("session_id"))
 
@@ -54,8 +55,8 @@ def chat(ctx: TaskContext) -> None:
 
     settings = {**service.DEFAULT_SETTINGS, **state.get("settings", {})}
     has_captions = (directory / captions.JSON_FILE).is_file()
-    events = claude.stream(prompt, directory, service.system_prompt(settings, has_captions),
-                           state.get("session_id"), ctx.payload.get("model") or claude_model("heavy"), ctx.check_cancel)
+    events = agent.stream(prompt, directory, service.system_prompt(settings, has_captions),
+                           state.get("session_id"), agent.own_model(ctx.payload.get("model")) or claude_model("heavy"), ctx.check_cancel)
     status = "thinking"
     # l'outil en cours : son nom et son entree JSON, qui arrive par morceaux
     tool, tool_input = "", ""
@@ -113,7 +114,7 @@ def chat(ctx: TaskContext) -> None:
             elif kind == "result":
                 reply["duration"] = event.get("duration_ms")
                 if event.get("is_error"):
-                    raise RuntimeError(event.get("result") or "Claude a renvoye une erreur")
+                    raise RuntimeError(event.get("result") or f"{agent.name()} a renvoye une erreur")
                 # le texte affiche : seulement la reponse finale, pas les commentaires entre deux outils
                 reply["text"] = event.get("result") or reply["text"]
     finally:

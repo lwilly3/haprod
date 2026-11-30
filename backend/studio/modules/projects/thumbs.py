@@ -13,7 +13,7 @@ pas l'écraser.
 import time
 from pathlib import Path
 
-from ...core import claude, codex, fal, jobs, system
+from ...core import agent, codex, fal, jobs, system
 from . import library, service
 
 # l'endpoint d'édition (images de référence) de chaque modèle, et ses réglages pour du 16:9
@@ -58,7 +58,7 @@ def _claude_ready() -> bool:
     global _claude_status
     at, value = _claude_status
     if time.time() - at >= 30:
-        value = bool(claude.auth_status().get("loggedIn"))
+        value = bool(agent.auth_status().get("loggedIn"))
         _claude_status = (time.time(), value)
     return value
 

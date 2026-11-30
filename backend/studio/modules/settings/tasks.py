@@ -7,7 +7,7 @@ import shutil
 import threading
 from pathlib import Path
 
-from ...core import claude
+from ...core import agent
 from ...core.tasks import Task, TaskContext
 from . import analysis, service
 
@@ -106,7 +106,7 @@ def analyse(ctx: TaskContext) -> None:
     ctx.save(force=True)
     output = None
     try:
-        for event in claude.stream(analysis.prompt(p.get("channel_id"), names), work,
+        for event in agent.stream(analysis.prompt(p.get("channel_id"), names), work,
                                    analysis.system(service.YTWATCH_SERVER), None, service.claude_model("light"), ctx.check_cancel,
                                    tools=analysis.TOOLS, json_schema=analysis.SCHEMA,
                                    allowed_tools=f"mcp__{service.YTWATCH_SERVER}", mcp_config=config):
@@ -121,7 +121,7 @@ def analyse(ctx: TaskContext) -> None:
                         ctx.save(force=True)
             elif kind == "result":
                 if event.get("is_error"):
-                    raise RuntimeError(event.get("result") or "Claude a renvoyé une erreur")
+                    raise RuntimeError(event.get("result") or f"{agent.name()} a renvoyé une erreur")
                 output = event.get("structured_output")
     finally:
         # le jeton ne reste pas sur le disque plus que le temps du tour

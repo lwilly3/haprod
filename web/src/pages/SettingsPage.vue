@@ -268,6 +268,38 @@ onMounted(async () => {
   }
 });
 
+// --- l'assistant du studio : Claude ou ChatGPT (Codex), et les modèles de Codex ---
+
+type Provider = "claude" | "codex";
+type Assistant = { provider: Provider; codex: ClaudeModels; codexModels: { id: string; name: string }[] };
+
+const assistant = ref<Assistant | null>(null);
+const providerOptions = computed(() => (["claude", "codex"] as Provider[])
+  .map((p) => [p, t(`settings.assistants.${p}`)] as [string, string]));
+// l'assistant choisi n'est pas connecté : rien ne tournera tant qu'il ne l'est pas
+const assistantOffline = computed(() => {
+  if (!assistant.value) return false;
+  const account = assistant.value.provider === "codex" ? chatgptAccount.value : claudeAccount.value;
+  return !!account && !account.loggedIn;
+});
+
+async function saveAssistant(values: Partial<Pick<Assistant, "provider" | "codex">>) {
+  try {
+    assistant.value = await putJson<Assistant>("/api/settings/assistant", values);
+  } catch (err) {
+    toast((err as Error).message, true);
+  }
+}
+const setCodexModel = (level: ClaudeLevel, model: string) => saveAssistant({ codex: { ...assistant.value!.codex, [level]: model } });
+
+onMounted(async () => {
+  try {
+    assistant.value = await api<Assistant>("/api/settings/assistant");
+  } catch (e) {
+    toast((e as Error).message, true);
+  }
+});
+
 // --- moteur de transcription : Whisper en local, ou une API (clé gardée côté serveur) ---
 
 type Engine = "whisper" | "elevenlabs" | "gladia";
@@ -526,6 +558,13 @@ function followers(n: number | null): string {
           <div v-if="account?.error && !account.connected" class="state err">{{ t("settings.connectFailed", { error: account.error }) }}</div>
         </div>
 
+        <div v-if="assistant" class="field">
+          <label>{{ t("settings.assistant") }}</label>
+          <span class="hint">{{ t("settings.assistantHint") }}</span>
+          <Seg :model-value="assistant.provider" :options="providerOptions" @update:model-value="saveAssistant({ provider: $event as Provider })" />
+          <div v-if="assistantOffline" class="state err">{{ t("settings.assistantOffline", { who: t(`settings.assistants.${assistant.provider}`) }) }}</div>
+        </div>
+
         <div v-if="claudeAccount" class="field">
           <label>{{ t("settings.claudeAccount") }}</label>
           <span class="hint">{{ t("settings.claudeAccountHint") }}</span>
@@ -572,12 +611,22 @@ function followers(n: number | null): string {
           <div v-if="chatgptAccount.error && !chatgptAccount.loggedIn" class="state err">{{ t("settings.connectFailed", { error: chatgptAccount.error }) }}</div>
         </div>
 
-        <div v-if="claudeModels" class="field">
+        <template v-if="assistant?.provider === 'codex'">
+          <div v-for="level in (['light', 'heavy'] as ClaudeLevel[])" :key="level" class="field">
+            <label>{{ t(level === "light" ? "settings.codexLight" : "settings.codexHeavy") }}</label>
+            <span class="hint">{{ t(level === "light" ? "settings.claudeLightHint" : "settings.codexHeavyHint") }}</span>
+            <select class="input" :value="assistant.codex[level]" @change="setCodexModel(level, ($event.target as HTMLSelectElement).value)">
+              <option value="">{{ t("settings.claudeDefault") }}</option>
+              <option v-for="m in assistant.codexModels" :key="m.id" :value="m.id">{{ m.name }}</option>
+            </select>
+          </div>
+        </template>
+        <div v-if="claudeModels && assistant?.provider !== 'codex'" class="field">
           <label>{{ t("settings.claudeLight") }}</label>
           <span class="hint">{{ t("settings.claudeLightHint") }}</span>
           <Seg :model-value="claudeModels.light" :options="claudeOptions" @update:model-value="setClaudeModel('light', $event)" />
         </div>
-        <div v-if="claudeModels" class="field">
+        <div v-if="claudeModels && assistant?.provider !== 'codex'" class="field">
           <label>{{ t("settings.claudeHeavy") }}</label>
           <span class="hint">{{ t("settings.claudeHeavyHint") }}</span>
           <Seg :model-value="claudeModels.heavy" :options="claudeOptions" @update:model-value="setClaudeModel('heavy', $event)" />

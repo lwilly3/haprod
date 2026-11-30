@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
 
-from ...core import claude, jobs
+from ...core import agent, jobs
 from ...core.system import h264, tool
 from ...core.tasks import Task, TaskContext
 from ..settings.service import claude_model
@@ -38,9 +38,9 @@ def ask(ctx: TaskContext, prompt: str, system: str, tools: str, allowed: str | N
     """Un tour de Claude dans le dossier script/ ; rend {text, output, session_id}.
     `level` : "light" (tour court) ou "heavy" (travail d'agent), pour le modèle choisi dans les réglages."""
     state = ctx.state
-    result = {"text": "", "output": None, "session_id": session_id}
+    result = {"text": "", "output": None, "session_id": agent.resumable(session_id)}
     ctx.set_status("thinking")
-    for event in claude.stream(prompt, Path(ctx.payload["dir"]), system, session_id, claude_model(level), ctx.check_cancel,
+    for event in agent.stream(prompt, Path(ctx.payload["dir"]), system, session_id, claude_model(level), ctx.check_cancel,
                                tools=tools, json_schema=schema, allowed_tools=allowed):
         kind = event.get("type")
         if kind == "system" and event.get("subtype") == "init":
@@ -63,9 +63,9 @@ def ask(ctx: TaskContext, prompt: str, system: str, tools: str, allowed: str | N
                     ctx.set_status("working")
                     ctx.save(force=True)
         elif kind == "result":
-            claude.record_usage(event, ctx.job.kind)
+            agent.record_usage(event, ctx.job.kind)
             if event.get("is_error"):
-                raise RuntimeError(event.get("result") or "Claude a renvoyé une erreur")
+                raise RuntimeError(event.get("result") or f"{agent.name()} a renvoyé une erreur")
             result["text"] = event.get("result") or ""
             result["output"] = event.get("structured_output")
     state["activity"] = None
@@ -146,6 +146,7 @@ def script(ctx: TaskContext) -> None:
 
 
 def chat(ctx: TaskContext) -> None:
+    ctx.state["session_id"] = agent.resumable(ctx.state.get("session_id"))
     state, p = ctx.state, ctx.payload
     messages = state["messages"]
     # un tour interrompu (worker relancé) repart de zéro

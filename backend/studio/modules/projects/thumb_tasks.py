@@ -10,7 +10,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from ...core import claude, codex, fal
+from ...core import agent, codex, fal
 from ...core.system import tool
 from ...core.tasks import TaskContext
 from ..settings.service import claude_model
@@ -85,12 +85,12 @@ def _by_claude(ctx: TaskContext, work: Path, refs: list[Path], dest: Path) -> No
               f"(image1.jpg is Image 1, and so on). Compose the thumbnail in thumb.html.")
     state["activity"] = "Claude compose"
     ctx.save(force=True)
-    for event in claude.stream(prompt, work, COMPOSE_SYSTEM, None, claude_model("heavy"), ctx.check_cancel,
+    for event in agent.stream(prompt, work, COMPOSE_SYSTEM, None, claude_model("heavy"), ctx.check_cancel,
                                tools="Read,Write,Edit,Glob"):
         if event.get("type") == "result":
-            claude.record_usage(event, ctx.job.kind)
+            agent.record_usage(event, ctx.job.kind)
             if event.get("is_error"):
-                raise RuntimeError(event.get("result") or "Claude a renvoyé une erreur")
+                raise RuntimeError(event.get("result") or f"{agent.name()} a renvoyé une erreur")
     page = work / "thumb.html"
     if not page.is_file():
         raise RuntimeError("Claude n'a pas écrit la composition")

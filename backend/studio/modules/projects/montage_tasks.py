@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from ...core import claude, jobs
+from ...core import agent, jobs
 from ...core.system import tool
 from ...core.tasks import TaskContext
 from ..animations import render as hyperframes
@@ -368,7 +368,7 @@ def chat(ctx: TaskContext) -> None:
     project = service.load(pid)
     insertions = montage.work_dir(pid, task) / montage.INSERTIONS_FILE
     try:
-        for event in claude.stream(prompt, service.project_dir(pid), system_prompt(project, work, ids),
+        for event in agent.stream(prompt, service.project_dir(pid), system_prompt(project, work, ids),
                                    state.get("session_id"), claude_model("heavy"), ctx.check_cancel):
             # une insertion demandée : appliquée tout de suite, pour que Daryl relise sa copie à jour
             if insertions.is_file():
@@ -404,7 +404,7 @@ def chat(ctx: TaskContext) -> None:
                 state["usage"] = {k: w.get("utilization") for k, w in windows.items()}
             elif kind == "result":
                 if event.get("is_error"):
-                    raise RuntimeError(event.get("result") or "Claude a renvoyé une erreur")
+                    raise RuntimeError(event.get("result") or f"{agent.name()} a renvoyé une erreur")
                 reply["text"] = (event.get("result") or "").strip()
     finally:
         state["activity"] = None

@@ -13,7 +13,7 @@ import json
 import re
 
 from ...config import DATA_DIR
-from ...core import jobs
+from ...core import agent, jobs
 
 MODULE = "settings"
 CHANNEL_FILE = DATA_DIR / "channel.json"
@@ -203,7 +203,10 @@ def claude_models() -> dict:
 
 
 def claude_model(level: str) -> str | None:
-    """Le modèle choisi pour ce niveau, relu à chaque tour (None : celui de Claude Code)."""
+    """Le modèle choisi pour ce niveau, relu à chaque tour (None : celui par défaut). C'est celui de
+    l'assistant choisi dans les Réglages : Claude, ou Codex quand il tient sa place (core/agent.py)."""
+    if agent.provider() == "codex":
+        return agent.codex_model(level)
     return claude_models()[level] or None
 
 

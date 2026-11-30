@@ -6,7 +6,7 @@ Cote worker :
 """
 import time
 
-from ...core import claude, jobs
+from ...core import agent, jobs
 from ...core.tasks import Task, TaskContext
 from ..settings.service import claude_model
 from ..transcript import service as transcript
@@ -17,8 +17,8 @@ from . import service
 def _ask(ctx: TaskContext, prompt: str) -> dict:
     """Un echange avec Claude, en reprenant la session ; retourne sa reponse structuree."""
     state = ctx.state
-    events = claude.stream(prompt, service.WORK_DIR, service.system_prompt(state["settings"]),
-                           state.get("session_id"), ctx.payload.get("model") or claude_model("heavy"), ctx.check_cancel,
+    events = agent.stream(prompt, service.WORK_DIR, service.system_prompt(state["settings"]),
+                           state.get("session_id"), agent.own_model(ctx.payload.get("model")) or claude_model("heavy"), ctx.check_cancel,
                            tools="", json_schema=service.SCHEMA)
     size, status, output = 0, "", None
 
@@ -53,7 +53,7 @@ def _ask(ctx: TaskContext, prompt: str) -> dict:
             state["usage"] = {k: w.get("utilization") for k, w in windows.items()}
         elif kind == "result":
             if event.get("is_error"):
-                raise RuntimeError(event.get("result") or "Claude a renvoye une erreur")
+                raise RuntimeError(event.get("result") or f"{agent.name()} a renvoye une erreur")
             # on laisse le process finir (et enregistrer la session) avant de rendre la main
             output = event.get("structured_output")
     if not isinstance(output, dict):
@@ -68,6 +68,7 @@ def select(ctx: TaskContext) -> None:
     while messages and messages[-1]["role"] == "assistant":
         messages.pop()
     service.WORK_DIR.mkdir(parents=True, exist_ok=True)
+    state["session_id"] = agent.resumable(state.get("session_id"))
     started = time.time()
     lines, max_duration = state["lines"], state["settings"]["max_duration"]
 

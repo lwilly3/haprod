@@ -12,7 +12,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from ...core import jobs
+from ...core import agent, jobs
 from ...core.system import tool
 from ...core.tasks import TaskContext
 from ..settings.service import language_name
@@ -300,7 +300,7 @@ def run(ctx: TaskContext) -> None:
     state["activity"] = "lit le storyboard"
     ctx.save(force=True)
     frame = grab_frame(pid, float(request["at"])) if request.get("frame") and request.get("at") is not None else None
-    session = state.get("session_id")
+    session = agent.resumable(state.get("session_id"))
     media = [v["src"] for v in storyboard.visuals(pid)[:storyboard.MAX_VISUALS]]
     out = ask(ctx, prompt(pid, request, not session, frame, state.get("media")),
               SYSTEM.format(lang=language_name(), relevance=storyboard.RELEVANCE),

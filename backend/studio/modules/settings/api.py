@@ -6,7 +6,7 @@ videos et le moteur de transcription.
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from ...core import claude, codex, youtube_api
+from ...core import agent, claude, codex, youtube_api
 from . import service
 
 router = APIRouter()
@@ -76,6 +76,26 @@ def put_claude(values: dict):
         return service.save_claude_models(values)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+
+# --- L'assistant du studio : Claude ou ChatGPT (Codex), et les modèles de Codex ----------
+
+def _assistant() -> dict:
+    return {**agent.settings(), "codexModels": codex.models()}
+
+
+@router.get("/assistant")
+def get_assistant():
+    return _assistant()
+
+
+@router.put("/assistant")
+def put_assistant(values: dict):
+    try:
+        agent.save(values)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return _assistant()
 
 
 # --- Compte Claude : connexion et déconnexion ----------------------------------------

@@ -112,8 +112,10 @@ or, in an existing clone, `git fetch --tags && git checkout v0.3.1`. A release i
 - **Node.js** and **pnpm**
 - **ffmpeg** in the PATH (`winget install ffmpeg`; on macOS `brew install ffmpeg-full`: the plain `ffmpeg`
   formula has no `drawtext` filter, which the on-screen texts of the edit need)
-- **[Claude Code](https://claude.com/claude-code)** installed and logged in (`claude auth login`). Other
-  LLMs are not supported.
+- **[Claude Code](https://claude.com/claude-code)** installed and logged in (`claude auth login`), or
+  **[Codex](https://developers.openai.com/codex/cli)** (`npm install -g @openai/codex`, then `codex login`)
+  with a ChatGPT subscription. The assistant is chosen in Settings → Services. The prompts were tuned
+  for Claude; with ChatGPT the results may differ.
 - Optional: an NVIDIA GPU for Whisper (otherwise it runs on the CPU, slower)
 - Optional: an [ElevenLabs](https://elevenlabs.io) or [Gladia](https://www.gladia.io) key for cloud transcription
 - Optional: a [fal.ai](https://fal.ai) key to generate thumbnails
