@@ -4,13 +4,14 @@ memoire, pour que l'API puisse redemarrer a chaque modification sans les recharg
 """
 import importlib
 import os
+import sys
 import threading
 import time
 import traceback
 from collections import defaultdict
 
 from ..modules import MODULES
-from . import jobs
+from . import datalock, jobs
 from .system import kill_children_on_exit
 from .tasks import Cancelled, Task, TaskContext
 
@@ -80,6 +81,10 @@ def _heartbeat(queues: list[str]) -> None:
 
 
 def main() -> None:
+    # avant la remise en file : un second worker ne doit rien toucher aux jobs du premier
+    if not datalock.acquire():
+        print(datalock.message(), flush=True)
+        sys.exit(datalock.BUSY_EXIT)
     kill_children_on_exit()
     jobs.init()
     requeued = jobs.requeue_interrupted()

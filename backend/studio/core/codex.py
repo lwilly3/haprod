@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 from .login import BrowserLogin
+from .system import stop_tree
 
 # sinon le CLI pourrait les préférer à l'abonnement (et facturer l'API)
 API_ENV = ("OPENAI_API_KEY",)
@@ -62,13 +63,8 @@ def _command(exe: str) -> list[str]:
 
 
 def _kill(proc: subprocess.Popen) -> None:
-    if proc.poll() is None:
-        if WINDOWS:
-            # codex.cmd -> node -> codex.exe : tuer le seul premier laisserait tourner le reste
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
-        else:
-            proc.kill()
-    proc.wait()
+    # codex.cmd -> node -> codex.exe (et les commandes qu'il lance) : tuer le seul premier laisserait le reste
+    stop_tree(proc, grace=2.0)
 
 
 def env() -> dict[str, str]:

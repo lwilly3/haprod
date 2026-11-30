@@ -13,7 +13,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
-from ...core.system import MAC_BIN_DIRS, tool
+from ...core.system import MAC_BIN_DIRS, stop_tree, tool
 from ..settings.service import language
 from . import captions
 
@@ -107,11 +107,7 @@ def _npx() -> str:
 
 def _kill_tree(proc: subprocess.Popen) -> None:
     # npx -> node -> Chrome : tuer le seul npx laisserait tourner le reste
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
-    else:
-        proc.kill()
-    proc.wait()
+    stop_tree(proc, grace=2.0)
 
 
 def render(directory: Path, output: Path, on_progress: Callable[[float, str], None],

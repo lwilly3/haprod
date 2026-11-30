@@ -20,6 +20,8 @@ import webbrowser
 from pathlib import Path
 
 from .config import API_PORT, PACKAGE_DIR, STUDIO_DIR, UI_PORT, WEB_DIST
+from .core import datalock
+from .core.system import stop_tree
 
 BACKEND_DIR = PACKAGE_DIR.parent
 WEB_DIR = STUDIO_DIR / "web"
@@ -53,7 +55,10 @@ def run_worker(reload: bool) -> None:
 def _spawn(args: list[str] | str, cwd: Path, shell: bool = False) -> subprocess.Popen:
     # PYTHONUNBUFFERED : sinon les logs du worker n'arrivent qu'a la fermeture
     env = {**os.environ, "PYTHONPATH": str(BACKEND_DIR), "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
-    return subprocess.Popen(args, cwd=cwd, env=env, shell=shell)
+    # chacun dans son groupe de process : à l'arrêt, on retrouve par le groupe ce qu'il a lancé, même
+    # s'il est mort avant (voir core/system.py, descendants)
+    group = {} if os.name == "nt" else {"process_group": 0}
+    return subprocess.Popen(args, cwd=cwd, env=env, shell=shell, **group)
 
 
 def _package_manager() -> str:
@@ -82,41 +87,59 @@ def _open_browser(https: bool = False) -> None:
         webbrowser.open(f"{scheme}://localhost:{UI_PORT}")
 
 
-def _supervise(procs: list[subprocess.Popen]) -> None:
-    """Attend Ctrl+C (ou la mort d'un des process) puis arrete tout le monde."""
+def _supervise(commands: list[tuple], settle: float, https: bool = False) -> None:
+    """Lance les process (arguments de _spawn), ouvre le navigateur, attend Ctrl+C (ou la mort de l'un
+    d'eux) puis arrete tout le monde."""
+    def interrupt(signum, frame) -> None:
+        raise KeyboardInterrupt
+
+    # une fenêtre de terminal fermée (SIGHUP) ou un `kill` : même arrêt que Ctrl+C. Les process lancés
+    # ne sont plus dans le groupe du terminal, ils ne reçoivent rien sans nous. Posé avant de lancer quoi
+    # que ce soit : un arrêt demandé pendant le démarrage ne doit laisser personne derrière.
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), interrupt)
+    procs: list[subprocess.Popen] = []
     try:
+        for command in commands:
+            procs.append(_spawn(*command))
+        time.sleep(settle)
+        _open_browser(https)
         while all(p.poll() is None for p in procs):
             time.sleep(0.5)
     except KeyboardInterrupt:
         pass
     finally:
+        # un second Ctrl+C ne doit pas couper l'arrêt en route
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        # on demande, on attend, puis on force ce qui reste, descendants compris (ffmpeg, node et son Chrome)
         for p in procs:
-            if p.poll() is None:
-                if sys.platform == "win32":
-                    # /T : emporte aussi les enfants (node lance par pnpm, process de reload...)
-                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)],
-                                   capture_output=True)
-                else:
-                    p.send_signal(signal.SIGINT)
+            stop_tree(p)
+
+
+def _single() -> None:
+    """Un seul studio par dossier de données (voir core/datalock.py)."""
+    if datalock.busy():
+        print(datalock.message())
+        sys.exit(datalock.BUSY_EXIT)
 
 
 def dev() -> None:
+    _single()
     py = sys.executable
     pm = _package_manager()
     if not (WEB_DIR / "node_modules").is_dir():
         subprocess.run(f"{pm} install", cwd=WEB_DIR, shell=True, check=True)
-    procs = [
-        _spawn([py, "-m", "studio", "api", "--reload", "--port", str(API_PORT)], BACKEND_DIR),
-        _spawn([py, "-m", "studio", "worker", "--reload"], BACKEND_DIR),
-        _spawn(f"{pm} run dev", WEB_DIR, shell=True),
-    ]
-    time.sleep(2)
     # Vite passe en HTTPS s'il trouve le certificat mkcert (voir vite.config.ts)
-    _open_browser(https=(WEB_DIR / ".certs" / "cert.pem").is_file())
-    _supervise(procs)
+    _supervise([
+        ([py, "-m", "studio", "api", "--reload", "--port", str(API_PORT)], BACKEND_DIR),
+        ([py, "-m", "studio", "worker", "--reload"], BACKEND_DIR),
+        (f"{pm} run dev", WEB_DIR, True),
+    ], settle=2, https=(WEB_DIR / ".certs" / "cert.pem").is_file())
 
 
 def start() -> None:
+    _single()
     if not WEB_DIST.is_dir():
         pm = _package_manager()
         print("Interface pas encore buildee : build en cours…")
@@ -124,14 +147,11 @@ def start() -> None:
             subprocess.run(f"{pm} install", cwd=WEB_DIR, shell=True, check=True)
         subprocess.run(f"{pm} run build", cwd=WEB_DIR, shell=True, check=True)
     py = sys.executable
-    procs = [
+    _supervise([
         # 0.0.0.0 : joignable depuis le reseau local (en dev c'est Vite qui s'en charge)
-        _spawn([py, "-m", "studio", "api", "--port", str(UI_PORT), "--host", "0.0.0.0"], BACKEND_DIR),
-        _spawn([py, "-m", "studio", "worker"], BACKEND_DIR),
-    ]
-    time.sleep(1.5)
-    _open_browser()
-    _supervise(procs)
+        ([py, "-m", "studio", "api", "--port", str(UI_PORT), "--host", "0.0.0.0"], BACKEND_DIR),
+        ([py, "-m", "studio", "worker"], BACKEND_DIR),
+    ], settle=1.5)
 
 
 def main(argv: list[str]) -> None:

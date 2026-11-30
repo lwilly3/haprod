@@ -18,6 +18,7 @@ from typing import Callable, Iterator
 
 from ..config import DATA_DIR
 from .login import BrowserLogin
+from .system import stop_tree
 
 # par defaut : lire et ecrire les fichiers du projet ; pas de shell ni de reseau
 TOOLS = "Read,Write,Edit,Glob,Grep"
@@ -157,4 +158,5 @@ def stream(prompt: str, cwd: Path, system_prompt: str, session_id: str | None,
             raise RuntimeError("\n".join(garbage[-5:]))
     finally:
         if proc.poll() is None:
-            proc.kill()
+            # claude et ce qu'il a lancé (commandes, serveurs MCP)
+            stop_tree(proc, grace=2.0)

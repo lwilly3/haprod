@@ -4,8 +4,10 @@ Ce qui touche a la machine : outils en ligne de commande, dialogues natifs (Wind
 import functools
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 MAC = sys.platform == "darwin"
@@ -16,6 +18,12 @@ MAC_FFMPEG_FULL = ("/opt/homebrew/opt/ffmpeg-full/bin", "/usr/local/opt/ffmpeg-f
 
 def tool(name: str) -> str:
     """ffmpeg installe par winget n'est visible que dans les terminaux ouverts apres l'install."""
+    # l'application de bureau livre son ffmpeg : STUDIO_FFMPEG_DIR passe devant tout le reste
+    shipped = os.environ.get("STUDIO_FFMPEG_DIR")
+    if shipped and name in ("ffmpeg", "ffprobe"):
+        for candidate in (Path(shipped) / name, Path(shipped) / f"{name}.exe"):
+            if candidate.is_file():
+                return str(candidate)
     if MAC and name in ("ffmpeg", "ffprobe"):
         # le ffmpeg de Homebrew n'a plus drawtext (textes du montage) : ffmpeg-full l'a, mais hors du PATH
         for prefix in MAC_FFMPEG_FULL:
@@ -124,10 +132,88 @@ def secret_hint(name: str, value: str = "ta-clé") -> str:
     return f'export {name}="{value}"'
 
 
+def _alive() -> dict[int, tuple[int, int]]:
+    """Les process vivants (hors zombies), hors Windows : pid -> (parent, groupe)."""
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid=,stat="], capture_output=True, text=True).stdout
+    table: dict[int, tuple[int, int]] = {}
+    for line in out.splitlines():
+        fields = line.split()
+        if len(fields) >= 4 and not fields[3].startswith("Z"):
+            table[int(fields[0])] = (int(fields[1]), int(fields[2]))
+    return table
+
+
+def descendants(pid: int, table: dict[int, tuple[int, int]] | None = None) -> list[int]:
+    """
+    Tout ce qu'un process a lancé, directement ou non. Deux pistes, parce qu'aucune ne suffit :
+    - la filiation, qui retrouve un enfant parti dans son propre groupe (le Chrome de HyperFrames) mais se
+      perd dès que le parent meurt (ses enfants sont adoptés par le système) ;
+    - le groupe de process, quand `pid` en est le chef (lancé avec process_group=0, ou `detached` côté
+      Electron) : il survit à la mort du chef.
+    """
+    table = _alive() if table is None else table
+    found = [p for p, (_, group) in table.items() if group == pid and p != pid]
+    wave = [pid, *found]
+    while wave:
+        wave = [child for child, (parent, _) in table.items() if parent in wave and child not in found and child != pid]
+        found += wave
+    return found
+
+
+def _signal(pids: list[int], sig: int) -> None:
+    for pid in pids:
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+
+
+def _stop(family: list[int], grace: float, reap=lambda: None) -> None:
+    """On demande (SIGTERM : ffmpeg ferme son fichier, node ferme son Chrome), on attend `grace` secondes,
+    puis on force ce qui reste."""
+    _signal(family, signal.SIGTERM)
+    deadline = time.monotonic() + grace
+    while True:
+        # un enfant direct reste un zombie tant qu'on ne l'a pas recueilli
+        reap()
+        table = _alive()
+        # un process lancé pendant l'arrêt
+        family += [p for member in list(family) for p in descendants(member, table) if p not in family]
+        left = [p for p in family if p in table]
+        if not left:
+            return
+        if time.monotonic() >= deadline:
+            _signal(left, signal.SIGKILL)
+            return
+        time.sleep(0.1)
+
+
+def stop_tree(proc: subprocess.Popen, grace: float = 5.0) -> None:
+    """Arrête un process lancé par nous et tout ce qu'il a lancé (npx -> node -> Chrome, codex -> node,
+    worker -> ffmpeg...), même s'il est déjà mort en laissant des enfants."""
+    if os.name == "nt":
+        if proc.poll() is None:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        _stop([proc.pid, *descendants(proc.pid)], grace, proc.poll)
+    proc.wait()
+
+
 def kill_children_on_exit() -> None:
-    """Windows ne tue pas les enfants d'un process qui meurt : un ffmpeg survivrait au worker
-    (relance --reload, arret brutal) et garderait ses fichiers ouverts. Un job object les emporte avec lui."""
+    """Un worker qui s'arrête emporte ce qu'il a lancé : un ffmpeg qui lui survivrait garderait ses
+    fichiers ouverts et continuerait d'écrire un rendu que le prochain worker reprend de zéro.
+
+    Windows ne tue pas les enfants d'un process qui meurt : un job object les emporte avec lui, même sur
+    un arrêt brutal. Ailleurs, on arrête la descendance à la demande d'arrêt (SIGTERM du lanceur ou de
+    l'application de bureau, SIGINT de Ctrl+C et du rechargement à chaud) ; un `kill -9` du worker laisse
+    ses enfants, que le lanceur ramasse par leur groupe (stop_tree)."""
     if os.name != "nt":
+        def stop(signum, frame) -> None:
+            _stop(descendants(os.getpid()), grace=3.0)
+            os._exit(128 + signum)
+
+        signal.signal(signal.SIGTERM, stop)
+        signal.signal(signal.SIGINT, stop)
         return
     import ctypes
     from ctypes import wintypes
