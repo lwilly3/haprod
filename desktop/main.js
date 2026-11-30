@@ -167,7 +167,20 @@ async function fatal(message, detail, withLog) {
   await quit();
 }
 
-function portFree(candidate, host) {
+function answers(candidate) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ port: candidate, host: "127.0.0.1" });
+    socket.setTimeout(500);
+    socket.once("connect", () => { socket.destroy(); resolve(true); });
+    socket.once("timeout", () => { socket.destroy(); resolve(false); });
+    socket.once("error", () => resolve(false));
+  });
+}
+
+async function portFree(candidate, host) {
+  // quelqu'un écoute déjà ? Sur Mac, se lier à 127.0.0.1 réussit même quand un autre serveur tient le
+  // port sur toutes les interfaces (le studio du terminal écoute sur 0.0.0.0) : on essaie donc de s'y connecter
+  if (await answers(candidate)) return false;
   return new Promise((resolve) => {
     const server = net.createServer();
     server.once("error", () => resolve(false));

@@ -12,7 +12,7 @@ from collections import defaultdict
 
 from ..modules import MODULES
 from . import datalock, jobs
-from .system import kill_children_on_exit
+from .system import kill_children_on_exit, stopping
 from .tasks import Cancelled, Task, TaskContext
 
 IDLE_POLL = 0.5
@@ -39,7 +39,14 @@ def _execute(job: jobs.Job, task: Task, queue: str) -> None:
     start = time.time()
     end = lambda status: _log(f"[{queue}] {job.kind} {job.id} : {status} en {time.time() - start:.0f} s")
     try:
-        task.run(ctx)
+        try:
+            task.run(ctx)
+        finally:
+            if stopping.is_set():
+                # le worker s'arrête et vient de tuer les process de cette tâche : son échec (ou sa fin
+                # tronquée) n'en est pas un. On n'écrit rien : le job reste « en cours » et le prochain
+                # worker le remet en file. Le process sort sans attendre ce fil.
+                threading.Event().wait()
     except Cancelled:
         ctx.save(force=True)
         jobs.update(job.id, status="cancelled", finished_at=time.time())

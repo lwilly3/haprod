@@ -7,6 +7,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -199,6 +200,11 @@ def stop_tree(proc: subprocess.Popen, grace: float = 5.0) -> None:
     proc.wait()
 
 
+# levé dès qu'on demande au worker de s'arrêter, avant de tuer ce qu'il a lancé : une tâche dont le ffmpeg
+# vient d'être tué échoue, et cet échec-là ne doit pas s'écrire dans la base (voir worker._execute)
+stopping = threading.Event()
+
+
 def kill_children_on_exit() -> None:
     """Un worker qui s'arrête emporte ce qu'il a lancé : un ffmpeg qui lui survivrait garderait ses
     fichiers ouverts et continuerait d'écrire un rendu que le prochain worker reprend de zéro.
@@ -209,6 +215,7 @@ def kill_children_on_exit() -> None:
     ses enfants, que le lanceur ramasse par leur groupe (stop_tree)."""
     if os.name != "nt":
         def stop(signum, frame) -> None:
+            stopping.set()
             _stop(descendants(os.getpid()), grace=3.0)
             os._exit(128 + signum)
 
