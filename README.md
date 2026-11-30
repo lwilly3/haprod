@@ -150,6 +150,9 @@ Video is encoded by the Mac's hardware encoder (VideoToolbox); `STUDIO_ENCODER=x
 The fal.ai key goes in the Keychain:
 `security add-generic-password -U -s FAL_KEY -a "$USER" -w "your-key"`.
 
+`backend/requirements.lock` pins every package, indirect ones included, for all platforms: install it
+with `uv pip sync backend/requirements.lock` to get the exact versions the studio was tested with.
+
 `backend/requirements.txt` installs the CUDA DLLs for Whisper; on a machine without an NVIDIA GPU,
 you can remove the `nvidia-*` lines.
 
@@ -163,6 +166,21 @@ From `backend/`:
 ```
 
 Then open http://localhost:4400.
+
+Only one studio runs on a data folder at a time: a second launch on the same `STUDIO_DATA_DIR` stops with
+"the studio is already running" (two workers would restart each other's jobs).
+
+### Desktop window (prototype, macOS)
+
+The same studio in an Electron window instead of a browser tab. It uses the repo's `.venv` and data folder,
+so the installation above is still needed:
+
+```bash
+cd desktop && npm install && npm start
+```
+
+It listens on `127.0.0.1` only; the phone access (teleprompter) is switched on in the Studio menu.
+Closing the window stops the API, the worker and everything they started.
 
 Final rendering goes through the [HyperFrames](https://www.npmjs.com/package/hyperframes) CLI, run
 with `npx` (downloaded on first render, along with its Chrome).
@@ -297,6 +315,8 @@ Tasks on the same `queue` run one at a time (e.g. `gpu`); two different queues r
 | `FAL_KEY` | fal.ai key (also read from the Windows user variables) |
 | `EPIDEMIC_SOUND_API_KEY` | Epidemic Sound key, for the `music-bed` skill (`.mcp.json`) |
 | `STUDIO_NO_BROWSER` | unset (set it to `1` to not open the browser on launch) |
+| `STUDIO_FFMPEG_DIR` | unset (a folder holding `ffmpeg` and `ffprobe`, used before the ones found on the machine) |
+| `STUDIO_PYTHON` | desktop window only: the Python to run (default: the repo's `.venv`) |
 
 ## Website and images
 

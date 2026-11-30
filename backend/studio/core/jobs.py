@@ -181,6 +181,12 @@ def requeue_interrupted() -> int:
             "WHERE status NOT IN ('queued', 'done', 'error', 'cancelled')").rowcount
 
 
+def running() -> int:
+    """Combien de jobs sont en cours d'exécution (pour prévenir avant de fermer l'application)."""
+    with _db() as conn:
+        return conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'running'").fetchone()[0]
+
+
 # --- meta : petites infos partagees (etat du worker, device GPU...) ----------
 
 def set_meta(key: str, value: Any) -> None:

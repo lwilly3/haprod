@@ -1,0 +1,13 @@
+{
+  "name": "studio-desktop",
+  "private": true,
+  "version": "0.3.1",
+  "description": "The studio in a desktop window (prototype: uses the repo's .venv and data folder)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^45.5.0"
+  }
+}

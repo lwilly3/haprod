@@ -30,7 +30,7 @@ for name in MODULES:
 def status():
     worker = jobs.get_meta("worker")
     alive = bool(worker) and time.time() - worker["at"] < WORKER_TIMEOUT
-    return {"modules": MODULES, "worker": {"alive": alive, **(worker or {})}}
+    return {"modules": MODULES, "worker": {"alive": alive, **(worker or {})}, "running": jobs.running()}
 
 
 class SPAFiles(StaticFiles):
