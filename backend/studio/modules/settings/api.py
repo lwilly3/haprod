@@ -3,10 +3,12 @@ API des reglages : le profil de la chaine, la recherche de la chaine sur YouTube
 connexion a ytwatch, l'analyse de la chaine par Claude, la description par defaut des
 videos et le moteur de transcription.
 """
+import os
+
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from ...core import agent, claude, codex, youtube_api
+from ...core import agent, claude, codex, system, youtube_api
 from . import service
 
 router = APIRouter()
@@ -76,6 +78,27 @@ def put_claude(values: dict):
         return service.save_claude_models(values)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+
+# --- Qui encode les rendus : la carte graphique (ou la puce du Mac) ou le processeur ----------
+
+def _encoder() -> dict:
+    return {"choice": system.encoder_choice(), "forced": os.environ.get("STUDIO_ENCODER") == "x264",
+            **system.hardware_encoder()}
+
+
+@router.get("/encoder")
+def get_encoder():
+    return _encoder()
+
+
+@router.put("/encoder")
+def put_encoder(values: dict):
+    try:
+        system.save_encoder_choice(values.get("choice", ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return _encoder()
 
 
 # --- L'assistant du studio : Claude ou ChatGPT (Codex), et les modèles de Codex ----------

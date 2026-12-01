@@ -268,6 +268,34 @@ onMounted(async () => {
   }
 });
 
+// --- qui encode les rendus : la carte graphique (ou la puce du Mac), ou le processeur ---
+
+type EncoderChoice = "gpu" | "cpu";
+type Encoder = {
+  choice: EncoderChoice; forced: boolean;
+  name: "videotoolbox" | "nvenc" | null; reason: "driver" | "failed" | "none" | null; need: string | null;
+};
+
+const encoder = ref<Encoder | null>(null);
+const encoderOptions = computed(() => (["gpu", "cpu"] as EncoderChoice[])
+  .map((c) => [c, t(`settings.encoders.${c}`)] as [string, string]));
+
+async function setEncoder(choice: string) {
+  try {
+    encoder.value = await putJson<Encoder>("/api/settings/encoder", { choice });
+  } catch (err) {
+    toast((err as Error).message, true);
+  }
+}
+
+onMounted(async () => {
+  try {
+    encoder.value = await api<Encoder>("/api/settings/encoder");
+  } catch (e) {
+    toast((e as Error).message, true);
+  }
+});
+
 // --- l'assistant du studio : Claude ou ChatGPT (Codex), et les modèles de Codex ---
 
 type Provider = "claude" | "codex";
@@ -630,6 +658,18 @@ function followers(n: number | null): string {
           <label>{{ t("settings.claudeHeavy") }}</label>
           <span class="hint">{{ t("settings.claudeHeavyHint") }}</span>
           <Seg :model-value="claudeModels.heavy" :options="claudeOptions" @update:model-value="setClaudeModel('heavy', $event)" />
+        </div>
+
+        <div v-if="encoder" class="field">
+          <label>{{ t("settings.encoder") }}</label>
+          <span class="hint">{{ t("settings.encoderHint") }}</span>
+          <template v-if="encoder.name && !encoder.forced">
+            <Seg :model-value="encoder.choice" :options="encoderOptions" @update:model-value="setEncoder($event)" />
+            <span class="muted small">{{ t(`settings.encoderWith.${encoder.choice === "gpu" ? encoder.name : "cpu"}`) }}</span>
+          </template>
+          <span v-else-if="encoder.forced" class="muted small">{{ t("settings.encoderForced") }}</span>
+          <div v-else-if="encoder.reason === 'driver'" class="state err">{{ t("settings.encoderDriver", { need: encoder.need }) }}</div>
+          <span v-else class="muted small">{{ t(`settings.encoderMissing.${encoder.reason === "failed" ? "failed" : "none"}`) }}</span>
         </div>
 
         <div v-if="transcription" class="field">

@@ -146,7 +146,8 @@ cd ../backend && ../.venv/bin/python -m studio
 On Apple Silicon, Whisper runs on the GPU through [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper)
 (`TRANSCRIPT_DEVICE=cpu` goes back to faster-whisper on the CPU). The model (about 1.6 GB) is downloaded
 on the first transcription.
-Video is encoded by the Mac's hardware encoder (VideoToolbox); `STUDIO_ENCODER=x264` goes back to libx264.
+Video is encoded by the Mac's hardware encoder (VideoToolbox), or by an NVIDIA card (NVENC) on Windows and
+Linux; Settings → Services switches to the processor (libx264), and so does `STUDIO_ENCODER=x264`.
 The fal.ai key goes in the Keychain:
 `security add-generic-password -U -s FAL_KEY -a "$USER" -w "your-key"`.
 

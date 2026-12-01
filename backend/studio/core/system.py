@@ -2,7 +2,9 @@
 Ce qui touche a la machine : outils en ligne de commande, dialogues natifs (Windows, macOS).
 """
 import functools
+import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -10,6 +12,8 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+from ..config import DATA_DIR
 
 MAC = sys.platform == "darwin"
 # Homebrew (Apple Silicon puis Intel) : absent du PATH quand le studio n'est pas lance d'un terminal
@@ -73,13 +77,57 @@ def filter_script(script: Path) -> list[str]:
     return ["-/filter_complex", str(script)]
 
 
+ENCODER_FILE = DATA_DIR / "encoder.json"
+ENCODERS = ("gpu", "cpu")
+_NVENC_DRIVER = re.compile(r"minimum required Nvidia driver for nvenc is ([\d.]+)")
+
+
 @functools.cache
-def _videotoolbox() -> bool:
-    """L'encodeur matériel des Mac (STUDIO_ENCODER=x264 pour garder libx264)."""
-    if not MAC or os.environ.get("STUDIO_ENCODER", "auto") == "x264":
-        return False
+def hardware_encoder() -> dict:
+    """
+    L'encodeur H.264 matériel de la machine : {"name": "videotoolbox" | "nvenc" | None, "reason", "need"}.
+    - Mac : VideoToolbox (la puce).
+    - Ailleurs : NVENC (carte NVIDIA). ffmpeg l'annonce même sans carte ou avec un pilote trop ancien : on
+      encode donc deux images pour savoir. `reason` dit pourquoi il manque ("driver" : pilote NVIDIA à
+      mettre à jour, `need` donne la version ; "failed" : la carte refuse ; "none" : pas d'encodeur matériel).
+    Mesuré une fois par process : après une mise à jour du pilote, il faut relancer le studio.
+    """
     out = subprocess.run([tool("ffmpeg"), "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
-    return "h264_videotoolbox" in out
+    if MAC:
+        found = "h264_videotoolbox" in out
+        return {"name": "videotoolbox" if found else None, "reason": None if found else "none", "need": None}
+    if "h264_nvenc" not in out:
+        return {"name": None, "reason": "none", "need": None}
+    try:
+        trial = subprocess.run([tool("ffmpeg"), "-hide_banner", "-loglevel", "verbose", "-f", "lavfi", "-i",
+                                "color=black:size=320x240:rate=30", "-frames:v", "2", "-c:v", "h264_nvenc",
+                                "-pix_fmt", "yuv420p", "-f", "null", "-"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return {"name": None, "reason": "failed", "need": None}
+    if trial.returncode == 0:
+        return {"name": "nvenc", "reason": None, "need": None}
+    driver = _NVENC_DRIVER.search(trial.stderr)
+    return {"name": None, "reason": "driver" if driver else "failed", "need": driver.group(1) if driver else None}
+
+
+def encoder_choice() -> str:
+    """Qui encode les rendus : "gpu" (l'encodeur matériel, s'il existe) ou "cpu" (libx264). Le choix des
+    Réglages, relu à chaque rendu ; STUDIO_ENCODER=x264 force le processeur."""
+    if os.environ.get("STUDIO_ENCODER", "auto") == "x264":
+        return "cpu"
+    try:
+        saved = json.loads(ENCODER_FILE.read_text(encoding="utf-8")).get("encoder") if ENCODER_FILE.is_file() else None
+    except (ValueError, AttributeError):
+        saved = None
+    return saved if saved in ENCODERS else "gpu"
+
+
+def save_encoder_choice(choice: str) -> None:
+    if choice not in ENCODERS:
+        raise ValueError("encodeur inconnu")
+    ENCODER_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ENCODER_FILE.write_text(json.dumps({"encoder": choice}), encoding="utf-8")
 
 
 def h264(crf: int, preset: str) -> list[str]:
@@ -88,10 +136,18 @@ def h264(crf: int, preset: str) -> list[str]:
     Sur un Mac, la puce encode : mesuré sur un rush 4K (M5), 5 fois plus vite que libx264 « medium » et
     1,6 fois plus vite que « veryfast », à poids et fidélité (SSIM) équivalents : CRF 18 ~ qualité 70,
     CRF 12 ~ 85. `allow_sw` : repli logiciel de VideoToolbox si la puce refuse le format.
+
+    Avec une carte NVIDIA, NVENC encode (« p5 » et « hq » : le réglage qualité qui reste rapide) ; seul
+    l'encodage part sur la carte, les filtres (zooms, textes) restent au processeur. La correspondance
+    CRF -> CQ (+3) est provisoire : elle n'a pas encore été mesurée sur un rush.
     """
-    if _videotoolbox():
+    hardware = hardware_encoder()["name"] if encoder_choice() == "gpu" else None
+    if hardware == "videotoolbox":
         quality = min(max(round(70 + (18 - crf) * 2.5), 1), 100)
         return ["-c:v", "h264_videotoolbox", "-q:v", str(quality), "-allow_sw", "1"]
+    if hardware == "nvenc":
+        cq = min(max(crf + 3, 1), 51)
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", str(cq), "-b:v", "0"]
     return ["-c:v", "libx264", "-preset", preset, "-crf", str(crf)]
 
 
