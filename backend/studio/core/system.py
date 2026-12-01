@@ -138,16 +138,20 @@ def h264(crf: int, preset: str) -> list[str]:
     CRF 12 ~ 85. `allow_sw` : repli logiciel de VideoToolbox si la puce refuse le format.
 
     Avec une carte NVIDIA, NVENC encode (« p5 » et « hq » : le réglage qualité qui reste rapide) ; seul
-    l'encodage part sur la carte, les filtres (zooms, textes) restent au processeur. La correspondance
-    CRF -> CQ (+3) est provisoire : elle n'a pas encore été mesurée sur un rush.
+    l'encodage part sur la carte, les filtres (zooms, textes) restent au processeur. Mesuré sur un rush
+    1080p (RTX 2080 Ti, i7-7700) : 3,5 fois plus vite que libx264 « veryfast » et 8 fois plus vite que
+    « medium », à fidélité (SSIM) égale et poids égal ou moindre : CRF 12 ~ CQ 16, CRF 18 ~ CQ 21,
+    CRF 20 ~ CQ 23. Sans `maxrate`, NVENC plafonne le débit à celui du niveau 4.0 (~18 Mb/s en 1080p) et
+    la qualité demandée n'est plus tenue : on lui laisse le plafond du niveau 5.1.
     """
     hardware = hardware_encoder()["name"] if encoder_choice() == "gpu" else None
     if hardware == "videotoolbox":
         quality = min(max(round(70 + (18 - crf) * 2.5), 1), 100)
         return ["-c:v", "h264_videotoolbox", "-q:v", str(quality), "-allow_sw", "1"]
     if hardware == "nvenc":
-        cq = min(max(crf + 3, 1), 51)
-        return ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", str(cq), "-b:v", "0"]
+        cq = min(max(round(16 + (crf - 12) * 0.85), 1), 51)
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", str(cq), "-b:v", "0",
+                "-maxrate", "240M", "-bufsize", "480M"]
     return ["-c:v", "libx264", "-preset", preset, "-crf", str(crf)]
 
 
