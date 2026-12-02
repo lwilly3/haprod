@@ -38,6 +38,56 @@ DUCK_ATTACK = 0.3
 DUCK_RELEASE = 0.6
 
 
+# --- transformation d'un plan posé (B-roll) : sa taille, sa place, son opacité. Valeurs fixes pour l'instant ; elles
+# entreront dans KEYED quand elles pourront varier dans le temps.
+# champ → (minimum, maximum, valeur sans effet)
+TRANSFORM: dict[str, tuple[float, float, float]] = {
+    "scale": (0.1, 3.0, 1.0),      # 1 : plein écran (le plan couvre l'image) ; 0.35 : une vignette
+    "x": (-1.0, 1.0, 0.0),         # décalage du centre, en fraction de la largeur (positif : vers la droite)
+    "y": (-1.0, 1.0, 0.0),         # décalage du centre, en fraction de la hauteur (positif : vers le bas)
+    "opacity": (0.0, 1.0, 1.0),
+}
+
+
+def clean_transform(raw: dict) -> dict:
+    """La transformation sûre d'un plan : seulement les champs qui changent quelque chose."""
+    out = {}
+    for field, (low, high, neutral) in TRANSFORM.items():
+        value = round(max(low, min(_num(raw.get(field), neutral), high)), 3)
+        if value != neutral:
+            out[field] = value
+    return out
+
+
+def place_filters(item: dict, w: int, h: int) -> list[str]:
+    """
+    Les filtres ffmpeg qui posent un plan déjà cadré plein écran (w × h) à sa taille, à sa place et à son opacité,
+    sur un calque transparent de la taille de l'image (les transitions s'appliquent ensuite au calque entier, comme
+    dans l'aperçu). Ce qui sort du cadre est coupé. Vide sans transformation.
+    """
+    t = clean_transform(item)
+    if not t:
+        return []
+    scale, opacity = t.get("scale", 1.0), t.get("opacity", 1.0)
+    # tailles et positions paires : la couleur est échantillonnée une fois pour deux pixels
+    even = lambda v: 2 * round(v / 2)  # noqa: E731
+    sw, sh = max(2, even(w * scale)), max(2, even(h * scale))
+    left, top = even(w / 2 + t.get("x", 0.0) * w - sw / 2), even(h / 2 + t.get("y", 0.0) * h - sh / 2)
+    cx, cy = max(0, -left), max(0, -top)
+    cw, ch = min(sw - cx, w - max(left, 0)), min(sh - cy, h - max(top, 0))
+    if cw <= 0 or ch <= 0 or opacity <= 0:
+        # hors du cadre, ou invisible : un calque vide
+        return ["format=yuva420p", "colorchannelmixer=aa=0"]
+    filters = [f"scale={sw}:{sh}:flags=lanczos", "format=yuva420p"]
+    if opacity < 1:
+        filters.append(f"colorchannelmixer=aa={opacity:.3f}")
+    if (cw, ch) != (sw, sh):
+        filters.append(f"crop={cw}:{ch}:{cx}:{cy}")
+    if (cw, ch) != (w, h):
+        filters.append(f"pad={w}:{h}:{max(left, 0)}:{max(top, 0)}:color=black@0")
+    return filters
+
+
 def _num(value, default: float = 0.0) -> float:
     try:
         out = float(value)

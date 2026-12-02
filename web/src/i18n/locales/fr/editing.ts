@@ -140,6 +140,7 @@ export default {
     renderProgress: "Rendu · {pct} %",
     renderPending: "Rendu en attente",
     volume: "Volume",
+    place: { title: "Place", full: "Plein écran", topLeft: "Vignette en haut à gauche", topRight: "Vignette en haut à droite", bottomLeft: "Vignette en bas à gauche", bottomRight: "Vignette en bas à droite", size: "Taille", opacity: "Opacité" },
     fadeIn: "Fondu d’entrée",
     fadeOut: "Fondu de sortie",
     duck: "Baisser sous la voix",

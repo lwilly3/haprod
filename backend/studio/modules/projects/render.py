@@ -134,7 +134,8 @@ def plan(pid: str, quality: str) -> dict:
     aroll = [{**c, **clip_media(c)} for c in timeline["aroll"]]
     ends = lambda x: {"enter": x.get("enter"), "exit": x.get("exit")}
     overlays = [{"path": str(base / b["src"]), "at": b["at"], "in": b["in"], "out": b["out"], "alpha": False,
-                 "lane": "broll", "length": media.probe(base / b["src"]).get("duration") or 0.0, **ends(b)}
+                 "lane": "broll", "length": media.probe(base / b["src"]).get("duration") or 0.0, **ends(b),
+                 **keys.clean_transform(b)}
                 for b in timeline["broll"]]
     # un motion n'a rien avant ni après sa composition : ses bords sont prolongés par son image
     overlays += [{"path": str(motions[m["id"]]), "at": m["at"], "in": 0.0, "out": m["dur"], "alpha": True,
@@ -579,8 +580,11 @@ def chunk_args(p: dict, aroll: Path, span: tuple[int, int], dest: Path, script: 
                      "-i", o["path"]]
             fit = (f"scale={w}:{h}" if o["alpha"] else
                    f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h}")
+            # sa taille, sa place, son opacité : le plan devient un calque transparent de la taille de l'image
+            placed = keys.place_filters(o, w, h)
+            fit = ",".join([fit, *placed])
             if plain:
-                fmt = "yuva420p" if o["alpha"] else "yuv420p"
+                fmt = "yuva420p" if o["alpha"] or placed else "yuv420p"
                 graph.append(f"[{index}:v]fps={rate},{fit},format={fmt},setsar=1,"
                              f"setpts=PTS-STARTPTS+{o['at']:.6f}/TB[o{g}]")
             else:

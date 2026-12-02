@@ -171,6 +171,28 @@ const shiftRange = computed(() => {
 });
 const fmtShift = (d?: number) => (!d ? tr("editing.jl.none") : tr(d < 0 ? "editing.jl.j" : "editing.jl.l", { dur: Math.abs(d).toFixed(2) }));
 const fmtGain = (db?: number) => (db ? `${db > 0 ? "+" : ""}${db} dB` : "0 dB");
+// --- la place d'un B-roll : plein écran, ou une vignette dans un coin (à 4 % du bord)
+const PIP = 0.35, PIP_OFF = round2(0.5 - PIP / 2 - 0.04);
+const PLACES = [
+  { key: "full", glyph: "▣", scale: 1, x: 0, y: 0 },
+  { key: "topLeft", glyph: "◰", scale: PIP, x: -PIP_OFF, y: -PIP_OFF },
+  { key: "topRight", glyph: "◳", scale: PIP, x: PIP_OFF, y: -PIP_OFF },
+  { key: "bottomLeft", glyph: "◱", scale: PIP, x: -PIP_OFF, y: PIP_OFF },
+  { key: "bottomRight", glyph: "◲", scale: PIP, x: PIP_OFF, y: PIP_OFF },
+] as const;
+type Place = (typeof PLACES)[number];
+function round2(n: number) { return Math.round(n * 100) / 100; }
+const placeIs = (b: Broll, p: Place) => (b.scale ?? 1) === p.scale && (b.x ?? 0) === p.x && (b.y ?? 0) === p.y;
+/** Un champ de la place ; à sa valeur sans effet, il disparaît (le plan redevient plein écran, opaque). */
+function setPlaceField(key: "scale" | "x" | "y" | "opacity", v: number, neutral: number) {
+  set<Broll>((x) => { if (v === neutral) delete x[key]; else x[key] = v; });
+}
+function setPlace(p: Place) {
+  setPlaceField("scale", p.scale, 1);
+  setPlaceField("x", p.x, 0);
+  setPlaceField("y", p.y, 0);
+}
+
 /** de combien de dB la musique passe sous la voix (gardé d'une musique à l'autre) */
 const duckDepth = ref(12);
 const FADE_MAX = 5;
@@ -258,6 +280,27 @@ const SOUND_ROLES = computed(() => [["sfx", tr("editing.inspector.sound")], ["mu
               :model-value="(item.data as Broll).enter" @update:model-value="(v) => setEnd('enter', v)" />
             <TransitionPicker :title="tr('transitions.exit')" :model-value="(item.data as Broll).exit" @update:model-value="(v) => setEnd('exit', v)" />
           </div>
+          <div class="row places">
+            <span class="sub">{{ tr("editing.inspector.place.title") }}</span>
+            <button v-for="p in PLACES" :key="p.key" class="btn sm" :class="{ dark: placeIs(item.data as Broll, p) }" :title="tr(`editing.inspector.place.${p.key}`)"
+              @click="setPlace(p)">{{ p.glyph }}</button>
+          </div>
+          <label class="f">{{ tr("editing.inspector.place.size") }} <b class="mono">{{ Math.round(((item.data as Broll).scale ?? 1) * 100) }} %</b>
+            <input type="range" min="0.1" max="2" step="0.01" :value="(item.data as Broll).scale ?? 1"
+              @input="setPlaceField('scale', num($event), 1)" @dblclick="setPlaceField('scale', 1, 1)">
+          </label>
+          <label class="f">{{ tr("editing.inspector.horizontal") }} <b class="mono">{{ ((item.data as Broll).x ?? 0).toFixed(2) }}</b>
+            <input type="range" min="-1" max="1" step="0.01" :value="(item.data as Broll).x ?? 0"
+              @input="setPlaceField('x', num($event), 0)" @dblclick="setPlaceField('x', 0, 0)">
+          </label>
+          <label class="f">{{ tr("editing.inspector.vertical") }} <b class="mono">{{ ((item.data as Broll).y ?? 0).toFixed(2) }}</b>
+            <input type="range" min="-1" max="1" step="0.01" :value="(item.data as Broll).y ?? 0"
+              @input="setPlaceField('y', num($event), 0)" @dblclick="setPlaceField('y', 0, 0)">
+          </label>
+          <label class="f">{{ tr("editing.inspector.place.opacity") }} <b class="mono">{{ Math.round(((item.data as Broll).opacity ?? 1) * 100) }} %</b>
+            <input type="range" min="0" max="1" step="0.01" :value="(item.data as Broll).opacity ?? 1"
+              @input="setPlaceField('opacity', num($event), 1)" @dblclick="setPlaceField('opacity', 1, 1)">
+          </label>
         </template>
 
         <template v-else-if="item.track === 'motion'">

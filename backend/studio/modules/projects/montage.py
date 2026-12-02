@@ -25,7 +25,8 @@ timeline.json (temps de la timeline en secondes, sauf `in` / `out` : temps dans 
       "aroll":   [{"id", "src"?, "in", "out", "transition", "gain_db"?, "pause"?, "audio_shift"?}], # la vidéo source, bout à bout ; transition avec le précédent
       "zooms":   [{"id", "at", "dur", "scale", "x", "y", "style"?, "beat"?}], # zoom sur l'A-roll ; x, y : décalage du centre (fraction) ;
                                                                              # style : smooth (défaut), cut ou slow (ZOOM_STYLES)
-      "broll":   [{"id", "src", "at", "in", "out", "enter"?, "exit"?, "beat"?}], # plans de coupe, au-dessus de l'A-roll (muets)
+      "broll":   [{"id", "src", "at", "in", "out", "enter"?, "exit"?, "beat"?,   # plans de coupe, au-dessus de l'A-roll (muets)
+                   "scale"?, "x"?, "y"?, "opacity"?}],   # taille, place et opacité (absents : plein écran) : keys.TRANSFORM
       "motion":  [{"id", "at", "dur", "title", "kind", "idea", "enter"?, "exit"?, "beat"?}],  # motion design, au-dessus du B-roll
       "audio":   [{"id", "src", "at", "in", "out", "gain_db", "role": "sfx" | "music", "motion"?,
                    "fade_in"?, "fade_out"?, "keys"?}],               # fondus et courbe de volume : voir keys.py
@@ -364,6 +365,7 @@ def clean(pid: str, raw: dict, source_duration: float) -> dict:
             entry = {"id": ident(track, item.get("id")), "src": src, "at": at, "in": a, "out": b}
             if track == "broll":
                 entry.update(_ends(item))
+                entry.update(keys.clean_transform(item))
             if track == "broll" and item.get("beat"):
                 # le beat du storyboard dont il vient
                 entry["beat"] = str(item["beat"])[:20]
@@ -1297,9 +1299,9 @@ def build(pid: str) -> tuple[dict, list[str]]:
         clip = {"asset": asset_key(base / c["src"]) if c.get("src") else "source", "in": c["in"], "out": c["out"]}
         if c.get("gain_db"):
             clip["gain_db"] = c["gain_db"]
-        keys = _zoom_keys(timeline["zooms"], cursor, c["out"] - c["in"])
-        if keys:
-            clip["zoom"] = keys
+        zoom_keys = _zoom_keys(timeline["zooms"], cursor, c["out"] - c["in"])
+        if zoom_keys:
+            clip["zoom"] = zoom_keys
         if c.get("transition") and out["clips"]:
             # Resolve ne relit que le fondu enchaîné : les autres transitions y arrivent en fondu
             clip["transition"] = {"type": "dissolve", "duration": c["transition"]["dur"]}
@@ -1311,7 +1313,7 @@ def build(pid: str) -> tuple[dict, list[str]]:
 
     for b in timeline["broll"]:
         out["video"].append({"asset": asset_key(base / b["src"]), "at": b["at"], "in": b["in"], "out": b["out"],
-                             "lane": 1, "mute": True})
+                             "lane": 1, "mute": True, **keys.clean_transform(b)})
     for m in timeline["motion"]:
         sig = motion_signature(pid, m)
         file = motion_render_file(pid, m["id"], sig) if sig else None
@@ -1324,6 +1326,9 @@ def build(pid: str) -> tuple[dict, list[str]]:
     for s in timeline["audio"]:
         out["audio"].append({"asset": asset_key(base / s["src"]), "at": s["at"], "in": s["in"], "out": s["out"],
                              "gain_db": s["gain_db"], "role": s["role"]})
+    faded = sum(1 for b in timeline["broll"] if b.get("opacity") is not None)
+    if faded:
+        problems.append(f"{faded} B-roll avec une opacité : opaque(s) dans Resolve (exacts dans le rendu du studio)")
     shaped = sum(1 for s in timeline["audio"] if s.get("fade_in") or s.get("fade_out") or s.get("keys"))
     if shaped:
         problems.append(f"{shaped} son(s) avec un fondu ou une courbe de volume : volume fixe dans Resolve "

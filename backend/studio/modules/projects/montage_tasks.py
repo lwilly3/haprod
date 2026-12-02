@@ -154,7 +154,10 @@ La musique de la pause se fait plus tard, à l'habillage musical : n'en mets pas
 "cut" (le cadre saute d'un coup à l'entrée et à la sortie : aparté face caméra, chute, réaction), "slow" \
 (poussée lente à vitesse constante sur toute la durée, retour net à la fin : explication posée, tension ; \
 5 à 15 s, scale 1.05 à 1.15). scale 1.1 à 1.4 ; x, y : décalage du centre en fraction de l'image (−0.5 à 0.5).
-- broll : plan de coupe muet qui couvre l'A-roll (la voix continue). `src` : EXACTEMENT un \
+- broll : plan de coupe muet qui couvre l'A-roll (la voix continue). Pour l'incruster au lieu de couvrir \
+(une vignette dans un coin, la voix restant à l'image) : "scale" (1 : plein écran, 0.35 : une vignette), \
+"x" et "y" (décalage du centre en fraction de l'image, positif vers la droite et vers le bas : 0.3, 0.3 = en bas \
+à droite), "opacity" (0 à 1) ; absents : plein écran, opaque. `src` : EXACTEMENT un \
 chemin listé dans contexte.md ; in/out dans la durée du média. 2 à 6 s en général.
 - motion : `id` nouveau, pris dans les ids qui te sont réservés pour cette demande, dans l'ordre : \
 {", ".join(ids)} (les autres demandes en cours ont les leurs), puis écris montage/motion/<id>.html. \

@@ -140,6 +140,7 @@ export default {
     renderProgress: "Rendering · {pct}%",
     renderPending: "Render queued",
     volume: "Volume",
+    place: { title: "Placement", full: "Full screen", topLeft: "Thumbnail, top left", topRight: "Thumbnail, top right", bottomLeft: "Thumbnail, bottom left", bottomRight: "Thumbnail, bottom right", size: "Size", opacity: "Opacity" },
     fadeIn: "Fade in",
     fadeOut: "Fade out",
     duck: "Duck under the voice",

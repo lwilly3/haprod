@@ -10,6 +10,7 @@
 import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
+import type { Fx } from "../../../lib/transitions";
 import { domToCanvas } from "modern-screenshot";
 import { mmss } from "../../../lib/format";
 import type { Playlist } from "../derush/usePlaylist";
@@ -19,7 +20,7 @@ import LayerVideo from "./LayerVideo.vue";
 import { releaseMedia } from "../../../lib/media";
 import {
   type ArollClip, clipStarts, soundStarts, isImage, slideImage, tcd, TEXT_BORDER, TEXT_FADE, TEXT_FONT, type AnimState, type Beat, type MontageView, type TextNote, type Timeline, type Visual, zoomAmount, soundLevel,
-  type Bus, BUSES, busLevel, type MixState,
+  type Bus, BUSES, busLevel, type MixState, type Placement, placeStyle,
 } from "./types";
 
 const props = defineProps<{
@@ -259,7 +260,9 @@ const ghost = computed(() => {
 
 // --- B-roll : les plans visibles à t, avec leurs transitions (deux à la fois pendant un enchaînement)
 const brolls = computed(() => {
-  const items = props.tl.broll.map((b) => ({ id: b.id, at: b.at, len: b.out - b.in, enter: b.enter, exit: b.exit, src: b.src, in: b.in }));
+  const items: (Placement & { id: string; at: number; len: number; enter?: Fx | null; exit?: Fx | null; src: string; in: number })[] =
+    props.tl.broll.map((b) => ({ id: b.id, at: b.at, len: b.out - b.in, enter: b.enter, exit: b.exit, src: b.src, in: b.in,
+      scale: b.scale, x: b.x, y: b.y, opacity: b.opacity }));
   const bb = brollBeat.value;
   // un beat pas encore posé, s'il n'y a rien d'autre
   if (bb && !items.some((b) => t.value >= b.at && t.value < b.at + b.len)) {
@@ -269,7 +272,8 @@ const brolls = computed(() => {
 });
 const brollLayers = computed(() => layersAt(brolls.value, t.value).map((l) => {
   const b = brolls.value.find((x) => x.id === l.id)!;
-  return { ...l, url: mediaUrl(b.src), time: b.in + l.local };
+  // sa taille, sa place et son opacité, à l'intérieur du calque que les transitions animent
+  return { ...l, url: mediaUrl(b.src), time: b.in + l.local, place: placeStyle(b), box: b };
 }));
 
 // --- motion design
@@ -400,9 +404,14 @@ async function capture(W = 1280): Promise<string | null> {
   }
   for (const b of box.querySelectorAll<HTMLVideoElement>("video.broll")) {
     if (b.readyState < 2 || !b.videoWidth) continue;
-    // en cover
+    // en cover, puis à sa taille, à sa place et à son opacité
     const k = Math.max(W / b.videoWidth, H / b.videoHeight), w = W / k, h = H / k;
-    g.drawImage(b, (b.videoWidth - w) / 2, (b.videoHeight - h) / 2, w, h, 0, 0, W, H);
+    const num = (v: string | undefined, d: number) => (v === undefined ? d : Number(v));
+    const s = num(b.dataset.scale, 1), dx = num(b.dataset.x, 0) * W, dy = num(b.dataset.y, 0) * H;
+    g.save();
+    g.globalAlpha = num(b.dataset.opacity, 1);
+    g.drawImage(b, (b.videoWidth - w) / 2, (b.videoHeight - h) / 2, w, h, W / 2 + dx - (W * s) / 2, H / 2 + dy - (H * s) / 2, W * s, H * s);
+    g.restore();
   }
   for (const f of box.querySelectorAll("iframe")) {
     const doc = f.contentDocument;
@@ -436,7 +445,10 @@ defineExpose({ capture });
       </div>
       <template v-for="l in brollLayers" :key="l.id">
         <div v-if="l.veil && !l.over" class="veil layer" :style="l.veil" />
-        <LayerVideo class="broll" :src="l.url" :time="l.time" :playing="playing" :style="l.style" />
+        <div class="layer placed" :style="l.style">
+          <LayerVideo class="broll" :src="l.url" :time="l.time" :playing="playing" :style="l.place"
+            :data-scale="l.box.scale" :data-x="l.box.x" :data-y="l.box.y" :data-opacity="l.box.opacity" />
+        </div>
         <div v-if="l.veil && l.over" class="veil layer" :style="l.veil" />
       </template>
       <template v-for="l in motionLayers" :key="l.slide.url">
@@ -534,6 +546,8 @@ defineExpose({ capture });
 .ghost { pointer-events: none; }
 .ghost.idle { visibility: hidden; }
 .broll { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+/* le calque d'un B-roll : les transitions l'animent en entier, le plan y est posé à sa taille et à sa place */
+.placed { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 /* les calques d'une transition : la composition (mise à l'échelle par SlideFrame) et l'aplat d'un passage par une couleur */
 .mlayer, .veil { position: absolute; inset: 0; pointer-events: none; }
 .mlayer { overflow: hidden; }

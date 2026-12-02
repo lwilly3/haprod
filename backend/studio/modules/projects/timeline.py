@@ -19,7 +19,8 @@ C'est le format de travail : le dérush en produit une, les étapes suivantes l'
         {"asset": "<id>", "at": s, "in": s, "out": s, "gain_db": -6, "role": "sfx" | "music"}
       ],
       "video": [                      # plans posés au-dessus (B-roll, motion design avec alpha)
-        {"asset": "<id>", "at": s, "in": s, "out": s, "lane": 1, "mute": true}
+        {"asset": "<id>", "at": s, "in": s, "out": s, "lane": 1, "mute": true,
+         "scale": 0.35, "x": 0.3, "y": 0.3}                       # taille et décalage du centre (absents : plein écran)
       ],
       "markers": [{"t": s, "text": "…", "kind": "chapter" | "note"}]
     }
@@ -206,11 +207,17 @@ def fcpxml(timeline: dict, name: str) -> str:
         length = frames(item["out"]) - frames(item["in"])
         # un plan sans son (B-roll muet, motion design) : seule l'image est utilisée
         only_image = ' srcEnable="video"' if (item.get("mute", True) or not a["audio"]) and a["video"] else ""
+        # sa taille et sa place (comme le zoom d'un clip : décalage du centre en pourcentage de la hauteur)
+        placed = ""
+        if any(k in item for k in ("scale", "x", "y")):
+            s = item.get("scale", 1.0)
+            placed = (f'<adjust-transform position="{item.get("x", 0) * width / height * 100 + 0:.4f} '
+                      f'{-item.get("y", 0) * 100 + 0:.4f}" scale="{s:.4f} {s:.4f}"/>')
         attached.setdefault(host, []).append(
             f'<asset-clip ref="{ids[item["asset"]]}" lane="{item.get("lane", 1)}" '
             f'offset="{tc(ins[host] + at - starts[host], True, clips[host]["asset"])}" '
             f'start="{tc(frames(item["in"]), True, item["asset"])}" duration="{tc(length, True)}" '
-            f'name={quoteattr(a["name"])}{only_image}/>')
+            f'name={quoteattr(a["name"])}{only_image}>{placed}</asset-clip>')
     for mark in sorted(timeline.get("markers", []), key=lambda m: m["t"]):
         at = frames(mark["t"])
         host = host_of(at)

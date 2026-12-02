@@ -35,7 +35,22 @@ export function zoomAmount(z: { at: number; dur: number; style?: ZoomStyle }, t:
   return style === "slow" ? k : k * k * (3 - 2 * k);
 }
 /** enter / exit : la transition depuis et vers ce qui est dessous (absente : coupe franche) */
-export interface Broll { id: string; src: string; at: number; in: number; out: number; enter?: Fx | null; exit?: Fx | null }
+/**
+ * La taille, la place et l'opacité d'un plan posé (backend keys.TRANSFORM) : scale 1 = plein écran, x / y le décalage
+ * du centre en fraction de l'image (positif : à droite, en bas). Absents : plein écran, opaque.
+ */
+export interface Placement { scale?: number; x?: number; y?: number; opacity?: number }
+export interface Broll extends Placement { id: string; src: string; at: number; in: number; out: number; enter?: Fx | null; exit?: Fx | null }
+export const PLACE_FIELDS = ["scale", "x", "y", "opacity"] as const;
+export const isPlaced = (b: Placement) => PLACE_FIELDS.some((k) => b[k] !== undefined);
+/** Le style CSS d'un plan placé, sur un calque de la taille de l'image (le rendu fait le même calcul : keys.place_filters). */
+export function placeStyle(b: Placement): Record<string, string> {
+  if (!isPlaced(b)) return {};
+  return {
+    transform: `translate(${(b.x ?? 0) * 100}%, ${(b.y ?? 0) * 100}%) scale(${b.scale ?? 1})`,
+    ...(b.opacity !== undefined ? { opacity: String(b.opacity) } : {}),
+  };
+}
 export interface Motion { id: string; at: number; dur: number; title: string; kind: string; idea: string; enter?: Fx | null; exit?: Fx | null }
 /** Un point clé : `t` dans le temps du MÉDIA (comme `in` / `out`), `v` la valeur à cet instant. */
 export interface KeyPoint { t: number; v: number }
