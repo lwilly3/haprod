@@ -27,6 +27,7 @@ timeline.json (temps de la timeline en secondes, sauf `in` / `out` : temps dans 
                                                                              # style : smooth (défaut), cut ou slow (ZOOM_STYLES)
       "broll":   [{"id", "src", "at", "in", "out", "enter"?, "exit"?, "beat"?,   # plans de coupe, au-dessus de l'A-roll (muets)
                    "scale"?, "x"?, "y"?, "opacity"?,     # taille, place et opacité (absents : plein écran) : keys.TRANSFORM
+                   "lane"?,                              # sa piste (absent : 0, celle du bas ; plus haut : par-dessus) : keys.LANES
                    "speed"?,                             # vitesse (absent : 1) ; `out` − `in` reste sa durée sur la timeline : keys.SPEED
                    "color"?}],                           # correction de couleur, aussi sur un clip de l'A-roll : keys.COLOR
       "motion":  [{"id", "at", "dur", "title", "kind", "idea", "enter"?, "exit"?, "beat"?}],  # motion design, au-dessus du B-roll
@@ -163,7 +164,7 @@ LOCKABLE = ("texts", "motion", "zooms", "broll", "aroll", "music", "sfx")
 
 
 def clean_tracks(raw) -> dict:
-    """{piste: {name?, locked?}} : seulement les pistes connues, et ce qui diffère du réglage d'origine."""
+    """{piste: {name?, locked?, lanes?}} : seulement les pistes connues, et ce qui diffère du réglage d'origine."""
     out = {}
     for key in ROW_KEYS if isinstance(raw, dict) else ():
         value = raw.get(key)
@@ -175,6 +176,10 @@ def clean_tracks(raw) -> dict:
             entry["name"] = name
         if value.get("locked") is True and key in LOCKABLE:
             entry["locked"] = True
+        # le nombre de pistes de B-roll affichées (les pistes vides ajoutées à la main)
+        lanes = int(max(1, min(keys._num(value.get("lanes"), 1), keys.LANES))) if key == "broll" else 1
+        if lanes > 1:
+            entry["lanes"] = lanes
         if entry:
             out[key] = entry
     return out
@@ -415,6 +420,8 @@ def clean(pid: str, raw: dict, source_duration: float) -> dict:
                 entry.update(keys.clean_transform(item))
                 if speed != 1:
                     entry["speed"] = speed
+                if lane := keys.clean_lane(item.get("lane")):
+                    entry["lane"] = lane
                 if color := keys.clean_color(item.get("color")):
                     entry["color"] = color
             if track == "broll" and item.get("beat"):
@@ -1364,7 +1371,7 @@ def build(pid: str) -> tuple[dict, list[str]]:
 
     for b in timeline["broll"]:
         out["video"].append({"asset": asset_key(base / b["src"]), "at": b["at"], "in": b["in"], "out": b["out"],
-                             "lane": 1, "mute": True, **keys.clean_transform(b)})
+                             "lane": 1 + (b.get("lane") or 0), "mute": True, **keys.clean_transform(b)})
     for m in timeline["motion"]:
         sig = motion_signature(pid, m)
         file = motion_render_file(pid, m["id"], sig) if sig else None
@@ -1373,7 +1380,7 @@ def build(pid: str) -> tuple[dict, list[str]]:
             continue
         out["video"].append({"asset": asset_key(file), "at": m["at"], "in": 0.0,
                              "out": min(m["dur"], out["assets"][asset_key(file)]["duration"] or m["dur"]),
-                             "lane": 2, "mute": True})
+                             "lane": 1 + keys.LANES, "mute": True})
     for s in timeline["audio"]:
         out["audio"].append({"asset": asset_key(base / s["src"]), "at": s["at"], "in": s["in"], "out": s["out"],
                              "gain_db": s["gain_db"], "role": s["role"]})

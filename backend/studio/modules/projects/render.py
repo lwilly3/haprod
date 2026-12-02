@@ -144,7 +144,7 @@ def plan(pid: str, quality: str) -> dict:
     aroll = [{**c, **clip_media(c)} for c in timeline["aroll"]]
     ends = lambda x: {"enter": x.get("enter"), "exit": x.get("exit")}
     overlays = [{"path": str(base / b["src"]), "at": b["at"], "in": b["in"], "out": b["out"], "alpha": False,
-                 "lane": "broll", "length": media.probe(base / b["src"]).get("duration") or 0.0, **ends(b),
+                 "lane": f"broll{b.get('lane') or 0}", "length": media.probe(base / b["src"]).get("duration") or 0.0, **ends(b),
                  **keys.clean_transform(b), "color": b.get("color"), "speed": b.get("speed") or 1.0,
                  "colorspace": media.probe(base / b["src"]).get("colorspace")}
                 for b in timeline["broll"]]
@@ -492,9 +492,10 @@ def overlay_groups(overlays: list[dict], fps: Fraction) -> list[list[dict]]:
         return round(t * fps) / fps
 
     groups: list[list[dict]] = []
-    for lane in ("broll", "motion"):
-        items = sorted((o for o in overlays if o.get("lane", "motion" if o["alpha"] else "broll") == lane),
-                       key=lambda o: o["at"])
+    # les pistes de B-roll de bas en haut (« broll0 », « broll1 »…), puis les motions : l'ordre des calques
+    lane_of = lambda o: o.get("lane", "motion" if o["alpha"] else "broll0")
+    for lane in [*sorted({lane_of(o) for o in overlays if lane_of(o) != "motion"}), "motion"]:
+        items = sorted((o for o in overlays if lane_of(o) == lane), key=lambda o: o["at"])
         prev = None
         for o in items:
             o = {**o, "len": o["out"] - o["in"], "pre": 0.0, "post": 0.0, "join": None}
@@ -596,7 +597,7 @@ def chunk_args(p: dict, aroll: Path, span: tuple[int, int], dest: Path, script: 
             # ce qu'il y a vraiment dans le média avant et après le plan ; le reste : sa première / dernière image
             # (en secondes de la timeline ; un plan ralenti ou accéléré lit `speed` fois plus de son média)
             speed = o.get("speed") or 1.0
-            before = min(o["pre"], o["in"] / speed) if o["lane"] == "broll" else 0.0
+            before = min(o["pre"], o["in"] / speed) if o["lane"] != "motion" else 0.0
             after = max(0.0, min(o["post"], (o["length"] - o["in"]) / speed - o["len"])) if o["length"] else 0.0
             total = o["pre"] + o["len"] + o["post"]
             args += ["-threads", "2", "-ss", f"{o['in'] - before * speed:.6f}",

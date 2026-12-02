@@ -88,6 +88,15 @@ def place_filters(item: dict, w: int, h: int) -> list[str]:
     return filters
 
 
+# --- pistes de B-roll : "lane" (absent : 0, la piste du bas). Une piste plus haute passe par-dessus : une vignette
+# sur un plan plein écran. Les enchaînements (un plan collé au précédent) se font dans une même piste.
+LANES = 4
+
+
+def clean_lane(raw) -> int:
+    return int(max(0, min(_num(raw), LANES - 1)))
+
+
 # --- vitesse d'un B-roll : "speed" (absent : 1). Le plan garde sa durée sur la timeline (`out` − `in`) ; il lit
 # `speed` fois cette durée dans son média, à partir de `in`. 0,5 : ralenti deux fois, 2 : accéléré deux fois.
 SPEED = (0.1, 8.0)

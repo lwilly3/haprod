@@ -100,7 +100,7 @@ export default {
   speed: { label: "Speed", hint: "Slow or fast motion: the shot shows the same part of its media, its length on the timeline changes. Double-click: normal speed" },
   proxy: { label: "Light preview", title: "Makes small copies of heavy videos (4K…) for a smooth preview. The render and the export always use the original media. Click: turn on or off", off: "off", pending: "{pct} %", ready: "ready", error: "failed" },
   angle: { sync: "Sync to the voice", title: "Multicam: if this shot was filmed at the same time as the A-roll (a second angle), its picture is aligned to the voice by comparing both sounds. The shot keeps its place; the part read in its media changes", done: "Shot synced to the voice ({shift} s in its media)" },
-  trackPrefs: { lock: "Lock the track: its items can no longer be selected, moved or deleted", unlock: "Unlock the track", renameTitle: "Double-click: rename the track" },
+  trackPrefs: { addLane: "Add a B-roll track: a shot on a higher track goes on top (a picture-in-picture over a full-screen shot). Drag a shot up or down to change its track", removeLane: "Remove the top track (if it is empty)", lock: "Lock the track: its items can no longer be selected, moved or deleted", unlock: "Unlock the track", renameTitle: "Double-click: rename the track" },
   lanes: {
     beats: "Beats",
     chapters: "Chapters",

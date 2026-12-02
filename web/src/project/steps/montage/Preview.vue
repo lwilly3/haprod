@@ -287,8 +287,8 @@ const ghost = computed(() => {
 
 // --- B-roll : les plans visibles à t, avec leurs transitions (deux à la fois pendant un enchaînement)
 const brolls = computed(() => {
-  const items: (Placement & { color?: Color; speed?: number; id: string; at: number; len: number; enter?: Fx | null; exit?: Fx | null; src: string; in: number })[] =
-    props.tl.broll.map((b) => ({ id: b.id, at: b.at, len: b.out - b.in, enter: b.enter, exit: b.exit, src: b.src, in: b.in,
+  const items: (Placement & { color?: Color; speed?: number; lane?: number; id: string; at: number; len: number; enter?: Fx | null; exit?: Fx | null; src: string; in: number })[] =
+    props.tl.broll.map((b) => ({ id: b.id, at: b.at, len: b.out - b.in, enter: b.enter, exit: b.exit, src: b.src, in: b.in, lane: b.lane ?? 0,
       scale: b.scale, x: b.x, y: b.y, opacity: b.opacity, color: b.color, speed: b.speed }));
   const bb = brollBeat.value;
   // un beat pas encore posé, s'il n'y a rien d'autre
@@ -297,7 +297,9 @@ const brolls = computed(() => {
   }
   return items;
 });
-const brollLayers = computed(() => layersAt(brolls.value, t.value).map((l) => {
+// piste par piste, de bas en haut : les enchaînements se font dans une piste, une piste plus haute passe par-dessus
+const brollLayers = computed(() => [...new Set(brolls.value.map((b) => b.lane ?? 0))].sort((a, b) => a - b)
+  .flatMap((lane) => layersAt(brolls.value.filter((b) => (b.lane ?? 0) === lane), t.value)).map((l) => {
   const b = brolls.value.find((x) => x.id === l.id)!;
   // sa taille, sa place et son opacité, à l'intérieur du calque que les transitions animent
   return { ...l, url: mediaUrl(b.src), time: b.in + l.local * (b.speed ?? 1), place: placeStyle(b), box: b };

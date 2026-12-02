@@ -114,10 +114,12 @@ export function bladeItem(tl: Timeline, track: Track, id: string, t: number): st
     const i = list.findIndex((x) => x.id === id);
     const x = list[i];
     if (!x || t <= x.at + MIN || t >= x.at + x.out - x.in - MIN) return null;
-    const cut = x.in + (t - x.at), nid = newId(tl, track === "broll" ? "b" : "s");
+    const nid = newId(tl, track === "broll" ? "b" : "s");
+    // un B-roll ralenti ou accéléré : `out` − `in` est sa durée sur la timeline, il lit `speed` fois plus de son média
+    const speed = (x as Broll).speed ?? 1, cut = x.in + (t - x.at) * speed, rest = x.at + x.out - x.in - t;
     // le fondu d'entrée reste à la première moitié, celui de sortie à la seconde ; la courbe (dans le temps du
     // média) aux deux
-    const first = { ...x, out: round(cut) }, second = { ...x, id: nid, at: round(t), in: round(cut) };
+    const first = { ...x, out: round(x.in + (t - x.at)) }, second = { ...x, id: nid, at: round(t), in: round(cut), out: round(cut + rest) };
     delete (first as Sound).fade_out;
     delete (second as Sound).fade_in;
     list.splice(i, 1, first, second);

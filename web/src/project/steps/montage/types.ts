@@ -72,6 +72,8 @@ export function zoomAmount(z: { at: number; dur: number; style?: ZoomStyle }, t:
 export interface Placement { scale?: number; x?: number; y?: number; opacity?: number }
 export interface Broll extends Placement {
   id: string; src: string; at: number; in: number; out: number; enter?: Fx | null; exit?: Fx | null; color?: Color;
+  /** sa piste (absent : 0, celle du bas ; une piste plus haute passe par-dessus) */
+  lane?: number;
   /** sa vitesse (absent : 1). `out` − `in` reste sa durée sur la timeline : il lit `speed` fois cette durée dans son média */
   speed?: number;
 }
@@ -186,7 +188,9 @@ export interface ProxyState {
 }
 
 /** Le nom donné à une piste et son verrou (une piste verrouillée : ses éléments ne se sélectionnent plus). */
-export type TrackPrefs = Record<string, { name?: string; locked?: boolean }>;
+export type TrackPrefs = Record<string, { name?: string; locked?: boolean; /** B-roll : le nombre de pistes affichées */ lanes?: number }>;
+/** Le nombre de pistes de B-roll au plus (backend keys.LANES). */
+export const BROLL_LANES = 4;
 
 export interface MontageView {
   timeline: Timeline;
@@ -361,7 +365,11 @@ export function spanOf(tl: Timeline, track: Track, id: string): [number, number]
 export function prevJoined(tl: Timeline, track: "broll" | "motion", id: string): string | null {
   const span = spanOf(tl, track, id);
   if (!span) return null;
-  const prev = (tl[track] as { id: string }[]).find((x) => x.id !== id && Math.abs((spanOf(tl, track, x.id)?.[1] ?? -1) - span[0]) <= 0.05);
+  // (dans la même piste de B-roll)
+  const lane = (x: { lane?: number }) => x.lane ?? 0;
+  const me = (tl[track] as { id: string; lane?: number }[]).find((x) => x.id === id)!;
+  const prev = (tl[track] as { id: string; lane?: number }[]).find((x) => x.id !== id && lane(x) === lane(me)
+    && Math.abs((spanOf(tl, track, x.id)?.[1] ?? -1) - span[0]) <= 0.05);
   return prev?.id ?? null;
 }
 

@@ -21,7 +21,7 @@ import { fxName } from "../../../lib/transitions";
 import { MEDIA_DRAG, pauseOf, setMotionDur, trimAroll } from "./ops";
 import {
   audioShiftRange, curveAt, ENV_RANGE, isShaped, type Sound, soundLevel, soundStarts, type Bus, type MixState,
-  clipStarts, clone, fxMax, type ArollClip, type AvailableMedia, fxSpan, prevJoined, spanOf, type Broll, type FxEnd, type ItemRef, type Motion, type MontageView, type Selection, type Timeline, type TrackPrefs,
+  clipStarts, clone, fxMax, type ArollClip, type AvailableMedia, fxSpan, prevJoined, spanOf, type Broll, type FxEnd, type ItemRef, type Motion, type MontageView, type Selection, type Timeline, type TrackPrefs, BROLL_LANES,
   type Track, type ZoomStyle,
 } from "./types";
 
@@ -108,10 +108,26 @@ function rename(key: RowKey, e: Event) {
 }
 
 const RULER = 22;
-const tops = (() => {
+// --- les pistes de B-roll : la piste grandit vers le haut, la piste 0 en bas (au contact de l'A-roll). Il y en a
+// autant que les plans en occupent, ou que le client en a ajouté (`tracks.broll.lanes`)
+const BROLL_SUB = 30;
+const laneOf = (b: Broll) => Math.min(BROLL_LANES - 1, b.lane ?? 0);
+const brollLanes = computed(() => Math.min(BROLL_LANES, Math.max(1, props.tracks?.broll?.lanes ?? 1, ...props.tl.broll.map((b) => laneOf(b) + 1))));
+const brollTop = (b: Broll) => tops.value.broll + 2 + (brollLanes.value - 1 - laneOf(b)) * BROLL_SUB;
+/** Une piste de plus (vide), ou la plus haute retirée si elle est vide. */
+const brollUsed = computed(() => Math.max(1, ...props.tl.broll.map((b) => laneOf(b) + 1)));
+function setBrollLanes(n: number) {
+  const lanes = Math.max(brollUsed.value, Math.min(BROLL_LANES, n));
+  const entry = { ...props.tracks?.broll, lanes };
+  if (lanes <= 1) delete (entry as { lanes?: number }).lanes;
+  const next: TrackPrefs = { ...props.tracks };
+  if (Object.keys(entry).length) next.broll = entry; else delete next.broll;
+  emit("tracks", next);
+}
+const tops = computed(() => {
   let y = RULER;
-  return Object.fromEntries(ROWS.map((r) => { const o = y; y += r.h + 2; return [r.key, o]; })) as Record<RowKey, number>;
-})();
+  return Object.fromEntries(ROWS.map((r) => { const o = y; y += rowHeight(r.key) + 2; return [r.key, o]; })) as Record<RowKey, number>;
+});
 // les sons qui se chevauchent passent sur des sous-pistes : la piste des sons (la dernière) grandit d'autant
 const SFX_SUB = 20;
 const sfxLanes = computed(() => {
@@ -126,7 +142,7 @@ const sfxLanes = computed(() => {
   return { lane, count: Math.max(1, ends.length) };
 });
 const sfxH = computed(() => sfxLanes.value.count * SFX_SUB + 4);
-const rowHeight = (key: RowKey) => (key === "sfx" ? sfxH.value : rowH[key]);
+const rowHeight = (key: RowKey) => (key === "sfx" ? sfxH.value : key === "broll" ? brollLanes.value * BROLL_SUB + 4 : rowH[key]);
 const height = computed(() => RULER + ROWS.reduce((n, r) => n + rowHeight(r.key) + 2, 0));
 
 // --- zoom et défilement
@@ -250,9 +266,12 @@ const fxV = computed(() => {
   }
   return out;
 });
-function fxBox(track: FxTrack) {
+function fxBox(track: FxTrack, id: string) {
+  // la transition d'un B-roll : dans la moitié basse de sa piste
+  const b = track === "broll" ? props.tl.broll.find((x) => x.id === id) : undefined;
+  if (b) return { top: brollTop(b) - 2 + Math.round(BROLL_SUB / 2), height: Math.floor(BROLL_SUB / 2) - 1 };
   const h = ROWS.find((r) => r.key === track)!.h;
-  return { top: tops[track] + Math.round(h / 2), height: Math.floor(h / 2) - 1 };
+  return { top: tops.value[track] + Math.round(h / 2), height: Math.floor(h / 2) - 1 };
 }
 const isFxSel = (track: Track, id: string, fx: FxEnd) => !!sel.value && "item" in sel.value
   && sel.value.item.track === track && sel.value.item.id === id && sel.value.item.fx === fx;
@@ -469,9 +488,9 @@ function applyGhost(d: NonNullable<typeof ghostDrag>, t: number) {
   emit("beat", d.id, round(at), round(end - at));
 }
 
-let drag: { track: Track; id: string; mode: Mode; t0: number; origin: Timeline; pts: number[]; moved: boolean; fx?: FxEnd;
+let drag: { track: Track; id: string; mode: Mode; t0: number; /** la hauteur de la souris au départ */ y0: number; origin: Timeline; pts: number[]; moved: boolean; fx?: FxEnd;
   /** les éléments déplacés ensemble */
-  group?: ItemRef[]; /** A-roll : le rang où le clip arriverait */ to?: number } | null = null;
+  group?: ItemRef[]; /** A-roll : le rang où le clip arriverait */ to?: number; /** B-roll : la piste où il arrive */ lane?: number } | null = null;
 let rangeDrag: { a: number } | null = null;
 // la tête de lecture tirée sur la règle s'aimante aux coupes et aux bords des éléments (Alt : sans aimant)
 let scrub: number[] | null = null;
@@ -502,7 +521,7 @@ function down(e: PointerEvent, track: Track, id: string, mode: Mode = "move") {
     sel.value = { item: { track, id } };
   }
   const except = new Set(group ? group.map((p) => p.id) : [id]);
-  drag = { track, id, mode, t0: t, origin: clone(props.tl), pts: snapPointsBut(except), moved: false, group };
+  drag = { track, id, mode, t0: t, y0: e.clientY, origin: clone(props.tl), pts: snapPointsBut(except), moved: false, group };
   emit("hold", true);
   (e.target as HTMLElement).setPointerCapture(e.pointerId);
 }
@@ -591,7 +610,7 @@ function downFx(e: PointerEvent, track: Track, id: string, fx: FxEnd, mode: Mode
   e.stopPropagation();
   sel.value = { item: { track, id, fx } };
   if (mode === "move") return;
-  drag = { track, id, mode, t0: timeAt(e), origin: clone(props.tl), pts: [], moved: false, fx };
+  drag = { track, id, mode, t0: timeAt(e), y0: e.clientY, origin: clone(props.tl), pts: [], moved: false, fx };
   emit("hold", true);
   (e.target as HTMLElement).setPointerCapture(e.pointerId);
 }
@@ -649,8 +668,13 @@ function apply(tl: Timeline, d: NonNullable<typeof drag>, t: number) {
     let at = o.at + dt;
     const snapA = snap(at, d.pts), snapB = snap(at + len, d.pts) - len;
     at = Math.abs(snapA - at) <= Math.abs(snapB - at) ? snapA : snapB;
+    // un plan seulement changé de piste (la souris n'a pas bougé dans le temps) garde sa place, sans aimant
+    if (d.lane != null && Math.abs(t - d.t0) * pps.value < 3) at = o.at;
     it.at = round(Math.max(0, Math.min(props.total - 0.1, at)));
     if (d.group) return shiftGroup(tl, d, it.at - o.at);
+    if (d.track === "broll" && d.lane != null) {
+      if (d.lane) (it as Broll).lane = d.lane; else delete (it as Broll).lane;
+    }
   } else if (d.mode === "left") {
     let at = snap(o.at + dt, d.pts);
     at = Math.min(at, o.at + len - 0.1);
@@ -745,9 +769,18 @@ function dragTo(e: PointerEvent) {
     applyGhost(ghostDrag, t);
   } else if (drag) {
     const t = timeAt(e);
-    if (!drag.moved && Math.abs(t - drag.t0) * pps.value < 3) return;
-    drag.moved = true;
     const d = drag;
+    // un B-roll glissé seul change de piste quand la souris passe sur une autre (même sans bouger dans le temps)
+    // (compté depuis le point de départ de la souris : la fiche qui s'ouvre à la sélection peut décaler la timeline)
+    let lane: number | undefined;
+    const from = d.track === "broll" ? d.origin.broll.find((b) => b.id === d.id) : undefined;
+    if (from && d.mode === "move" && !d.fx && !d.group && brollLanes.value > 1) {
+      lane = Math.max(0, Math.min(brollLanes.value - 1, laneOf(from) - Math.round((e.clientY - d.y0) / BROLL_SUB)));
+    }
+    const changed = lane != null && !!from && lane !== laneOf(from);
+    if (!d.moved && !changed && Math.abs(t - d.t0) * pps.value < 3) return;
+    d.moved = true;
+    d.lane = lane;
     if (d.track === "aroll" && d.mode === "move" && !d.fx) {
       // le clip change de place au lâcher : le trait montre le raccord où il arrive
       const cuts = [...starts.value, props.total], from = props.tl.aroll.findIndex((c) => c.id === d.id);
@@ -835,7 +868,7 @@ const dropAt = ref<{ t: number; aroll: boolean } | null>(null);
 function dropTarget(e: DragEvent) {
   const rect = scroller.value!.getBoundingClientRect();
   const y = e.clientY - rect.top;
-  const aroll = y >= tops.aroll && y < tops.aroll + rowH.aroll;
+  const aroll = y >= tops.value.aroll && y < tops.value.aroll + rowH.aroll;
   const t = timeAt(e);
   return { t: aroll ? snap(t, [props.t, ...starts.value, props.total]) : snap(t, snapPoints("")), aroll };
 }
@@ -885,6 +918,10 @@ function motionState(id: string) {
           :title="tr(locked(r.key) ? 'editing.trackPrefs.unlock' : 'editing.trackPrefs.lock')" @click="setTrack(r.key, { locked: !locked(r.key) })">
           <svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><rect x="1.5" y="4.5" width="7" height="5" rx="1" fill="currentColor" /><path :d="locked(r.key) ? 'M3 4.5V3a2 2 0 0 1 4 0v1.5' : 'M3 4.5V3a2 2 0 0 1 4 0'" fill="none" stroke="currentColor" stroke-width="1.2" /></svg>
         </button>
+        <template v-if="r.key === 'broll'">
+          <button v-if="brollLanes > brollUsed" class="ms lane-btn" :title="tr('editing.trackPrefs.removeLane')" @click="setBrollLanes(brollLanes - 1)">−</button>
+          <button v-if="brollLanes < BROLL_LANES" class="ms lane-btn" :title="tr('editing.trackPrefs.addLane')" @click="setBrollLanes(brollLanes + 1)">+</button>
+        </template>
         <template v-if="mix && MIX_ROWS[r.key]">
           <button class="ms" :class="{ on: mix.mute[MIX_ROWS[r.key]!] }" :title="tr('editing.mix.mute')" @click="emit('mix', MIX_ROWS[r.key]!, 'mute')">M</button>
           <button class="ms solo" :class="{ on: mix.solo[MIX_ROWS[r.key]!] }" :title="tr('editing.mix.solo')" @click="emit('mix', MIX_ROWS[r.key]!, 'solo')">S</button>
@@ -953,7 +990,7 @@ function motionState(id: string) {
 
         <!-- B-roll -->
         <div v-for="v in brollV" :key="v.it.id" class="item broll" :class="{ on: isSel('broll', v.it.id) }"
-          :style="{ top: `${tops.broll + 2}px`, height: `${rowH.broll - 4}px`, left: `${x(v.a)}px`, width: `${Math.max(3, x(v.b - v.a))}px` }"
+          :style="{ top: `${brollTop(v.it)}px`, height: `${BROLL_SUB - 2}px`, left: `${x(v.a)}px`, width: `${Math.max(3, x(v.b - v.a))}px` }"
           :title="nameOf(v.it.src)" @pointerdown="down($event, 'broll', v.it.id)" @dblclick="goTo(v.a)">
           <i class="edge l" @pointerdown="down($event, 'broll', v.it.id, 'left')" />
           <span>{{ nameOf(v.it.src) }}</span>
@@ -986,7 +1023,7 @@ function motionState(id: string) {
 
         <!-- transitions : au-dessus des plans ; tirer un bord change la durée -->
         <div v-for="f in fxV" :key="`${f.id}-${f.fx}`" class="fx" :class="{ on: isFxSel(f.track, f.id, f.fx) }"
-          :style="{ top: `${fxBox(f.track).top}px`, height: `${fxBox(f.track).height}px`, left: `${x(f.a)}px`, width: `${Math.max(8, x(f.b - f.a))}px` }"
+          :style="{ top: `${fxBox(f.track, f.id).top}px`, height: `${fxBox(f.track, f.id).height}px`, left: `${x(f.a)}px`, width: `${Math.max(8, x(f.b - f.a))}px` }"
           :title="`${fxName(f.name)} · ${(f.b - f.a).toFixed(2).replace('.', ',')} s`" @pointerdown="downFx($event, f.track, f.id, f.fx)" @dblclick="goTo(f.a)">
           <i v-if="f.centered || f.fx === 'exit'" class="edge l" @pointerdown="downFx($event, f.track, f.id, f.fx, 'left')" />
           <span v-if="x(f.b - f.a) > 46">{{ fxName(f.name) }}</span>
@@ -1062,6 +1099,8 @@ function motionState(id: string) {
   font: 600 9.5px/1 inherit; color: var(--faint); cursor: pointer;
 }
 .ms.on { background: #D64545; border-color: #D64545; color: #fff; }
+.ms.lane-btn { flex: none; font-size: 11px; }
+.lane.broll { background-image: repeating-linear-gradient(to bottom, transparent 0 31px, var(--line) 31px 32px); background-size: 100% 30px; background-position: 0 2px; }
 .ms.lock { display: none; align-items: center; justify-content: center; flex: none; }
 .lab:hover .ms.lock, .ms.lock.on { display: inline-flex; }
 .ms.lock.on { background: var(--ink); border-color: var(--ink); }
