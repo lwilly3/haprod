@@ -591,7 +591,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <Timeline ref="timeline" v-model:selection="selection" v-model:picked="picked" :tl="tl" :total="M.total.value" :t="t" :tool="tool"
           :source-duration="view.source.duration" :analysis="view.analysis" :peaks="peaks"
           :media="view.media" :motions="view.motions" :playing="player.playing.value" :ghosts="ghosts" :beat-sel="beatSel"
-          :words="SB.view.value?.words" :lead="SB.view.value?.lead" :tail="SB.view.value?.tail" :mix="mix" :sound-peaks="soundPeaks"
+          :words="SB.view.value?.words" :lead="SB.view.value?.lead" :tail="SB.view.value?.tail" :mix="mix" :sound-peaks="soundPeaks" :tracks="view.tracks" @tracks="M.setTracks"
           @mix="(bus: Bus, what: 'mute' | 'solo') => (mix[what][bus] = !mix[what][bus])"
           @seek="seek" @edit="edit" @commit="M.save(150)" @hold="(h: boolean) => (M.holding.value = h)" @blade="blade"
           @reorder="reorder" @ghost="openBeat" @beat="moveBeat" @beat-commit="SB.flush()" @drop="dropMedia" />

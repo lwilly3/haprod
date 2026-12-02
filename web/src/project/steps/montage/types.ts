@@ -185,6 +185,9 @@ export interface ProxyState {
   urls: Record<string, string>;
 }
 
+/** Le nom donné à une piste et son verrou (une piste verrouillée : ses éléments ne se sélectionnent plus). */
+export type TrackPrefs = Record<string, { name?: string; locked?: boolean }>;
+
 export interface MontageView {
   timeline: Timeline;
   /** l'empreinte de cette version, renvoyée avec une retouche */
@@ -196,6 +199,8 @@ export interface MontageView {
   };
   voice: VoiceState;
   proxy: ProxyState;
+  /** le nom et le verrou des pistes de l'éditeur, par piste (Timeline.vue, ROWS) */
+  tracks: TrackPrefs;
   media: Record<string, { name: string; duration: number | null; url: string }>;
   motions: Record<string, MotionState>;
   can_undo: boolean;

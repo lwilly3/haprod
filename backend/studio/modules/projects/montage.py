@@ -154,6 +154,47 @@ def root(pid: str) -> Path:
     return service.project_dir(pid) / MONTAGE_DIR
 
 
+# --- Les pistes de l'éditeur : leur nom et leur verrou (montage/tracks.json). Un réglage de l'éditeur, pas du
+# montage : il n'entre ni dans la timeline, ni dans son historique, ni dans le rendu.
+TRACKS_FILE = "tracks.json"
+# les pistes de l'éditeur (web montage/Timeline.vue, ROWS) ; celles qui portent des éléments se verrouillent
+ROW_KEYS = ("chapters", "texts", "beats", "motion", "zooms", "broll", "aroll", "voice", "music", "sfx")
+LOCKABLE = ("texts", "motion", "zooms", "broll", "aroll", "music", "sfx")
+
+
+def clean_tracks(raw) -> dict:
+    """{piste: {name?, locked?}} : seulement les pistes connues, et ce qui diffère du réglage d'origine."""
+    out = {}
+    for key in ROW_KEYS if isinstance(raw, dict) else ():
+        value = raw.get(key)
+        if not isinstance(value, dict):
+            continue
+        entry = {}
+        name = " ".join(str(value.get("name") or "").split())[:24]
+        if name:
+            entry["name"] = name
+        if value.get("locked") is True and key in LOCKABLE:
+            entry["locked"] = True
+        if entry:
+            out[key] = entry
+    return out
+
+
+def tracks(pid: str) -> dict:
+    try:
+        return clean_tracks(json.loads((root(pid) / TRACKS_FILE).read_text(encoding="utf-8")))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def set_tracks(pid: str, raw) -> dict:
+    out = clean_tracks(raw)
+    path = root(pid) / TRACKS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
 def motion_dir(pid: str) -> Path:
     return root(pid) / MOTION_DIR
 

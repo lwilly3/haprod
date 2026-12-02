@@ -1635,6 +1635,8 @@ def _montage_view(pid: str) -> dict:
         "voice": voice.state(pid, project, timeline),
         # l'aperçu léger : les copies en petite taille des vidéos lourdes, lues par l'aperçu seulement
         "proxy": proxy.state(pid, project, timeline),
+        # le nom et le verrou des pistes de l'éditeur
+        "tracks": montage.tracks(pid),
         "media": montage.media_of(pid, timeline),
         "motions": montage.motion_states(pid, timeline),
         "can_undo": bool(montage.history_steps(pid)),
@@ -1692,6 +1694,13 @@ def put_montage_style(pid: str, values: dict):
     _check(pid)
     montage.set_style(pid, values)
     return get_montage_style(pid)
+
+
+@router.put("/{pid}/montage/tracks")
+def put_montage_tracks(pid: str, values: dict):
+    """Le nom et le verrou des pistes de l'éditeur : {piste: {name?, locked?}}."""
+    _check(pid)
+    return {"tracks": montage.set_tracks(pid, values)}
 
 
 @router.put("/{pid}/montage/proxy")

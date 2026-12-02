@@ -194,6 +194,18 @@ export function useMontage(pid: string) {
     }
   }
 
+  /** Renomme ou verrouille des pistes de l'éditeur (un réglage de l'éditeur : hors de l'historique du montage). */
+  async function setTracks(next: MontageView["tracks"]) {
+    if (!view.value) return;
+    view.value = { ...view.value, tracks: next };
+    try {
+      const got = await putJson<{ tracks: MontageView["tracks"] }>(`${base}/tracks`, next);
+      if (view.value) view.value = { ...view.value, tracks: got.tracks };
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  }
+
   /** Relance les rendus de motions ratés. */
   async function retryRenders() {
     try {
@@ -257,7 +269,7 @@ export function useMontage(pid: string) {
     window.removeEventListener("focus", loadAvailable);
   });
 
-  return { view, tl, available, dirty, failed, holding, busy, total, edit, shiftBeats, save, flush, undo, redo, duck, syncAngle, setVoice, setProxy, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
+  return { view, tl, available, dirty, failed, holding, busy, total, edit, shiftBeats, save, flush, undo, redo, duck, syncAngle, setVoice, setProxy, setTracks, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
 }
 
 export type MontageState = ReturnType<typeof useMontage>;

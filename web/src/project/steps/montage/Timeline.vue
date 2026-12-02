@@ -21,11 +21,13 @@ import { fxName } from "../../../lib/transitions";
 import { MEDIA_DRAG, pauseOf, setMotionDur, trimAroll } from "./ops";
 import {
   audioShiftRange, curveAt, ENV_RANGE, isShaped, type Sound, soundLevel, soundStarts, type Bus, type MixState,
-  clipStarts, clone, fxMax, type ArollClip, type AvailableMedia, fxSpan, prevJoined, spanOf, type Broll, type FxEnd, type ItemRef, type Motion, type MontageView, type Selection, type Timeline,
+  clipStarts, clone, fxMax, type ArollClip, type AvailableMedia, fxSpan, prevJoined, spanOf, type Broll, type FxEnd, type ItemRef, type Motion, type MontageView, type Selection, type Timeline, type TrackPrefs,
   type Track, type ZoomStyle,
 } from "./types";
 
 const props = defineProps<{
+  /** le nom et le verrou des pistes */
+  tracks?: TrackPrefs;
   tl: Timeline; total: number; t: number; tool: "select" | "blade";
   sourceDuration: number; analysis: MontageView["analysis"]; peaks: number[] | null;
   media: MontageView["media"]; motions: MontageView["motions"]; playing: boolean;
@@ -39,6 +41,8 @@ const props = defineProps<{
   mix?: MixState; soundPeaks?: Record<string, number[]>;
 }>();
 const emit = defineEmits<{
+  /** le nom ou le verrou d'une piste a changé */
+  tracks: [TrackPrefs];
   seek: [number]; edit: [(t: Timeline) => void]; commit: []; hold: [boolean]; blade: [Track, string, number];
   /** un beat cliqué ; déplacé ou tiré (début, durée), puis lâché */
   ghost: [string]; beat: [string, number, number]; beatCommit: [];
@@ -70,6 +74,39 @@ const ROWS = [
 ] as const;
 type RowKey = (typeof ROWS)[number]["key"];
 const rowH = Object.fromEntries(ROWS.map((r) => [r.key, r.h])) as Record<RowKey, number>;
+// --- nom et verrou des pistes : une piste verrouillée garde ses éléments à l'abri (ni sélection, ni glisser, ni
+// suppression) ; ils restent lus par l'aperçu et le rendu
+const LOCKABLE: RowKey[] = ["texts", "motion", "zooms", "broll", "aroll", "music", "sfx"];
+const locked = (key: RowKey) => !!props.tracks?.[key]?.locked;
+const lockClasses = computed(() => LOCKABLE.filter(locked).map((k) => `lock-${k}`));
+/** la piste d'un élément */
+function rowOf(track: Track, id: string): RowKey | null {
+  if (track === "audio") return props.tl.audio.find((s) => s.id === id)?.role === "music" ? "music" : "sfx";
+  return track === "markers" ? null : track;
+}
+const isLocked = (track: Track, id: string) => { const r = rowOf(track, id); return !!r && locked(r); };
+function setTrack(key: RowKey, patch: { name?: string; locked?: boolean }) {
+  const entry = { ...props.tracks?.[key], ...patch };
+  if (!entry.name) delete entry.name;
+  if (!entry.locked) delete entry.locked;
+  const next: TrackPrefs = { ...props.tracks };
+  if (Object.keys(entry).length) next[key] = entry; else delete next[key];
+  emit("tracks", next);
+}
+// une piste qu'on verrouille perd sa sélection ; « tout sélectionner » ne prend pas ses éléments
+watch([picked, () => props.tracks], () => {
+  if (picked.value.some((p) => isLocked(p.track, p.id))) picked.value = picked.value.filter((p) => !isLocked(p.track, p.id));
+  const it = sel.value && "item" in sel.value ? sel.value.item : null;
+  if (it && isLocked(it.track, it.id)) sel.value = null;
+}, { deep: true });
+// le nom d'une piste, modifié sur place (double-clic)
+const renaming = ref<RowKey | null>(null);
+function rename(key: RowKey, e: Event) {
+  const name = (e.target as HTMLInputElement).value.trim();
+  renaming.value = null;
+  if (name !== (props.tracks?.[key]?.name ?? "")) setTrack(key, { name: name === tr(`editing.lanes.${key}`) ? "" : name });
+}
+
 const RULER = 22;
 const tops = (() => {
   let y = RULER;
@@ -441,7 +478,7 @@ let scrub: number[] | null = null;
 const scrubTo = (e: PointerEvent) => emit("seek", e.altKey ? timeAt(e) : snap(timeAt(e), scrub!));
 
 function down(e: PointerEvent, track: Track, id: string, mode: Mode = "move") {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || isLocked(track, id)) return;
   e.stopPropagation();
   const t = timeAt(e);
   if (props.tool === "blade") {
@@ -836,11 +873,18 @@ function motionState(id: string) {
 </script>
 
 <template>
-  <div class="tl" :class="{ blade: tool === 'blade' }">
+  <div class="tl" :class="[{ blade: tool === 'blade' }, lockClasses]">
     <div class="labels" :style="{ width: `${LABEL_W}px`, height: `${height}px` }">
       <div class="corner" :style="{ height: `${RULER}px` }" />
       <div v-for="r in ROWS" :key="r.key" class="lab" :style="{ top: `${tops[r.key]}px`, height: `${rowHeight(r.key)}px` }">
-        <span>{{ tr(`editing.lanes.${r.key}`) }}</span>
+        <input v-if="renaming === r.key" class="rename" :value="tracks?.[r.key]?.name ?? tr(`editing.lanes.${r.key}`)" maxlength="24"
+          @vue:mounted="($event.el as HTMLInputElement).select()" @keydown.enter="($event.target as HTMLInputElement).blur()"
+          @keydown.esc="renaming = null" @keydown.stop @blur="renaming === r.key && rename(r.key, $event)">
+        <span v-else :title="tr('editing.trackPrefs.renameTitle')" @dblclick="renaming = r.key">{{ tracks?.[r.key]?.name ?? tr(`editing.lanes.${r.key}`) }}</span>
+        <button v-if="LOCKABLE.includes(r.key)" class="ms lock" :class="{ on: locked(r.key) }"
+          :title="tr(locked(r.key) ? 'editing.trackPrefs.unlock' : 'editing.trackPrefs.lock')" @click="setTrack(r.key, { locked: !locked(r.key) })">
+          <svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><rect x="1.5" y="4.5" width="7" height="5" rx="1" fill="currentColor" /><path :d="locked(r.key) ? 'M3 4.5V3a2 2 0 0 1 4 0v1.5' : 'M3 4.5V3a2 2 0 0 1 4 0'" fill="none" stroke="currentColor" stroke-width="1.2" /></svg>
+        </button>
         <template v-if="mix && MIX_ROWS[r.key]">
           <button class="ms" :class="{ on: mix.mute[MIX_ROWS[r.key]!] }" :title="tr('editing.mix.mute')" @click="emit('mix', MIX_ROWS[r.key]!, 'mute')">M</button>
           <button class="ms solo" :class="{ on: mix.solo[MIX_ROWS[r.key]!] }" :title="tr('editing.mix.solo')" @click="emit('mix', MIX_ROWS[r.key]!, 'solo')">S</button>
@@ -1018,6 +1062,15 @@ function motionState(id: string) {
   font: 600 9.5px/1 inherit; color: var(--faint); cursor: pointer;
 }
 .ms.on { background: #D64545; border-color: #D64545; color: #fff; }
+.ms.lock { display: none; align-items: center; justify-content: center; flex: none; }
+.lab:hover .ms.lock, .ms.lock.on { display: inline-flex; }
+.ms.lock.on { background: var(--ink); border-color: var(--ink); }
+.rename { flex: 1; min-width: 0; width: 100%; font: inherit; color: var(--ink); border: 1px solid var(--line-strong); border-radius: 3px; padding: 1px 3px; background: #fff; }
+/* une piste verrouillée : ses éléments ne se prennent plus (le clic passe au fond : tête de lecture, sélection d'une plage) */
+.lock-texts .item.text, .lock-motion .item.motion, .lock-zooms .item.zoom, .lock-broll .item.broll, .lock-aroll .clip, .lock-aroll .jl,
+.lock-music .item.music, .lock-sfx .item.sfx { pointer-events: none; opacity: 0.5; }
+.lock-texts .lane.texts, .lock-motion .lane.motion, .lock-zooms .lane.zooms, .lock-broll .lane.broll, .lock-aroll .lane.aroll,
+.lock-music .lane.music, .lock-sfx .lane.sfx { background-image: repeating-linear-gradient(135deg, transparent 0 6px, rgba(0, 0, 0, 0.035) 6px 7px); }
 .ms.solo.on { background: #D9971E; border-color: #D9971E; }
 .wave.sounds { z-index: 2; }
 .scroller { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; position: relative; }

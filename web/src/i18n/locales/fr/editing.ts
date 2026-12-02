@@ -100,6 +100,7 @@ export default {
   speed: { label: "Vitesse", hint: "Ralenti ou accéléré : le plan montre la même portion de son média, sa durée sur la timeline change. Double-clic : vitesse normale" },
   proxy: { label: "Aperçu léger", title: "Fabrique des copies en petite taille des vidéos lourdes (4K…) pour un aperçu fluide. Le rendu et l’export partent toujours des médias d’origine. Clic : activer ou couper", off: "coupé", pending: "{pct} %", ready: "prêt", error: "échec" },
   angle: { sync: "Caler sur la voix", title: "Multicaméra : si ce plan a été tourné en même temps que l’A-roll (un second angle), son image est calée sur la voix en comparant les deux sons. Le plan garde sa place ; c’est le passage lu dans son média qui change", done: "Plan calé sur la voix ({shift} s dans son média)" },
+  trackPrefs: { lock: "Verrouiller la piste : ses éléments ne peuvent plus être sélectionnés, déplacés ni supprimés", unlock: "Déverrouiller la piste", renameTitle: "Double-clic : renommer la piste" },
   lanes: {
     beats: "Beats",
     chapters: "Chapitres",
