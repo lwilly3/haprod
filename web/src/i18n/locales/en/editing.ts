@@ -97,6 +97,7 @@ export default {
   },
   mix: { mute: "Mute (monitoring only: the render keeps the track)", solo: "Solo (monitoring only)" },
   color: { title: "Color", reset: "Reset", exposure: "Exposure", contrast: "Contrast", saturation: "Saturation", temperature: "Temperature", tint: "Tint", all: "Apply to the whole video", allTitle: "Copies this correction to every A-roll clip that comes from the same media", allDone: "Correction applied to {n} clip | Correction applied to {n} clips" },
+  speed: { label: "Speed", hint: "Slow or fast motion: the shot shows the same part of its media, its length on the timeline changes. Double-click: normal speed" },
   lanes: {
     beats: "Beats",
     chapters: "Chapters",

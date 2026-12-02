@@ -88,6 +88,16 @@ def place_filters(item: dict, w: int, h: int) -> list[str]:
     return filters
 
 
+# --- vitesse d'un B-roll : "speed" (absent : 1). Le plan garde sa durée sur la timeline (`out` − `in`) ; il lit
+# `speed` fois cette durée dans son média, à partir de `in`. 0,5 : ralenti deux fois, 2 : accéléré deux fois.
+SPEED = (0.1, 8.0)
+
+
+def clean_speed(raw) -> float:
+    """La vitesse sûre d'un plan (1 : normale)."""
+    return round(max(SPEED[0], min(_num(raw, 1.0) or 1.0, SPEED[1])), 2)
+
+
 # --- couleur d'un clip de l'A-roll ou d'un B-roll : "color": {champ: valeur}, seulement les champs réglés.
 # champ → (minimum, maximum, valeur sans effet)
 COLOR: dict[str, tuple[float, float, float]] = {

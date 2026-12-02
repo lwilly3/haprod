@@ -145,7 +145,7 @@ def plan(pid: str, quality: str) -> dict:
     ends = lambda x: {"enter": x.get("enter"), "exit": x.get("exit")}
     overlays = [{"path": str(base / b["src"]), "at": b["at"], "in": b["in"], "out": b["out"], "alpha": False,
                  "lane": "broll", "length": media.probe(base / b["src"]).get("duration") or 0.0, **ends(b),
-                 **keys.clean_transform(b), "color": b.get("color"),
+                 **keys.clean_transform(b), "color": b.get("color"), "speed": b.get("speed") or 1.0,
                  "colorspace": media.probe(base / b["src"]).get("colorspace")}
                 for b in timeline["broll"]]
     # un motion n'a rien avant ni après sa composition : ses bords sont prolongés par son image
@@ -594,11 +594,15 @@ def chunk_args(p: dict, aroll: Path, span: tuple[int, int], dest: Path, script: 
         stream, length, start = "", 0.0, group[0]["at"] - group[0]["pre"]
         for o in group:
             # ce qu'il y a vraiment dans le média avant et après le plan ; le reste : sa première / dernière image
-            before = min(o["pre"], o["in"]) if o["lane"] == "broll" else 0.0
-            after = max(0.0, min(o["post"], o["length"] - o["out"])) if o["length"] else 0.0
+            # (en secondes de la timeline ; un plan ralenti ou accéléré lit `speed` fois plus de son média)
+            speed = o.get("speed") or 1.0
+            before = min(o["pre"], o["in"] / speed) if o["lane"] == "broll" else 0.0
+            after = max(0.0, min(o["post"], (o["length"] - o["in"]) / speed - o["len"])) if o["length"] else 0.0
             total = o["pre"] + o["len"] + o["post"]
-            args += ["-threads", "2", "-ss", f"{o['in'] - before:.6f}", "-t", f"{before + o['len'] + after:.6f}",
-                     "-i", o["path"]]
+            args += ["-threads", "2", "-ss", f"{o['in'] - before * speed:.6f}",
+                     "-t", f"{(before + o['len'] + after) * speed:.6f}", "-i", o["path"]]
+            # ses images à leur nouvelle date, avant la mise à la cadence (qui en répète ou en saute)
+            pace = f"setpts=(PTS-STARTPTS)/{speed}," if speed != 1 else ""
             fit = (f"scale={w}:{h}" if o["alpha"] else
                    f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h}")
             # sa taille, sa place, son opacité : le plan devient un calque transparent de la taille de l'image
@@ -608,10 +612,10 @@ def chunk_args(p: dict, aroll: Path, span: tuple[int, int], dest: Path, script: 
             fit = ",".join([fit, *graded, *placed])
             if plain:
                 fmt = "yuva420p" if o["alpha"] or placed else "yuv420p"
-                graph.append(f"[{index}:v]fps={rate},{fit},format={fmt},setsar=1,"
+                graph.append(f"[{index}:v]{pace}fps={rate},{fit},format={fmt},setsar=1,"
                              f"setpts=PTS-STARTPTS+{o['at']:.6f}/TB[o{g}]")
             else:
-                graph.append(f"[{index}:v]fps={rate},{fit},format=yuva420p,setsar=1,"
+                graph.append(f"[{index}:v]{pace}fps={rate},{fit},format=yuva420p,setsar=1,"
                              f"tpad=start_duration={o['pre'] - before:.6f}:start_mode=clone:"
                              f"stop_duration={o['post'] - after + 1:.6f}:stop_mode=clone,"
                              f"trim=duration={total:.6f},setpts=PTS-STARTPTS,{norm}[i{index}]")

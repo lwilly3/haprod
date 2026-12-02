@@ -70,7 +70,11 @@ export function zoomAmount(z: { at: number; dur: number; style?: ZoomStyle }, t:
  * du centre en fraction de l'image (positif : à droite, en bas). Absents : plein écran, opaque.
  */
 export interface Placement { scale?: number; x?: number; y?: number; opacity?: number }
-export interface Broll extends Placement { id: string; src: string; at: number; in: number; out: number; enter?: Fx | null; exit?: Fx | null; color?: Color }
+export interface Broll extends Placement {
+  id: string; src: string; at: number; in: number; out: number; enter?: Fx | null; exit?: Fx | null; color?: Color;
+  /** sa vitesse (absent : 1). `out` − `in` reste sa durée sur la timeline : il lit `speed` fois cette durée dans son média */
+  speed?: number;
+}
 export const PLACE_FIELDS = ["scale", "x", "y", "opacity"] as const;
 export const isPlaced = (b: Placement) => PLACE_FIELDS.some((k) => b[k] !== undefined);
 /** Le style CSS d'un plan placé, sur un calque de la taille de l'image (le rendu fait le même calcul : keys.place_filters). */

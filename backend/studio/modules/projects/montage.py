@@ -27,6 +27,7 @@ timeline.json (temps de la timeline en secondes, sauf `in` / `out` : temps dans 
                                                                              # style : smooth (défaut), cut ou slow (ZOOM_STYLES)
       "broll":   [{"id", "src", "at", "in", "out", "enter"?, "exit"?, "beat"?,   # plans de coupe, au-dessus de l'A-roll (muets)
                    "scale"?, "x"?, "y"?, "opacity"?,     # taille, place et opacité (absents : plein écran) : keys.TRANSFORM
+                   "speed"?,                             # vitesse (absent : 1) ; `out` − `in` reste sa durée sur la timeline : keys.SPEED
                    "color"?}],                           # correction de couleur, aussi sur un clip de l'A-roll : keys.COLOR
       "motion":  [{"id", "at", "dur", "title", "kind", "idea", "enter"?, "exit"?, "beat"?}],  # motion design, au-dessus du B-roll
       "audio":   [{"id", "src", "at", "in", "out", "gain_db", "role": "sfx" | "music", "motion"?,
@@ -360,8 +361,10 @@ def clean(pid: str, raw: dict, source_duration: float) -> dict:
             a = max(0.0, _num(item.get("in")))
             b = _num(item.get("out"), a + 3)
             limit = length(src)
+            # un B-roll ralenti ou accéléré lit `speed` fois sa durée dans son média
+            speed = keys.clean_speed(item.get("speed")) if track == "broll" else 1.0
             if limit:
-                b = min(b, limit)
+                b = min(b, a + (limit - a) / speed)
             at = max(0.0, _num(item.get("at")))
             if b - a < 0.04 or at >= total:
                 continue
@@ -369,6 +372,8 @@ def clean(pid: str, raw: dict, source_duration: float) -> dict:
             if track == "broll":
                 entry.update(_ends(item))
                 entry.update(keys.clean_transform(item))
+                if speed != 1:
+                    entry["speed"] = speed
                 if color := keys.clean_color(item.get("color")):
                     entry["color"] = color
             if track == "broll" and item.get("beat"):
@@ -1334,6 +1339,10 @@ def build(pid: str) -> tuple[dict, list[str]]:
     graded = sum(1 for x in timeline["aroll"] + timeline["broll"] if x.get("color"))
     if graded:
         problems.append(f"{graded} plan(s) avec une correction de couleur : sans correction dans Resolve "
+                        "(exacts dans le rendu du studio)")
+    paced = sum(1 for b in timeline["broll"] if b.get("speed"))
+    if paced:
+        problems.append(f"{paced} B-roll ralenti(s) ou accéléré(s) : à vitesse normale dans Resolve "
                         "(exacts dans le rendu du studio)")
     faded = sum(1 for b in timeline["broll"] if b.get("opacity") is not None)
     if faded:

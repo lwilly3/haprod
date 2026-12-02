@@ -172,6 +172,16 @@ const shiftRange = computed(() => {
 });
 const fmtShift = (d?: number) => (!d ? tr("editing.jl.none") : tr(d < 0 ? "editing.jl.j" : "editing.jl.l", { dur: Math.abs(d).toFixed(2) }));
 const fmtGain = (db?: number) => (db ? `${db > 0 ? "+" : ""}${db} dB` : "0 dB");
+// --- la vitesse d'un B-roll : la même portion de son média, plus ou moins vite ; sa durée sur la timeline suit
+function setSpeed(v: number) {
+  const speed = Math.round(Math.max(0.1, Math.min(v, 8)) * 100) / 100;
+  set<Broll>((b) => {
+    const read = (b.out - b.in) * (b.speed ?? 1);
+    b.out = Math.round((b.in + Math.max(0.1, read / speed)) * 1000) / 1000;
+    if (speed === 1) delete b.speed; else b.speed = speed;
+  });
+}
+
 // --- la couleur d'un clip de l'A-roll ou d'un B-roll
 function setColor(c: Color | undefined) {
   set<ArollClip | Broll>((x) => { if (c) x.color = c; else delete x.color; });
@@ -320,6 +330,13 @@ const SOUND_ROLES = computed(() => [["sfx", tr("editing.inspector.sound")], ["mu
             <input type="range" min="0" max="1" step="0.01" :value="(item.data as Broll).opacity ?? 1"
               @input="setPlaceField('opacity', num($event), 1)" @dblclick="setPlaceField('opacity', 1, 1)">
           </label>
+          <label class="f">{{ tr("editing.speed.label") }} <b class="mono">× {{ ((item.data as Broll).speed ?? 1).toFixed(2) }}</b>
+            <input type="range" min="-2" max="2" step="0.05" :value="Math.log2((item.data as Broll).speed ?? 1)" :title="tr('editing.speed.hint')"
+              @input="setSpeed(2 ** num($event))" @dblclick="setSpeed(1)">
+          </label>
+          <div class="chips">
+            <button v-for="s in [0.25, 0.5, 1, 2, 4]" :key="s" class="chip" :class="{ on: ((item.data as Broll).speed ?? 1) === s }" @click="setSpeed(s)">× {{ s }}</button>
+          </div>
           <ColorPanel :color="(item.data as Broll).color" @update="setColor" />
         </template>
 

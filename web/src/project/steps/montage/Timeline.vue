@@ -606,6 +606,8 @@ function apply(tl: Timeline, d: NonNullable<typeof drag>, t: number) {
     return;
   }
   const limit = "src" in o ? props.media[(o as { src: string }).src]?.duration ?? Infinity : Infinity;
+  // un B-roll ralenti ou accéléré : `out` − `in` est sa durée sur la timeline, il lit `speed` fois plus de son média
+  const speed = (o as { speed?: number }).speed ?? 1;
   if (d.mode === "move") {
     let at = o.at + dt;
     const snapA = snap(at, d.pts), snapB = snap(at + len, d.pts) - len;
@@ -615,17 +617,21 @@ function apply(tl: Timeline, d: NonNullable<typeof drag>, t: number) {
   } else if (d.mode === "left") {
     let at = snap(o.at + dt, d.pts);
     at = Math.min(at, o.at + len - 0.1);
-    if (o.in != null) at = Math.max(at, o.at - o.in);
+    if (o.in != null) at = Math.max(at, o.at - o.in / speed);
     at = Math.max(0, at);
     const shift = at - o.at;
     it.at = round(at);
     if (o.dur != null) it.dur = round(o.dur - shift);
-    else it.in = round(o.in! + shift);
+    else {
+      it.in = round(Math.max(0, o.in! + shift * speed));
+      // la fin dans le média ne bouge pas : la durée sur la timeline perd ce que le début a avancé
+      if (speed !== 1) it.out = round(it.in + len - shift);
+    }
   } else {
     let end = snap(o.at + len + dt, d.pts);
     end = Math.max(end, o.at + 0.1);
     if (o.dur != null) it.dur = round(end - o.at);
-    else it.out = round(Math.min(limit, o.in! + end - o.at));
+    else it.out = round(o.in! + Math.min((limit - o.in!) / speed, end - o.at));
   }
   // un motion déplacé, ou tiré par son début (sa composition démarre avec lui), emmène ses sons
   if (d.track === "motion" && it.at !== o.at) {

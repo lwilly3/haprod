@@ -158,6 +158,8 @@ La musique de la pause se fait plus tard, à l'habillage musical : n'en mets pas
 (une vignette dans un coin, la voix restant à l'image) : "scale" (1 : plein écran, 0.35 : une vignette), \
 "x" et "y" (décalage du centre en fraction de l'image, positif vers la droite et vers le bas : 0.3, 0.3 = en bas \
 à droite), "opacity" (0 à 1) ; absents : plein écran, opaque.
+- vitesse d'un B-roll : "speed" (0.5 = ralenti deux fois, 2 = accéléré deux fois ; absent : normale). `out` − `in` \
+reste sa durée sur la timeline : le plan lit `speed` fois cette durée dans son média à partir de `in`.
 - couleur d'un clip de l'A-roll ou d'un B-roll : "color": {{"exposure": 0.3, "contrast": 0.1, "saturation": 1.1, \
 "temperature": 0.2, "tint": 0}} (exposure −2 à 2 en diaphragmes, contrast −1 à 1, saturation 0 à 2 avec 1 = \
 inchangé, temperature −1 froid à 1 chaud, tint −1 vert à 1 magenta ; ne mets que les champs réglés). Pour \

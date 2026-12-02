@@ -283,9 +283,9 @@ const ghost = computed(() => {
 
 // --- B-roll : les plans visibles à t, avec leurs transitions (deux à la fois pendant un enchaînement)
 const brolls = computed(() => {
-  const items: (Placement & { color?: Color; id: string; at: number; len: number; enter?: Fx | null; exit?: Fx | null; src: string; in: number })[] =
+  const items: (Placement & { color?: Color; speed?: number; id: string; at: number; len: number; enter?: Fx | null; exit?: Fx | null; src: string; in: number })[] =
     props.tl.broll.map((b) => ({ id: b.id, at: b.at, len: b.out - b.in, enter: b.enter, exit: b.exit, src: b.src, in: b.in,
-      scale: b.scale, x: b.x, y: b.y, opacity: b.opacity, color: b.color }));
+      scale: b.scale, x: b.x, y: b.y, opacity: b.opacity, color: b.color, speed: b.speed }));
   const bb = brollBeat.value;
   // un beat pas encore posé, s'il n'y a rien d'autre
   if (bb && !items.some((b) => t.value >= b.at && t.value < b.at + b.len)) {
@@ -296,7 +296,7 @@ const brolls = computed(() => {
 const brollLayers = computed(() => layersAt(brolls.value, t.value).map((l) => {
   const b = brolls.value.find((x) => x.id === l.id)!;
   // sa taille, sa place et son opacité, à l'intérieur du calque que les transitions animent
-  return { ...l, url: mediaUrl(b.src), time: b.in + l.local, place: placeStyle(b), box: b };
+  return { ...l, url: mediaUrl(b.src), time: b.in + l.local * (b.speed ?? 1), place: placeStyle(b), box: b };
 }));
 
 // --- motion design
@@ -482,7 +482,7 @@ defineExpose({ capture });
       <template v-for="l in brollLayers" :key="l.id">
         <div v-if="l.veil && !l.over" class="veil layer" :style="l.veil" />
         <div class="layer placed" :style="l.style">
-          <LayerVideo class="broll" :src="l.url" :time="l.time" :playing="playing" :style="graded(l.place, l.box.color)"
+          <LayerVideo class="broll" :src="l.url" :time="l.time" :playing="playing" :rate="l.box.speed ?? 1" :style="graded(l.place, l.box.color)"
             :data-grade="gradeOf(l.box.color)?.id"
             :data-scale="l.box.scale" :data-x="l.box.x" :data-y="l.box.y" :data-opacity="l.box.opacity" />
         </div>
