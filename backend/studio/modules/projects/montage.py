@@ -22,7 +22,7 @@ Tout vit dans le dossier du projet, que Resolve lit tel quel (chemins absolus) :
 timeline.json (temps de la timeline en secondes, sauf `in` / `out` : temps dans le média) :
 
     {
-      "aroll":   [{"id", "src"?, "in", "out", "transition", "gain_db"?, "pause"?}], # la vidéo source, bout à bout ; transition avec le précédent
+      "aroll":   [{"id", "src"?, "in", "out", "transition", "gain_db"?, "pause"?, "audio_shift"?}], # la vidéo source, bout à bout ; transition avec le précédent
       "zooms":   [{"id", "at", "dur", "scale", "x", "y", "style"?, "beat"?}], # zoom sur l'A-roll ; x, y : décalage du centre (fraction) ;
                                                                              # style : smooth (défaut), cut ou slow (ZOOM_STYLES)
       "broll":   [{"id", "src", "at", "in", "out", "enter"?, "exit"?, "beat"?}], # plans de coupe, au-dessus de l'A-roll (muets)
@@ -32,6 +32,11 @@ timeline.json (temps de la timeline en secondes, sauf `in` / `out` : temps dans 
       "texts":   [{"id", "at", "dur", "text", "x", "y", "size", "color", "angle"}],  # texte écrit à la main, au-dessus de tout
       "markers": [{"id", "t", "text", "kind": "chapter" | "note", "by": "user" | "ai", "done"}]
     }
+
+`audio_shift` d'un clip de l'A-roll : au raccord avec le clip précédent, le son change de clip `audio_shift` secondes
+après l'image (négatif : avant). Coupe en J (négatif) : on entend le clip avant de le voir ; coupe en L (positif) : le
+son du clip précédent continue sur l'image de celui-ci. Borné par la marge des deux médias (AUDIO_SHIFT_MAX au plus),
+absent d'un raccord avec transition ou avec une pause.
 
 `beat` : le beat du storyboard dont vient l'élément. `motion` d'un son : le motion dont il fait le sound design ; il
 le suit quand on le déplace et il est remplacé quand Daryl réécrit les sons du motion (beat_anim.place_sounds).
@@ -58,7 +63,7 @@ import shutil
 import subprocess
 import time
 from array import array
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -324,6 +329,14 @@ def clean(pid: str, raw: dict, source_duration: float) -> dict:
             out["aroll"].append({"id": ident("aroll", c.get("id")), **({"src": src} if src else {}), "in": a, "out": b,
                                  "transition": transitions.clean(c.get("transition")), **({"gain_db": gain} if gain else {}),
                                  **({"pause": str(c["pause"])[:20]} if pause and c.get("pause") else {})})
+    # le son décalé aux raccords (coupes en J et L), dans l'ordre : chaque borne tient compte du raccord d'avant
+    shifts = {c.get("id"): _num(c.get("audio_shift")) for c in raw.get("aroll") or [] if isinstance(c, dict)}
+    media_length = lambda c: (length(c["src"]) if c.get("src") else source_duration) or 1e9
+    for i, c in enumerate(out["aroll"]):
+        lo, hi = audio_shift_range(out["aroll"], i, media_length)
+        shift = round(max(lo, min(shifts.get(c["id"]) or 0.0, hi)), 3)
+        if abs(shift) >= 0.02:
+            c["audio_shift"] = shift
     total = sum(c["out"] - c["in"] for c in out["aroll"])
 
     for z in raw.get("zooms") or []:
@@ -398,6 +411,30 @@ def clean(pid: str, raw: dict, source_duration: float) -> dict:
 # --- Insérer un clip dans l'A-roll (comme ops.insertAroll dans l'interface) ----------------------
 
 MIN_CUT = 0.1
+# le plus grand décalage du son à un raccord (coupe en J ou en L), en secondes
+AUDIO_SHIFT_MAX = 5.0
+# ce qui reste au moins du son d'un clip entre deux raccords décalés
+AUDIO_SHIFT_KEEP = 0.2
+
+
+def audio_shift_range(aroll: list[dict], i: int, length_of: Callable[[dict], float]) -> tuple[float, float]:
+    """
+    Les bornes de `audio_shift` du clip `i` (comme audioShiftRange dans l'interface). `length_of` : la durée du média
+    d'un clip. Vers l'arrière (J), le son du clip `i` commence avant son entrée : il faut de la marge avant `in`, et
+    le son du clip précédent garde AUDIO_SHIFT_KEEP ; vers l'avant (L), celui du précédent continue après sa sortie.
+    """
+    if i < 1 or i >= len(aroll):
+        return 0.0, 0.0
+    prev, cur = aroll[i - 1], aroll[i]
+    nxt = aroll[i + 1] if i + 1 < len(aroll) else None
+    if prev.get("pause") or cur.get("pause") or cur.get("transition"):
+        return 0.0, 0.0
+    half = lambda c: (c["transition"]["dur"] / 2) if c and c.get("transition") else 0.0
+    prev_len, cur_len = prev["out"] - prev["in"], cur["out"] - cur["in"]
+    back = min(cur["in"], prev_len - AUDIO_SHIFT_KEEP - max(0.0, prev.get("audio_shift") or 0.0) - half(prev), AUDIO_SHIFT_MAX)
+    ahead = min(length_of(prev) - prev["out"], cur_len - AUDIO_SHIFT_KEEP + min(0.0, (nxt or {}).get("audio_shift") or 0.0) - half(nxt),
+                AUDIO_SHIFT_MAX)
+    return -max(0.0, back), max(0.0, ahead)
 
 
 def _new_id(timeline: dict, prefix: str) -> str:
@@ -428,7 +465,9 @@ def insert_aroll(timeline: dict, at: float, clip: dict) -> dict:
     else:
         k = max(n for n, s in enumerate(starts) if s <= at)
         c, cut = aroll[k], round(aroll[k]["in"] + at - starts[k], 3)
-        aroll[k:k + 1] = [{**c, "out": cut}, {**c, "id": _new_id(timeline, PREFIX["aroll"]), "in": cut, "transition": None}]
+        second = {**c, "id": _new_id(timeline, PREFIX["aroll"]), "in": cut, "transition": None}
+        second.pop("audio_shift", None)
+        aroll[k:k + 1] = [{**c, "out": cut}, second]
         i = k + 1
     at = round(at, 3)
     length = round(clip["out"] - clip["in"], 3)
@@ -456,6 +495,7 @@ def insert_aroll(timeline: dict, at: float, clip: dict) -> dict:
     # la transition éventuelle était avec l'ancien voisin : le clip inséré arrive et repart en coupe franche
     if i < len(aroll):
         aroll[i]["transition"] = None
+        aroll[i].pop("audio_shift", None)
     new = {"id": _new_id(timeline, PREFIX["aroll"]), "src": clip["src"], "in": round(clip["in"], 3),
            "out": round(clip["out"], 3), "transition": None}
     if clip.get("gain_db"):
@@ -492,6 +532,7 @@ def unpause_motion(timeline: dict, motion_id: str) -> dict | None:
     end = start + length
     if i < len(timeline["aroll"]):
         timeline["aroll"][i]["transition"] = None
+        timeline["aroll"][i].pop("audio_shift", None)
     m, own = _lift(timeline, motion_id)
     inside = lambda t: start + 1e-3 < t < end - 1e-3  # noqa: E731
     back = lambda t: round(t - length, 3) if t >= end - 1e-3 else t  # noqa: E731
@@ -1291,6 +1332,10 @@ def build(pid: str) -> tuple[dict, list[str]]:
     if ends:
         problems.append(f"{ends} entrée(s) ou sortie(s) de B-roll / motion : coupes franches dans Resolve "
                         "(exactes dans le rendu du studio)")
+    shifted = sum(1 for c in timeline["aroll"] if c.get("audio_shift"))
+    if shifted:
+        problems.append(f"{shifted} coupe(s) en J ou en L : le son coupe avec l'image dans Resolve "
+                        "(décalé dans le rendu du studio)")
     from . import voice  # voice lit ce module : import à l'usage
     if voice.stamp(pid):
         problems.append("voix traitée : Resolve reçoit la vidéo d'origine, sans le traitement de la voix "

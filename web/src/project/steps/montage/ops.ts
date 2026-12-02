@@ -22,6 +22,13 @@ export function ripple(tl: Timeline, from: number, delta: number): void {
   tl.markers = tl.markers.filter((m) => keep(m.t)).map((m) => ({ ...m, t: shift(m.t) }));
 }
 
+/** Le raccord d'un clip avec son précédent est neuf : coupe franche, son et image ensemble. */
+function freshCut(c?: ArollClip) {
+  if (!c) return;
+  c.transition = null;
+  delete c.audio_shift;
+}
+
 /** Coupe l'A-roll à l'instant `t` de la timeline ; rend l'id du nouveau clip (ou null). */
 export function bladeAroll(tl: Timeline, t: number): string | null {
   const starts = clipStarts(tl);
@@ -31,7 +38,10 @@ export function bladeAroll(tl: Timeline, t: number): string | null {
   const c = tl.aroll[i], at = c.in + (t - starts[i]);
   const id = newId(tl, "a");
   // la seconde moitié garde le média et le volume du clip coupé
-  tl.aroll.splice(i, 1, { ...c, out: round(at) }, { ...c, id, in: round(at), transition: null });
+  const second = { ...c, id, in: round(at), transition: null };
+  // le décalage du son appartient au raccord d'avant : il reste à la première moitié
+  delete second.audio_shift;
+  tl.aroll.splice(i, 1, { ...c, out: round(at) }, second);
   return id;
 }
 
@@ -59,7 +69,7 @@ export function insertAroll(tl: Timeline, t: number, clip: { src?: string; in: n
   }
   ripple(tl, at, len);
   // la transition éventuelle était avec l'ancien voisin : le clip inséré arrive et repart en coupe franche
-  if (tl.aroll[i]) tl.aroll[i].transition = null;
+  freshCut(tl.aroll[i]);
   const id = newId(tl, "a");
   tl.aroll.splice(i, 0, { id, ...(clip.src ? { src: clip.src } : {}), in: round(clip.in), out: round(clip.out), transition: null,
     ...(clip.gain_db ? { gain_db: clip.gain_db } : {}) });
@@ -138,6 +148,8 @@ export function remove(tl: Timeline, track: Track, id: string): void {
       return;
     }
     tl.aroll.splice(i, 1);
+    // le clip suivant a un nouveau voisin : son décalage du son ne vaut plus
+    if (tl.aroll[i]) delete tl.aroll[i].audio_shift;
     ripple(tl, starts[i] + len, -len);
     return;
   }
@@ -168,7 +180,7 @@ export function unpauseMotion(tl: Timeline, id: string): Shift | null {
   tl.motion = tl.motion.filter((x) => x.id !== id);
   tl.audio = tl.audio.filter((s) => s.motion !== id);
   tl.aroll.splice(i, 1);
-  if (tl.aroll[i]) tl.aroll[i].transition = null;
+  freshCut(tl.aroll[i]);
   ripple(tl, start + len, -len);
   if (m) tl.motion.push(m);
   tl.audio.push(...own);
@@ -260,7 +272,7 @@ export function copyItems(tl: Timeline, refs: ItemRef[]): Copied | null {
     // les liens vers ce dont l'original vient ne valent pas pour la copie
     delete copy.motion;
     delete copy.beat;
-    if (r.track === "aroll") copy.transition = null;
+    if (r.track === "aroll") { copy.transition = null; delete copy.audio_shift; }
     found.push({ track: r.track, start: span[0], end: span[1], data: copy });
   }
   if (!found.length) return skipped ? { items: [], span: 0, skipped } : null;
@@ -338,8 +350,7 @@ export function removeRange(tl: Timeline, a: number, b: number): Shift | null {
   }
   const i = tl.aroll.indexOf(gone[0]);
   tl.aroll.splice(i, gone.length);
-  // le raccord est neuf : coupe franche
-  if (tl.aroll[i]) tl.aroll[i].transition = null;
+  freshCut(tl.aroll[i]);
   ripple(tl, to, from - to);
   return { at: round(to), length: round(from - to) };
 }
@@ -358,7 +369,7 @@ export function moveAroll(tl: Timeline, id: string, to: number): Shift[] | null 
   const prevOf = new Map(tl.aroll.map((c, i) => [c.id, tl.aroll[i - 1]?.id]));
   const [clip] = tl.aroll.splice(from, 1);
   tl.aroll.splice(to, 0, clip);
-  tl.aroll.forEach((c, i) => { if (prevOf.get(c.id) !== tl.aroll[i - 1]?.id) c.transition = null; });
+  tl.aroll.forEach((c, i) => { if (prevOf.get(c.id) !== tl.aroll[i - 1]?.id) freshCut(c); });
   const now = clipStarts(tl), startOf = new Map(tl.aroll.map((c, i) => [c.id, now[i]]));
   const map = (t: number) => {
     if (t >= total - 1e-4) return t;

@@ -87,6 +87,14 @@ export default {
     rangeRemoved: "{dur} range removed · Ctrl+Z to go back",
     rangeKept: "This range can’t be removed: it covers the whole video, or one of its ends falls inside a motion’s pause.",
   },
+  jl: {
+    label: "Sound at the cut with the previous clip",
+    none: "cuts with the picture",
+    j: "J · the sound comes in {dur} s before the picture",
+    l: "L · the previous sound carries on for {dur} s",
+    handle: "Drag to offset the sound of this cut: before the picture (J-cut) or after it (L-cut)",
+    hint: "To the left, a J-cut: this clip is heard before it is seen. To the right, an L-cut: the previous clip’s sound carries on over this one’s picture. Double-click: the sound cuts with the picture. Not available on a cut with a transition.",
+  },
   mix: { mute: "Mute (monitoring only: the render keeps the track)", solo: "Solo (monitoring only)" },
   lanes: {
     beats: "Beats",

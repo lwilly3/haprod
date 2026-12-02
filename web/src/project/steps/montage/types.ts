@@ -6,9 +6,13 @@ import type { Fx } from "../../../lib/transitions";
  * transition : avec le clip précédent (null : coupe franche) ; src : absent pour la vidéo source, sinon un autre
  * média inséré dans l'A-roll (un extrait, une archive), qui passe avec son propre son ; gain_db : son volume
  * (absent : 0 dB) ; pause : le motion plein écran que ce clip porte (src = PAUSE_SRC, noir et muet, de la durée du
- * motion) : la voix s'arrête le temps du motion, qui devient un plan de l'A-roll
+ * motion) : la voix s'arrête le temps du motion, qui devient un plan de l'A-roll ; audio_shift : au raccord avec le
+ * clip précédent, le son change de clip `audio_shift` s après l'image (négatif : avant). Coupe en J (négatif) : on
+ * entend le clip avant de le voir ; coupe en L (positif) : le son du précédent continue sur l'image de celui-ci
  */
-export interface ArollClip { id: string; src?: string; in: number; out: number; transition: Fx | null; gain_db?: number; pause?: string }
+export interface ArollClip { id: string; src?: string; in: number; out: number; transition: Fx | null; gain_db?: number; pause?: string; audio_shift?: number }
+/** Le plus grand décalage du son à un raccord, et ce qui reste au moins du son d'un clip (backend montage.AUDIO_SHIFT_*). */
+export const AUDIO_SHIFT_MAX = 5, AUDIO_SHIFT_KEEP = 0.2;
 /** La vidéo noire et muette des pauses (backend montage.PAUSE_SRC), faite par le serveur au premier besoin. */
 export const PAUSE_SRC = "montage/pause.mp4";
 /**
@@ -244,6 +248,24 @@ export type MediaTab = "all" | AvailableMedia["category"];
 
 /** Libellé d'une piste, dans la langue de l'interface (à appeler au rendu). */
 export const trackLabel = (track: Track): string => t(`editing.tracks.${track}`);
+
+/**
+ * Les bornes de `audio_shift` du clip de rang `i` (backend montage.audio_shift_range) : `lengthOf` donne la durée du
+ * média d'un clip. [0, 0] : pas de décalage possible (premier clip, pause, raccord avec transition).
+ */
+export function audioShiftRange(tl: Timeline, i: number, lengthOf: (c: ArollClip) => number): [number, number] {
+  const prev = tl.aroll[i - 1], cur = tl.aroll[i], next = tl.aroll[i + 1];
+  if (!prev || !cur || prev.pause || cur.pause || cur.transition) return [0, 0];
+  const half = (c?: ArollClip) => (c?.transition ? c.transition.dur / 2 : 0);
+  const back = Math.min(cur.in, prev.out - prev.in - AUDIO_SHIFT_KEEP - Math.max(0, prev.audio_shift ?? 0) - half(prev), AUDIO_SHIFT_MAX);
+  const ahead = Math.min(lengthOf(prev) - prev.out, cur.out - cur.in - AUDIO_SHIFT_KEEP + Math.min(0, next?.audio_shift ?? 0) - half(next), AUDIO_SHIFT_MAX);
+  return [-Math.max(0, back), Math.max(0, ahead)];
+}
+
+/** Où le son de chaque clip de l'A-roll commence sur la timeline : à sa coupe, décalée par son `audio_shift`. */
+export function soundStarts(tl: Timeline): number[] {
+  return clipStarts(tl).map((s, i) => (i ? s + (tl.aroll[i].audio_shift ?? 0) : s));
+}
 
 /** Position de chaque clip de l'A-roll sur la timeline. */
 export function clipStarts(tl: Timeline): number[] {

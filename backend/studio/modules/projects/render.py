@@ -254,7 +254,9 @@ def segments(aroll: list[dict], zooms: list[dict], fps: Fraction, source_duratio
     Découpe l'A-roll en morceaux, bornes en images de la timeline :
     {start, end, clip: index du clip, src: début dans son média, fade: début de la plage entrante (transition) | None,
      clip_b: index du clip entrant, fx: la transition (xfade), cut: la coupe (images depuis start),
-     held: un côté tient son image de bord, zoom: bool}.
+     held: un côté tient son image de bord, zoom: bool,
+     aclip, asrc: le clip dont vient le son et où il commence dans son média, quand ce n'est pas celui de l'image
+     (coupe en J ou en L : `audio_shift` du clip, le son change de clip avant ou après l'image)}.
 
     Une transition est centrée sur la coupe et mange la marge de part et d'autre (comme dans Resolve), au plus
     la moitié de chaque clip. Un côté sans assez de marge (un clip inséré utilisé en entier, le début ou la fin de
@@ -284,7 +286,18 @@ def segments(aroll: list[dict], zooms: list[dict], fps: Fraction, source_duratio
     def inside_window(f: int) -> bool:
         return any(a < f < b for a, (b, _) in windows.items())
 
-    bounds = {0, total, *cuts}
+    # où le son change de clip : à la coupe, ou décalé (coupe en J ou en L). Jamais dans une transition voisine, ni
+    # au-delà du raccord d'à côté : chaque clip garde au moins une image de son
+    acuts = list(cuts)
+    for i in range(1, len(aroll)):
+        n = round((aroll[i].get("audio_shift") or 0) * fps)
+        if not n or aroll[i].get("transition") or aroll[i].get("pause") or aroll[i - 1].get("pause"):
+            continue
+        low = max([acuts[i - 1] + 1] + [b for b, k in windows.values() if k == i - 1])
+        high = min([(cuts[i + 1] if i + 1 < len(cuts) else total) - 1] + [a for a, (_, k) in windows.items() if k == i + 1])
+        acuts[i] = max(low, min(cuts[i] + n, high)) if low <= high else cuts[i]
+
+    bounds = {0, total, *cuts, *acuts}
     for a, (b, _) in windows.items():
         bounds |= {a, b}
     for z in zooms:
@@ -293,6 +306,9 @@ def segments(aroll: list[dict], zooms: list[dict], fps: Fraction, source_duratio
 
     def clip_at(f: int) -> int:
         return max(i for i, c in enumerate(cuts) if c <= f)
+
+    def sound_at(f: int) -> int:
+        return max(i for i, c in enumerate(acuts) if c <= f)
 
     out = []
     for a, b in zip(edges, edges[1:]):
@@ -309,9 +325,11 @@ def segments(aroll: list[dict], zooms: list[dict], fps: Fraction, source_duratio
                         "src": float(prev["in"] + (Fraction(a) / fps - Fraction(starts[i - 1]))),
                         "fade": float(cur["in"] + (Fraction(a) / fps - Fraction(starts[i])))})
         else:
-            j = clip_at(a)
+            j, k = clip_at(a), sound_at(a)
             out.append({"start": a, "end": b, "zoom": zoomed, "fade": None, "clip": j,
                         "src": float(aroll[j]["in"] + (Fraction(a) / fps - Fraction(starts[j])))})
+            if k != j:
+                out[-1].update(aclip=k, asrc=float(aroll[k]["in"] + (Fraction(a) / fps - Fraction(starts[k]))))
     return out
 
 
@@ -382,6 +400,10 @@ def segment_args(p: dict, seg: dict, dest: Path) -> list[str]:
     if seg.get("held"):
         # son coupé à la coupe : le son du clip entrant lu depuis son point d'entrée
         args += ["-ss", f"{clip_b['in']:.6f}", "-t", read, "-i", clip_b["path"]]
+    # coupe en J ou en L : le son vient d'un clip voisin, lu dans la marge de son média
+    clip_s = {**src, **p["aroll"][seg["aclip"]]} if seg.get("aclip") is not None else None
+    if clip_s:
+        args += ["-ss", f"{max(0.0, seg['asrc']):.6f}", "-t", read, "-i", clip_s["path"]]
 
     def prep(clip: dict, lead: float = 0.0) -> str:
         """
@@ -414,7 +436,7 @@ def segment_args(p: dict, seg: dict, dest: Path) -> list[str]:
                 f"atrim=end_sample={count}{after}[{label}]")
 
     if seg["fade"] is None:
-        graph = [f"[0:v]{prep(clip_a)},{zoom}{fit}[v]", voice(0, clip_a, "a")]
+        graph = [f"[0:v]{prep(clip_a)},{zoom}{fit}[v]", voice(1, clip_s, "a") if clip_s else voice(0, clip_a, "a")]
     else:
         graph = [f"[0:v]{prep(clip_a)}[va]", f"[1:v]{prep(clip_b, lead)}[vb]",
                  f"[va][vb]xfade=transition={seg['fx']}:duration={float(length):.6f}:offset=0,{zoom}{fit}[v]"]

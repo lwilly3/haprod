@@ -20,7 +20,7 @@ import { useAltWheel } from "../../../lib/composables";
 import { fxName } from "../../../lib/transitions";
 import { MEDIA_DRAG, pauseOf, setMotionDur, trimAroll } from "./ops";
 import {
-  curveAt, ENV_RANGE, isShaped, type Sound, soundLevel, type Bus, type MixState,
+  audioShiftRange, curveAt, ENV_RANGE, isShaped, type Sound, soundLevel, soundStarts, type Bus, type MixState,
   clipStarts, clone, fxMax, type ArollClip, type AvailableMedia, fxSpan, prevJoined, spanOf, type Broll, type FxEnd, type ItemRef, type Motion, type MontageView, type Selection, type Timeline,
   type Track, type ZoomStyle,
 } from "./types";
@@ -268,13 +268,14 @@ function drawWave() {
   if (!peaks) return;
   const rate = props.analysis.peaks_rate;
   g.fillStyle = "#3E9E6E";
-  const s = starts.value;
+  // le son de chaque clip commence à sa coupe, ou avant / après elle (coupe en J ou en L)
+  const s = starts.value, snd = soundStarts(props.tl);
   let ci = 0;
   for (let px = 0; px < w; px++) {
     const t = (scrollX.value + px) / pps.value;
     if (t >= props.total) break;
-    while (ci < props.tl.aroll.length - 1 && t >= s[ci] + props.tl.aroll[ci].out - props.tl.aroll[ci].in) ci++;
-    while (ci > 0 && t < s[ci]) ci--;
+    while (ci < props.tl.aroll.length - 1 && t >= snd[ci + 1]) ci++;
+    while (ci > 0 && t < snd[ci]) ci--;
     const c = props.tl.aroll[ci];
     if (!c) break;
     // un clip inséré d'un autre média : pas de forme d'onde de la source
@@ -335,6 +336,39 @@ watch([() => props.soundPeaks, pps, scrollX, viewW, () => props.tl.audio, sounds
 const MIX_ROWS: Partial<Record<RowKey, Bus>> = { voice: "voice", music: "music", sfx: "sfx" };
 watch([() => props.peaks, pps, scrollX, viewW, () => props.tl.aroll, () => props.total], redraw, { deep: true });
 onMounted(redraw);
+
+// --- coupes en J et L : sur la piste de la voix, la poignée de chaque raccord se tire pour que le son change de clip
+// avant l'image (J) ou après (L). Sans poignée : un raccord avec transition, ou avec une pause
+const lengthOf = (c: ArollClip) => (c.src ? props.media[c.src]?.duration ?? c.out : props.sourceDuration);
+const cutsV = computed(() => props.tl.aroll.flatMap((c, i) => {
+  if (!i) return [];
+  const [lo, hi] = audioShiftRange(props.tl, i, lengthOf), cut = starts.value[i], d = c.audio_shift ?? 0;
+  return hi - lo > 0.05 && visible(cut + Math.min(0, d) - 1, cut + Math.max(0, d) + 1) ? [{ id: c.id, cut, d, lo, hi }] : [];
+}));
+let shiftDrag: { id: string; t0: number; base: number; lo: number; hi: number; moved: boolean } | null = null;
+function downShift(e: PointerEvent, c: { id: string; d: number; lo: number; hi: number }) {
+  if (e.button !== 0 || props.tool === "blade") return;
+  e.stopPropagation();
+  picked.value = [{ track: "aroll", id: c.id }];
+  sel.value = { item: { track: "aroll", id: c.id } };
+  shiftDrag = { id: c.id, t0: timeAt(e), base: c.d, lo: c.lo, hi: c.hi, moved: false };
+  emit("hold", true);
+  (e.target as HTMLElement).setPointerCapture(e.pointerId);
+}
+function dragShift(d: NonNullable<typeof shiftDrag>, t: number) {
+  if (!d.moved && Math.abs(t - d.t0) * pps.value < 3) return;
+  d.moved = true;
+  let v = Math.max(d.lo, Math.min(d.hi, d.base + t - d.t0));
+  // tout près de la coupe : le son coupe avec l'image
+  if (Math.abs(v) * pps.value < 6) v = 0;
+  v = Math.round(v * 100) / 100;
+  emit("edit", (tl) => {
+    const c = tl.aroll.find((k) => k.id === d.id);
+    if (!c) return;
+    if (v) c.audio_shift = v;
+    else delete c.audio_shift;
+  });
+}
 
 // --- souris : sélectionner, déplacer, rogner, couper, plage
 const timeAt = (e: PointerEvent | MouseEvent) => {
@@ -644,7 +678,7 @@ let edgeRaf = 0;
 function edgeScroll() {
   edgeRaf = 0;
   const el = scroller.value, e = lastMove;
-  if (!el || !e || !(drag || ghostDrag || rangeDrag || scrub)) return;
+  if (!el || !e || !(drag || ghostDrag || rangeDrag || scrub || shiftDrag)) return;
   const left = el.getBoundingClientRect().left, right = left + el.clientWidth;
   const over = e.clientX < left + EDGE ? e.clientX - left - EDGE : e.clientX > right - EDGE ? e.clientX - right + EDGE : 0;
   if (!over) return;
@@ -659,6 +693,8 @@ function edgeScroll() {
 function dragTo(e: PointerEvent) {
   if (keyDrag) {
     dragKey(e, keyDrag);
+  } else if (shiftDrag) {
+    dragShift(shiftDrag, timeAt(e));
   } else if (ghostDrag) {
     const t = timeAt(e);
     if (!ghostDrag.moved && Math.abs(t - ghostDrag.t0) * pps.value < 3) return;
@@ -711,6 +747,11 @@ function up() {
     emit("commit");
   }
   keyDrag = null;
+  if (shiftDrag) {
+    emit("hold", false);
+    if (shiftDrag.moved) emit("commit");
+  }
+  shiftDrag = null;
   rangeDrag = null;
   scrub = null;
   lastMove = null;
@@ -905,6 +946,14 @@ function motionState(id: string) {
         <!-- voix -->
         <canvas ref="canvas" class="wave" :style="{ top: `${tops.voice}px`, left: `${scrollX}px`, width: `${viewW}px`, height: `${rowH.voice}px` }" />
 
+        <!-- coupes en J et L : la poignée du son de chaque raccord, et la zone où le son vient du clip voisin -->
+        <template v-for="c in cutsV" :key="`jl-${c.id}`">
+          <div v-if="c.d" class="jl-zone" :style="{ top: `${tops.voice}px`, height: `${rowH.voice}px`, left: `${x(c.cut + Math.min(0, c.d))}px`, width: `${x(Math.abs(c.d))}px` }" />
+          <i class="jl" :class="{ on: !!c.d }" :style="{ top: `${tops.voice}px`, height: `${rowH.voice}px`, left: `${x(c.cut + c.d)}px` }"
+            :title="tr(c.d < 0 ? 'editing.jl.j' : c.d > 0 ? 'editing.jl.l' : 'editing.jl.handle', { dur: Math.abs(c.d).toFixed(2) })"
+            @pointerdown="downShift($event, c)" @dblclick="emit('edit', (tl) => { delete tl.aroll.find((k) => k.id === c.id)?.audio_shift; }); emit('commit')" />
+        </template>
+
         <!-- musique et sons -->
         <div v-for="v in musicV" :key="v.it.id" class="item music" :class="{ on: isSel('audio', v.it.id) }"
           :style="{ top: `${tops.music + 2}px`, height: `${rowH.music - 4}px`, left: `${x(v.a)}px`, width: `${Math.max(3, x(v.b - v.a))}px` }"
@@ -1027,6 +1076,10 @@ function motionState(id: string) {
 .tile { position: absolute; top: 0; background-repeat: no-repeat; opacity: .92; }
 .pending-media { position: absolute; font-size: 10.5px; color: var(--off); z-index: 2; pointer-events: none; }
 .wave { position: absolute; pointer-events: none; }
+.jl { position: absolute; width: 9px; margin-left: -4.5px; cursor: ew-resize; z-index: 3; }
+.jl::after { content: ""; position: absolute; top: 3px; bottom: 3px; left: 4px; width: 1px; background: rgba(0, 0, 0, .28); }
+.jl:hover::after, .jl.on::after { top: 0; bottom: 0; left: 3px; width: 3px; border-radius: 1px; background: #8A4FBF; }
+.jl-zone { position: absolute; background: rgba(138, 79, 191, .16); border-top: 2px solid #8A4FBF; pointer-events: none; z-index: 2; }
 
 /* une transition : un bloc hachuré sur la moitié basse de sa piste */
 .fx {

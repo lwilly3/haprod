@@ -15,7 +15,7 @@ import { toast } from "../../../lib/toast";
 import MediaPicker from "./MediaPicker.vue";
 import { addMedia as addMediaTo, addText as addTextTo, pauseOf, remove } from "./ops";
 import {
-  fxSpan, newId, prevJoined, spanOf, tcd, trackLabel, ZOOM_STYLES,
+  audioShiftRange, fxSpan, newId, prevJoined, spanOf, tcd, trackLabel, ZOOM_STYLES,
   type AvailableMedia, type ArollClip, type Broll, type ItemRef, type MediaTab, type Marker, type MontageView, type Motion, type Selection, type Sound, type TextNote, type Timeline, type Zoom,
   type ZoomStyle,
 } from "./types";
@@ -161,6 +161,15 @@ async function rememberGain() {
     toast((err as Error).message, true);
   }
 }
+/** Les bornes du décalage du son au raccord du clip sélectionné avec le précédent ; null : pas de décalage possible. */
+const shiftRange = computed(() => {
+  const it = item.value;
+  if (!it || it.track !== "aroll") return null;
+  const i = props.tl.aroll.findIndex((c) => c.id === it.data.id);
+  const [lo, hi] = audioShiftRange(props.tl, i, (c) => (c.src ? props.view.media[c.src]?.duration ?? c.out : props.view.source?.duration ?? c.out));
+  return hi - lo > 0.05 ? { lo: Math.ceil(lo * 20) / 20, hi: Math.floor(hi * 20) / 20 } : null;
+});
+const fmtShift = (d?: number) => (!d ? tr("editing.jl.none") : tr(d < 0 ? "editing.jl.j" : "editing.jl.l", { dur: Math.abs(d).toFixed(2) }));
 const fmtGain = (db?: number) => (db ? `${db > 0 ? "+" : ""}${db} dB` : "0 dB");
 /** de combien de dB la musique passe sous la voix (gardé d'une musique à l'autre) */
 const duckDepth = ref(12);
@@ -215,6 +224,12 @@ const SOUND_ROLES = computed(() => [["sfx", tr("editing.inspector.sound")], ["mu
                 @dblclick="set<ArollClip>((x) => { delete x.gain_db; })">
             </label>
             <p v-if="(item.data as ArollClip).src" class="hint">{{ tr("editing.inspector.insertedHint") }}</p>
+            <label v-if="shiftRange" class="f">{{ tr("editing.jl.label") }} <b class="mono">{{ fmtShift((item.data as ArollClip).audio_shift) }}</b>
+              <input type="range" :min="shiftRange.lo" :max="shiftRange.hi" step="0.05" :value="(item.data as ArollClip).audio_shift ?? 0"
+                :title="tr('editing.jl.hint')"
+                @input="set<ArollClip>((x) => { const v = num($event); if (v) x.audio_shift = v; else delete x.audio_shift; })"
+                @dblclick="set<ArollClip>((x) => { delete x.audio_shift; })">
+            </label>
           </template>
           <TransitionPicker v-if="tl.aroll[0]?.id !== item.data.id" :title="tr('transitions.withPrev')"
             :model-value="(item.data as ArollClip).transition" @update:model-value="(v) => set<ArollClip>((x) => { x.transition = v ?? null; })" />

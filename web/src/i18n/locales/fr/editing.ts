@@ -87,6 +87,14 @@ export default {
     rangeRemoved: "Plage de {dur} retirée · Ctrl+Z pour revenir en arrière",
     rangeKept: "Cette plage ne peut pas être retirée : elle couvre toute la vidéo, ou l’un de ses bouts tombe dans la pause d’un motion.",
   },
+  jl: {
+    label: "Son au raccord avec le clip précédent",
+    none: "coupe avec l’image",
+    j: "J · le son arrive {dur} s avant l’image",
+    l: "L · le son précédent continue {dur} s",
+    handle: "Tirer pour décaler le son de ce raccord : avant l’image (coupe en J) ou après (coupe en L)",
+    hint: "À gauche, coupe en J : on entend ce clip avant de le voir. À droite, coupe en L : le son du clip précédent continue sur l’image de celui-ci. Double-clic : le son coupe avec l’image. Indisponible sur un raccord avec transition.",
+  },
   mix: { mute: "Muet (à l’écoute seulement : le rendu garde la piste)", solo: "Solo (à l’écoute seulement)" },
   lanes: {
     beats: "Beats",

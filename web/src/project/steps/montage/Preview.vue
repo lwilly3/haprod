@@ -18,7 +18,7 @@ import { fxFrame, layersAt } from "../../../lib/transitions";
 import LayerVideo from "./LayerVideo.vue";
 import { releaseMedia } from "../../../lib/media";
 import {
-  type ArollClip, clipStarts, isImage, slideImage, tcd, TEXT_BORDER, TEXT_FADE, TEXT_FONT, type AnimState, type Beat, type MontageView, type TextNote, type Timeline, type Visual, zoomAmount, soundLevel,
+  type ArollClip, clipStarts, soundStarts, isImage, slideImage, tcd, TEXT_BORDER, TEXT_FADE, TEXT_FONT, type AnimState, type Beat, type MontageView, type TextNote, type Timeline, type Visual, zoomAmount, soundLevel,
   type Bus, BUSES, busLevel, type MixState,
 } from "./types";
 
@@ -145,9 +145,55 @@ const arollGain = computed(() => {
   const i = starts.findLastIndex((s) => s <= t.value);
   return props.tl.aroll[i]?.gain_db ?? 0;
 });
-watch([arollGain, playing], () => { if (el.value) setGain(el.value, 10 ** (arollGain.value / 20), "voice"); }, { immediate: true });
+// --- coupes en J et L : autour d'un raccord décalé (`audio_shift`), le son vient du clip voisin de celui de l'image.
+// Le lecteur principal se tait et un second lecteur, sans image, joue le son du voisin dans la marge de son média
+const mediaOf = (c: ArollClip) => props.view.voice?.urls[c.src ?? ""] ?? (c.src ? props.view.media[c.src]?.url : props.view.source?.url) ?? "";
+const voiceOver = computed(() => {
+  const starts = clipStarts(props.tl), sounds = soundStarts(props.tl);
+  const v = starts.findLastIndex((s) => s <= t.value), k = sounds.findLastIndex((s) => s <= t.value);
+  const c = props.tl.aroll[k];
+  return c && k !== v ? { url: mediaOf(c), time: c.in + t.value - starts[k], gain: c.gain_db ?? 0 } : null;
+});
+/** le prochain raccord décalé, dans les 3 s : son lecteur est chargé et placé d'avance, pour démarrer sans trou */
+const voiceNext = computed(() => {
+  const starts = clipStarts(props.tl);
+  for (let i = 1; i < props.tl.aroll.length; i++) {
+    const d = props.tl.aroll[i].audio_shift ?? 0, at = starts[i] + Math.min(0, d);
+    if (!d || at <= t.value || at - t.value > 3) continue;
+    // en J, le clip qui arrive, pris avant son entrée ; en L, celui qui part, pris à sa sortie
+    const c = props.tl.aroll[d < 0 ? i : i - 1];
+    return { url: mediaOf(c), time: d < 0 ? c.in + d : c.out, gain: c.gain_db ?? 0 };
+  }
+  return null;
+});
+let over: HTMLAudioElement | null = null;
+watch([t, playing], () => {
+  const now = voiceOver.value, want = now ?? (playing.value ? voiceNext.value : null);
+  if (!want?.url) {
+    if (over && !over.paused) over.pause();
+    return;
+  }
+  if (!over || over.src !== new URL(want.url, location.href).href) {
+    unwire(over);
+    over = new Audio(want.url);
+    over.preload = "auto";
+  }
+  if (now && playing.value) {
+    setGain(over, 10 ** (now.gain / 20), "voice");
+    if (Math.abs(over.currentTime - now.time) > 0.12) over.currentTime = now.time;
+    if (over.paused) over.play().catch(() => {});
+  } else {
+    if (!over.paused) over.pause();
+    if (Math.abs(over.currentTime - want.time) > 0.05) over.currentTime = want.time;
+  }
+});
+onUnmounted(() => { unwire(over); over = null; });
+
+/** ce que le lecteur principal fait entendre : le volume de son clip, rien quand le son vient d'un clip voisin */
+const mainLevel = computed(() => (voiceOver.value ? 0 : 10 ** (arollGain.value / 20)));
+watch([mainLevel, playing], () => { if (el.value) setGain(el.value, mainLevel.value, "voice"); }, { immediate: true });
 // sans Web Audio, le muet de la voix passe par le volume du lecteur
-watch(() => props.mix, () => { if (el.value && !wires.has(el.value)) setGain(el.value, 10 ** (arollGain.value / 20), "voice"); }, { deep: true });
+watch(() => props.mix, () => { if (el.value && !wires.has(el.value)) setGain(el.value, mainLevel.value, "voice"); }, { deep: true });
 onUnmounted(() => { ctx?.close().catch(() => {}); });
 
 // --- zoom de l'A-roll (sa courbe selon son style, comme à l'export)

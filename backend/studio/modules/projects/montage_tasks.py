@@ -114,7 +114,10 @@ Temps de la timeline en secondes (`at`, `dur`, `t`) ; `in`/`out` : temps dans le
 touche que sur demande explicite. Une coupe = deux clips ; "transition" : la transition avec le clip \
 précédent (null : coupe franche). Un clip avec `src` est un autre média inséré dans l'A-roll (un extrait, \
 une archive) : il passe en plein écran AVEC SON SON, la voix du client s'arrête le temps du clip ; pas de \
-transition avec lui. `gain_db` : le volume d'un clip (−20 à +12, absent : 0) ; tu peux le changer directement.
+transition avec lui. `gain_db` : le volume d'un clip (−20 à +12, absent : 0) ; tu peux le changer directement. \
+`audio_shift` : au raccord avec le clip précédent, de combien de secondes le son change de clip après l'image \
+(négatif : avant, coupe en J, on entend le clip avant de le voir ; positif : coupe en L, le son du clip précédent \
+continue sur l'image). Seulement sur demande, sans transition sur ce raccord, et il faut de la marge dans la source.
 - audio : un son ou une musique peut porter "fade_in" et "fade_out" (fondu d'entrée et de sortie, en \
 secondes) et une courbe de volume "keys": {{"gain_db": [{{"t": 12.0, "v": 0}}, {{"t": 12.4, "v": -12}}]}} : \
 `t` est le temps DANS LE MÉDIA (comme `in` / `out`, pas l'instant de la timeline : l'instant T de la timeline \
