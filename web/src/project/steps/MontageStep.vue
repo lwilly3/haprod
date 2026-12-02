@@ -531,7 +531,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <Inspector v-else v-model:selection="selection" class="insp" :tl="tl" :view="view" :available="M.available.value"
             :t="t" :total="M.total.value" @edit="edit" @comment="comment" @seek="seek" @beat="addBeat"
             @insert="(m: AvailableMedia) => insertClip(m, t)" @media="M.loadAvailable()" @rerender="M.retryRenders()"
-            @pause="setPause" @duck="(id: string, depth: number) => M.duck(id, depth)"
+            @pause="setPause" @duck="(id: string, depth: number) => M.duck(id, depth)" @sync="(id: string) => M.syncAngle(id)"
             :picked="picked" @duplicate="duplicatePicked" @remove-picked="removePicked" @extract="extractRange" @clear="selectOnly([])" />
         </div>
 

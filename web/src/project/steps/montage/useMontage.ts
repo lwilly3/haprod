@@ -164,6 +164,18 @@ export function useMontage(pid: string) {
     }
   }
 
+  /** Cale un B-roll tourné en même temps que l'A-roll (un second angle) sur lui, par le son. */
+  async function syncAngle(id: string) {
+    if (!(await saved())) return;
+    try {
+      const got = await post<MontageView & { sync: { shift: number } }>(`${base}/sync`, { id });
+      receive(got, true);
+      toast(t("editing.angle.done", { shift: `${got.sync.shift > 0 ? "+" : ""}${got.sync.shift.toFixed(2)}` }));
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  }
+
   /** Change les réglages de la voix traitée : le serveur refait les copies des médias de l'A-roll. */
   async function setVoice(settings: VoiceSettings) {
     try {
@@ -245,7 +257,7 @@ export function useMontage(pid: string) {
     window.removeEventListener("focus", loadAvailable);
   });
 
-  return { view, tl, available, dirty, failed, holding, busy, total, edit, shiftBeats, save, flush, undo, redo, duck, setVoice, setProxy, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
+  return { view, tl, available, dirty, failed, holding, busy, total, edit, shiftBeats, save, flush, undo, redo, duck, syncAngle, setVoice, setProxy, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
 }
 
 export type MontageState = ReturnType<typeof useMontage>;

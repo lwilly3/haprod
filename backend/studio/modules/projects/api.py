@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from ...core import jobs, system
 from ..animations import kit
 from ..youtube import service as youtube
-from . import (asset_tasks, assets, autoderush, cleanup, derush, free_audio, kit_adapt, library, migrate, montage, publish, quality, render, roast, runtime, script, rush_search, sound_ideas, sound_place,
+from . import (angle, asset_tasks, assets, autoderush, cleanup, derush, free_audio, kit_adapt, library, migrate, montage, publish, quality, render, roast, runtime, script, rush_search, sound_ideas, sound_place,
                proxy, service, storyboard, storyboard_chat, thumbs, timeline, transitions, voice)
 from . import beat_anim
 
@@ -1769,6 +1769,22 @@ def duck_montage(pid: str, req: MontageDuckRequest):
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     return _montage_view(pid)
+
+
+class MontageSyncRequest(BaseModel):
+    # le B-roll à caler sur le son de l'A-roll qu'il recouvre (un second angle, une autre caméra)
+    id: str
+
+
+@router.post("/{pid}/montage/sync")
+def sync_montage(pid: str, req: MontageSyncRequest):
+    """Cale un B-roll tourné en même temps que l'A-roll sur lui, par le son."""
+    _check(pid)
+    try:
+        found = angle.sync_broll(pid, req.id)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {**_montage_view(pid), "sync": found}
 
 
 class MontageChatRequest(BaseModel):

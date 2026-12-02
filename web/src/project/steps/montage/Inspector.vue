@@ -32,6 +32,8 @@ const emit = defineEmits<{
   pause: [string, boolean];
   /** passer une musique sous la voix : son id, et de combien de dB (négatif) */
   duck: [string, number];
+  /** caler ce B-roll sur le son de l'A-roll (second angle) */
+  sync: [string];
   /** dupliquer ou supprimer la sélection ; la vider ; retirer la plage de la timeline */
   duplicate: []; removePicked: []; clear: []; extract: [];
 }>();
@@ -330,6 +332,9 @@ const SOUND_ROLES = computed(() => [["sfx", tr("editing.inspector.sound")], ["mu
             <input type="range" min="0" max="1" step="0.01" :value="(item.data as Broll).opacity ?? 1"
               @input="setPlaceField('opacity', num($event), 1)" @dblclick="setPlaceField('opacity', 1, 1)">
           </label>
+          <div class="row">
+            <button class="btn sm" :title="tr('editing.angle.title')" @click="emit('sync', item.data.id)">{{ tr("editing.angle.sync") }}</button>
+          </div>
           <label class="f">{{ tr("editing.speed.label") }} <b class="mono">× {{ ((item.data as Broll).speed ?? 1).toFixed(2) }}</b>
             <input type="range" min="-2" max="2" step="0.05" :value="Math.log2((item.data as Broll).speed ?? 1)" :title="tr('editing.speed.hint')"
               @input="setSpeed(2 ** num($event))" @dblclick="setSpeed(1)">
