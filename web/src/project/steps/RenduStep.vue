@@ -14,7 +14,11 @@ import { toast } from "../../lib/toast";
 import { store } from "../store";
 
 type Quality = "1080p" | "4k";
-interface RenderState { status: string; progress: number; stage: string | null; error: string | null; url: string | null }
+interface RenderState {
+  status: string; progress: number; stage: string | null; error: string | null; url: string | null;
+  /** le niveau du son du rendu, en LUFS : avant et après la mise à niveau, et la cible */
+  loudness?: { before: number | null; after: number | null; target: number } | null;
+}
 interface LongRender extends RenderState {
   quality: Quality; size: [number, number] | null; duration: number; can_render: boolean; current: boolean; rel?: string;
 }
@@ -70,7 +74,11 @@ function row(r: RenderState | null, ready: boolean): Pick<Row, "pct" | "status" 
   if (r.status === "error") return { pct: 0, status: t("render.status.error"), tone: "red", title: r.error ?? undefined };
   if (r.status === "cancelled") return { pct: 0, status: t("render.status.cancelled"), tone: "" };
   if (!r.url) return { pct: 0, status: t("render.status.ready"), tone: "" };
-  return ready ? { pct: 1, status: t("render.status.done"), tone: "done" }
+  // le niveau du son du rendu, après sa mise à niveau
+  const lufs = r.loudness?.after;
+  const loud = lufs != null && r.loudness ? { status: `${t("render.status.done")} · ${lufs.toFixed(1)} LUFS`,
+    title: t("render.loudness", { before: r.loudness.before?.toFixed(1) ?? "—", after: lufs.toFixed(1), target: r.loudness.target }) } : {};
+  return ready ? { pct: 1, status: t("render.status.done"), tone: "done", ...loud }
     : { pct: 1, status: t("render.status.stale"), tone: "red", title: t("render.staleTitle"), stale: true };
 }
 

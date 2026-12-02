@@ -18,7 +18,7 @@ import { useAltWheel } from "../../../lib/composables";
 import { fxName } from "../../../lib/transitions";
 import { MEDIA_DRAG, pauseOf, setMotionDur, trimAroll } from "./ops";
 import {
-  curveAt, ENV_RANGE, isShaped, type Sound,
+  curveAt, ENV_RANGE, isShaped, type Sound, soundLevel, type Bus, type MixState,
   clipStarts, clone, fxMax, type ArollClip, type AvailableMedia, fxSpan, prevJoined, spanOf, type Broll, type FxEnd, type Motion, type MontageView, type Selection, type Timeline,
   type Track, type ZoomStyle,
 } from "./types";
@@ -33,6 +33,8 @@ const props = defineProps<{
   beatSel?: string | null;
   /** les mots de la timeline [début, fin], et l'avance / la traîne d'un beat sur ses mots */
   words?: [number, number][]; lead?: number; tail?: number;
+  /** muet et solo des tranches, et la forme d'onde de chaque son (par `src` : une crête de 0 à 100 par 1/peaks_rate s) */
+  mix?: MixState; soundPeaks?: Record<string, number[]>;
 }>();
 const emit = defineEmits<{
   seek: [number]; edit: [(t: Timeline) => void]; commit: []; hold: [boolean]; blade: [Track, string, number];
@@ -40,6 +42,8 @@ const emit = defineEmits<{
   ghost: [string]; beat: [string, number, number]; beatCommit: [];
   /** un média lâché à l'instant t : dans l'A-roll (aroll), ou au-dessus */
   drop: [AvailableMedia, number, boolean];
+  /** muet ou solo d'une tranche, basculé */
+  mix: [Bus, "mute" | "solo"];
 }>();
 const sel = defineModel<Selection | null>("selection", { required: true });
 const { t: tr } = useI18n();
@@ -280,6 +284,48 @@ function redraw() {
   cancelAnimationFrame(raf);
   raf = requestAnimationFrame(drawWave);
 }
+
+// --- forme d'onde des musiques et des sons, par-dessus eux, pour la partie visible. Elle suit la courbe de volume et
+// les fondus du son (pas son volume : un son posé bas resterait illisible)
+const soundCanvas = ref<HTMLCanvasElement>();
+const soundsH = computed(() => rowH.music + 2 + sfxH.value);
+function drawSounds() {
+  const cv = soundCanvas.value;
+  if (!cv) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = viewW.value, h = soundsH.value;
+  cv.width = w * dpr;
+  cv.height = h * dpr;
+  const g = cv.getContext("2d")!;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const rate = props.analysis.peaks_rate;
+  g.fillStyle = "rgba(0, 0, 0, .24)";
+  for (const s of props.tl.audio) {
+    const peaks = props.soundPeaks?.[s.src];
+    if (!peaks?.length) continue;
+    const music = s.role === "music";
+    const top = music ? 2 : rowH.music + 2 + 2 + (sfxLanes.value.lane.get(s.id) ?? 0) * SFX_SUB;
+    const height = music ? rowH.music - 4 : SFX_SUB - 2;
+    const from = Math.max(0, Math.floor(s.at * pps.value - scrollX.value)), to = Math.min(w, Math.ceil((s.at + s.out - s.in) * pps.value - scrollX.value));
+    const base = 10 ** (s.gain_db / 20);
+    for (let px = from; px < to; px++) {
+      const t = (scrollX.value + px) / pps.value;
+      const a = s.in + (t - s.at), b = a + 1 / pps.value;
+      let peak = 0;
+      for (let i = Math.floor(a * rate); i <= Math.floor(b * rate) && i < peaks.length; i++) peak = Math.max(peak, peaks[i]);
+      const ph = Math.max(1, (peak / 100) * Math.min(1, soundLevel(s, t) / base) * (height - 2));
+      g.fillRect(px, top + (height - ph) / 2, 1, ph);
+    }
+  }
+}
+let soundRaf = 0;
+function redrawSounds() {
+  cancelAnimationFrame(soundRaf);
+  soundRaf = requestAnimationFrame(drawSounds);
+}
+watch([() => props.soundPeaks, pps, scrollX, viewW, () => props.tl.audio, soundsH], redrawSounds, { deep: true });
+const MIX_ROWS: Partial<Record<RowKey, Bus>> = { voice: "voice", music: "music", sfx: "sfx" };
 watch([() => props.peaks, pps, scrollX, viewW, () => props.tl.aroll, () => props.total], redraw, { deep: true });
 onMounted(redraw);
 
@@ -672,7 +718,13 @@ function motionState(id: string) {
   <div class="tl" :class="{ blade: tool === 'blade' }">
     <div class="labels" :style="{ width: `${LABEL_W}px`, height: `${height}px` }">
       <div class="corner" :style="{ height: `${RULER}px` }" />
-      <div v-for="r in ROWS" :key="r.key" class="lab" :style="{ top: `${tops[r.key]}px`, height: `${rowHeight(r.key)}px` }">{{ tr(`editing.lanes.${r.key}`) }}</div>
+      <div v-for="r in ROWS" :key="r.key" class="lab" :style="{ top: `${tops[r.key]}px`, height: `${rowHeight(r.key)}px` }">
+        <span>{{ tr(`editing.lanes.${r.key}`) }}</span>
+        <template v-if="mix && MIX_ROWS[r.key]">
+          <button class="ms" :class="{ on: mix.mute[MIX_ROWS[r.key]!] }" :title="tr('editing.mix.mute')" @click="emit('mix', MIX_ROWS[r.key]!, 'mute')">M</button>
+          <button class="ms solo" :class="{ on: mix.solo[MIX_ROWS[r.key]!] }" :title="tr('editing.mix.solo')" @click="emit('mix', MIX_ROWS[r.key]!, 'solo')">S</button>
+        </template>
+      </div>
     </div>
     <div ref="scroller" class="scroller" :style="{ height: `${height + 12}px` }"
       @wheel="onWheel" @scroll="scrollX = ($event.target as HTMLElement).scrollLeft">
@@ -813,6 +865,8 @@ function motionState(id: string) {
           </template>
         </div>
 
+        <canvas ref="soundCanvas" class="wave sounds" :style="{ top: `${tops.music}px`, left: `${scrollX}px`, width: `${viewW}px`, height: `${soundsH}px` }" />
+
         <!-- plage sélectionnée, tête de lecture -->
         <div v-if="range" class="range" :style="{ left: `${x(range[0])}px`, width: `${x(range[1] - range[0])}px`, top: `${RULER}px`, height: `${height - RULER}px` }" />
         <div v-if="range" class="range-bar" :style="{ left: `${x(range[0])}px`, width: `${x(range[1] - range[0])}px`, height: `${RULER}px` }" />
@@ -828,7 +882,15 @@ function motionState(id: string) {
 .tl.blade .content { cursor: crosshair; }
 .labels { position: relative; flex-shrink: 0; border-right: 1px solid var(--line); background: var(--bg-soft); }
 .corner { border-bottom: 1px solid var(--line); }
-.lab { position: absolute; left: 0; right: 0; display: flex; align-items: center; padding: 0 10px; font-size: 11.5px; color: var(--muted); }
+.lab { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 3px; padding: 0 6px 0 10px; font-size: 11.5px; color: var(--muted); }
+.lab span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ms {
+  width: 16px; height: 16px; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: transparent;
+  font: 600 9.5px/1 inherit; color: var(--faint); cursor: pointer;
+}
+.ms.on { background: #D64545; border-color: #D64545; color: #fff; }
+.ms.solo.on { background: #D9971E; border-color: #D9971E; }
+.wave.sounds { z-index: 2; }
 .scroller { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; position: relative; }
 .content { position: relative; }
 

@@ -1655,6 +1655,16 @@ def montage_media(pid: str):
     return montage.available(pid)
 
 
+@router.get("/{pid}/montage/peaks")
+def montage_sound_peaks(pid: str, src: str):
+    """La forme d'onde d'un son ou d'une musique de la timeline."""
+    _check(pid)
+    try:
+        return {"rate": montage.PEAKS_RATE, "peaks": montage.sound_peaks(pid, src)}
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+
+
 class MontageRequest(BaseModel):
     timeline: dict
     # les insertions dans l'A-roll que contient cette timeline : les beats du storyboard les suivent

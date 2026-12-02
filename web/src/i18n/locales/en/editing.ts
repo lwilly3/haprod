@@ -53,6 +53,7 @@ export default {
     texts: "Text",
     markers: "Marker",
   },
+  mix: { mute: "Mute (monitoring only: the render keeps the track)", solo: "Solo (monitoring only)" },
   lanes: {
     beats: "Beats",
     chapters: "Chapters",
@@ -370,6 +371,7 @@ export default {
     sevenDay: "7d",
   },
   preview: {
+    meterTitle: "Preview output level, left and right (−48 to +6 dB, mark at 0 dB). Red: it clips while monitoring; the render holds the peaks and brings the average level to −14 LUFS.",
     textPlaceholder: "Your text",
     toWrite: "to write",
     start: "Start (Home)",

@@ -41,6 +41,10 @@ QUALITIES = {"1080p": (1920, 1080), "4k": (3840, 2160)}
 AUDIO_RATE = 48000
 # le plafond du mix final : −1 dB (0,891), la marge que demande l'encodage en AAC
 MIX_CEILING = 0.891
+# le niveau visé pour le son du rendu, en LUFS : celui auquel YouTube ramène les vidéos plus fortes (il ne remonte
+# pas les plus faibles). Un mix très faible n'est pas remonté de plus de LOUDNESS_BOOST dB : ce serait du souffle
+LOUDNESS = -14.0
+LOUDNESS_BOOST = 12.0
 # les matrices de couleur de la vidéo SD (ffprobe : color_space), converties en BT.709 comme le reste
 BT601 = {"smpte170m", "bt470bg"}
 # part de la première passe (A-roll) puis du mix des sons dans l'avancement
@@ -164,10 +168,13 @@ def view(project: dict, quality: str) -> dict:
     source = montage._source(project)
     total = sum(c["out"] - c["in"] for c in timeline["aroll"])
     out = {"quality": quality, "size": QUALITIES.get(quality), "duration": total, "can_render": bool(source and total),
-           "status": "none", "progress": 0.0, "stage": None, "error": None, "url": None, "current": False}
+           "status": "none", "progress": 0.0, "stage": None, "error": None, "url": None, "current": False,
+           # le niveau du son du dernier rendu : {before, after, target} en LUFS
+           "loudness": None}
     if job and job.payload.get("quality") == quality:
         dest = Path(job.payload["dest"])
-        out.update(status=job.status, progress=job.progress, stage=job.state.get("stage"), error=job.error)
+        out.update(status=job.status, progress=job.progress, stage=job.state.get("stage"), error=job.error,
+                   loudness=job.state.get("loudness"))
         if job.status == "done" and dest.is_file():
             stamp = int(dest.stat().st_mtime)
             out["url"] = f"/api/projects/{pid}/rendu/long.mp4?quality={quality}&v={stamp}"
@@ -615,16 +622,39 @@ def mix_args(p: dict, aroll: Path, dest: Path, script: Path) -> list[str]:
             sounds.append(label)
         index += 1
     if len(sounds) > 1:
-        graph.append(f"{''.join(sounds)}amix=inputs={len(sounds)}:duration=first:normalize=0:dropout_transition=0[mix]")
+        graph.append(f"{''.join(sounds)}amix=inputs={len(sounds)}:duration=first:normalize=0:dropout_transition=0[aout]")
     else:
-        graph.append("[0:a]anull[mix]")
-    # les sons s'additionnent, et un gain peut dépasser 0 dB : le limiteur retient les crêtes au lieu de les laisser
-    # s'écrêter à l'encodage. Sans gain automatique (level) : ce qui est sous le plafond sort tel quel
-    graph.append(f"[mix]alimiter=limit={MIX_CEILING}:attack=5:release=50:level=0:latency=1[aout]")
+        graph.append("[0:a]anull[aout]")
     script.write_text(";\n".join(graph), encoding="utf-8")
-    # en flottant jusqu'à l'encodage final
+    # en flottant, sans plafond : le niveau est mesuré puis réglé ensuite (master_args)
     return args + filter_script(script) + ["-map", "[aout]", "-c:a", "pcm_f32le",
                    "-ar", str(AUDIO_RATE), str(dest)]
+
+
+def measure_loudness(path: Path) -> float | None:
+    """Le niveau moyen d'un fichier son, en LUFS (EBU R 128, intégré) ; None s'il est muet ou illisible."""
+    proc = subprocess.run([tool("ffmpeg"), "-hide_banner", "-nostats", "-i", str(path), "-af", "ebur128=framelog=quiet",
+                           "-f", "null", "-"], capture_output=True, text=True, errors="replace")
+    found = re.findall(r"\bI:\s+(-?\d+(?:\.\d+)?) LUFS", proc.stderr)
+    level = float(found[-1]) if found else None
+    # −70 LUFS : le plancher de la mesure, donc rien d'audible
+    return level if level is not None and level > -69.0 else None
+
+
+def loudness_gain(level: float | None) -> float:
+    """De combien de dB monter ou baisser un mix mesuré à `level` LUFS pour l'amener à LOUDNESS."""
+    return 0.0 if level is None else round(min(LOUDNESS - level, LOUDNESS_BOOST), 2)
+
+
+def master_args(mix: Path, dest: Path, gain: float) -> list[str]:
+    """
+    Le mix amené à son niveau final : le gain qui le met à LOUDNESS, puis le limiteur. Les sons s'additionnent, un
+    volume peut dépasser 0 dB et le gain peut monter le tout : le limiteur retient les crêtes au lieu de les laisser
+    s'écrêter à l'encodage. Sans gain automatique (level) : ce qui est sous le plafond sort tel quel.
+    """
+    return [tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1", "-i", str(mix),
+            "-af", f"volume={gain}dB,alimiter=limit={MIX_CEILING}:attack=5:release=50:level=0:latency=1",
+            "-c:a", "pcm_f32le", "-ar", str(AUDIO_RATE), str(dest)]
 
 
 def mux_args(listing: Path, mix: Path, dest: Path) -> list[str]:
@@ -749,6 +779,15 @@ def run(ctx: TaskContext) -> None:
         mix = tmp / "mix.wav"
         _run(mix_args(p, aroll, mix, tmp / "mix.txt"),
              lambda t: progress(AROLL_SHARE + min(t / duration, 1.0) * MIX_SHARE, "mix des sons"), ctx.check_cancel)
+        # le niveau du mix, mesuré puis amené à LOUDNESS ; celui du résultat est remesuré (le limiteur a pu en retirer)
+        measured = measure_loudness(mix)
+        ctx.check_cancel()
+        master = tmp / "master.wav"
+        _run(master_args(mix, master, loudness_gain(measured)), lambda t: None, ctx.check_cancel)
+        ctx.state["loudness"] = {"before": measured, "after": measure_loudness(master) if measured is not None else None,
+                                 "target": LOUDNESS}
+        ctx.save()
+        mix = master
         parts = chunks(p, total)
         done_share = AROLL_SHARE + MIX_SHARE
         files = []

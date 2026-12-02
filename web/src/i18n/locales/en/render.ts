@@ -10,6 +10,7 @@ export default {
     notEdited: "Not edited",
     editing: "Editing…",
   },
+  loudness: "Sound level: {before} LUFS in the mix, {after} LUFS in the file (target {target} LUFS, YouTube’s)",
   staleTitle: "The edit has changed since this render",
   noEditYet: "No edit yet",
   darylEditing: "Daryl is touching up this short",

@@ -62,6 +62,15 @@ export function soundLevel(s: Sound, t: number): number {
   const fade = Math.min(1, s.fade_in ? Math.max(0, rel) / s.fade_in : 1) * Math.min(1, s.fade_out ? Math.max(0, len - rel) / s.fade_out : 1);
   return 10 ** ((s.gain_db + curveAt(s.keys?.gain_db, s.in + rel)) / 20) * fade;
 }
+/** Les trois tranches du mixage : la voix (l'A-roll et ses clips insérés), la musique, les sons. */
+export type Bus = "voice" | "music" | "sfx";
+export const BUSES: Bus[] = ["voice", "music", "sfx"];
+/** Muet et solo de chaque tranche. C'est un réglage d'écoute : le rendu garde toutes les pistes. */
+export interface MixState { mute: Record<Bus, boolean>; solo: Record<Bus, boolean> }
+/** Ce que laisse passer une tranche : rien si elle est muette, ou si une autre est en solo et pas elle. */
+export const busLevel = (mix: MixState | undefined, bus: Bus): number =>
+  !mix || (!mix.mute[bus] && (mix.solo[bus] || !BUSES.some((b) => mix.solo[b]))) ? 1 : 0;
+
 /** Les bornes de la courbe de volume dessinée sur un son, en dB ajoutés (haut et bas du son sur la timeline). */
 export const ENV_RANGE: [number, number] = [6, -30];
 /** Le son a un fondu ou une courbe de volume. */

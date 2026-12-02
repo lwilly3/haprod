@@ -1342,6 +1342,30 @@ def compute_peaks(raw: bytes) -> list[int]:
     return [round(v * 100 / top) for v in out]
 
 
+def sound_peaks(pid: str, src: str) -> list[int]:
+    """
+    La forme d'onde d'un son de la timeline (une crête de 0 à 100 par 1/PEAKS_RATE s, rapportée à sa plus forte),
+    gardée dans le cache : recalculée quand le fichier change.
+    """
+    rel = (src or "").replace("\\", "/").strip().lstrip("/")
+    path = service.project_dir(pid) / rel
+    if not rel or ".." in rel.split("/") or not path.is_file():
+        raise ValueError("son introuvable")
+    stat = path.stat()
+    key = hashlib.sha1(f"{rel}:{stat.st_size}:{stat.st_mtime_ns}".encode()).hexdigest()[:16]
+    cache = root(pid) / CACHE_DIR / f"sound-peaks-{key}.json"
+    if cache.is_file():
+        return json.loads(cache.read_text(encoding="utf-8"))
+    proc = subprocess.run([tool("ffmpeg"), "-v", "error", "-i", str(path), "-vn", "-ac", "1",
+                           "-ar", str(PEAKS_RATE * 50), "-f", "s16le", "-"], capture_output=True)
+    if proc.returncode != 0:
+        raise ValueError("son illisible")
+    peaks = compute_peaks(proc.stdout)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(peaks), encoding="utf-8")
+    return peaks
+
+
 def media_state(pid: str, project: dict) -> dict:
     """Ce dont l'interface a besoin pour dessiner les pistes de la source."""
     source = _source(project)

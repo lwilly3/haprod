@@ -19,6 +19,7 @@ import LayerVideo from "./LayerVideo.vue";
 import { releaseMedia } from "../../../lib/media";
 import {
   type ArollClip, clipStarts, isImage, slideImage, tcd, TEXT_BORDER, TEXT_FADE, TEXT_FONT, type AnimState, type Beat, type MontageView, type TextNote, type Timeline, type Visual, zoomAmount, soundLevel,
+  type Bus, BUSES, busLevel, type MixState,
 } from "./types";
 
 const props = defineProps<{
@@ -32,6 +33,8 @@ const props = defineProps<{
   visuals?: Visual[];
   /** le texte sélectionné (toujours visible, contour en pointillés), et si on peut déplacer les textes */
   textSel?: string | null; editable?: boolean;
+  /** muet et solo des tranches (voix, musique, sons) : à l'écoute seulement */
+  mix?: MixState;
 }>();
 const emit = defineEmits<{
   create: [string]; stop: [string]; remove: [string]; report: []; pick: [string, string];
@@ -59,23 +62,77 @@ const step = (s: number) => props.player.seek(Math.max(0, Math.min(t.value + s, 
 // --- le son passe par Web Audio, un gain par lecteur (l'A-roll, chaque son) : le volume d'un lecteur plafonne à
 // 0 dB, alors que le rendu applique aussi les gains positifs. Branché à la première lecture (le navigateur
 // n'accepte le son qu'après un geste)
+// Le graphe : chaque lecteur → son gain → sa tranche (voix, musique, sons : muet et solo) → la sortie générale,
+// d'où partent le haut-parleur et le vumètre.
 let ctx: AudioContext | null = null;
+let graph: { buses: Record<Bus, GainNode>; meters: AnalyserNode[] } | null = null;
+function audioGraph() {
+  if (graph && ctx) return graph;
+  ctx = new AudioContext();
+  const master = ctx.createGain(), split = ctx.createChannelSplitter(2);
+  master.connect(ctx.destination);
+  master.connect(split);
+  const meters = [0, 1].map((ch) => {
+    const a = ctx!.createAnalyser();
+    a.fftSize = 2048;
+    split.connect(a, ch);
+    return a;
+  });
+  const buses = Object.fromEntries(BUSES.map((b) => {
+    const g = ctx!.createGain();
+    g.gain.value = busLevel(props.mix, b);
+    g.connect(master);
+    return [b, g];
+  })) as Record<Bus, GainNode>;
+  return (graph = { buses, meters });
+}
 const wires = new WeakMap<HTMLMediaElement, GainNode>();
-function setGain(m: HTMLMediaElement, linear: number) {
+function setGain(m: HTMLMediaElement, linear: number, bus: Bus) {
   let gain = wires.get(m);
   if (!gain && playing.value) {
     try {
-      ctx ??= new AudioContext();
-      gain = ctx.createGain();
-      ctx.createMediaElementSource(m).connect(gain).connect(ctx.destination);
+      const g = audioGraph();
+      gain = ctx!.createGain();
+      ctx!.createMediaElementSource(m).connect(gain).connect(g.buses[bus]);
       wires.set(m, gain);
     } catch { gain = undefined; /* sans Web Audio : le volume reste plafonné à 0 dB */ }
   }
   if (gain && ctx) {
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
     gain.gain.value = linear;
-  } else m.volume = Math.min(1, linear);
+  } else m.volume = Math.min(1, linear * busLevel(props.mix, bus));
 }
+watch(() => props.mix, () => {
+  for (const b of BUSES) if (graph) graph.buses[b].gain.value = busLevel(props.mix, b);
+}, { deep: true });
+
+// --- vumètre : la crête de la sortie générale, gauche et droite, en dB. Au-dessus de 0 dB l'aperçu sature (le rendu,
+// lui, retient les crêtes et ramène le niveau moyen à −14 LUFS)
+const METER_FLOOR = -48, METER_TOP = 6;
+const meter = ref<[number, number]>([METER_FLOOR, METER_FLOOR]);
+const clipped = ref(false);
+let meterRaf = 0, clipAt = 0;
+const meterBuf = new Float32Array(2048);
+function readMeter() {
+  meterRaf = 0;
+  if (!graph) return;
+  const now = performance.now();
+  const next = graph.meters.map((a, ch) => {
+    a.getFloatTimeDomainData(meterBuf);
+    let peak = 0;
+    for (let i = 0; i < meterBuf.length; i++) peak = Math.max(peak, Math.abs(meterBuf[i]));
+    const db = peak > 0 ? 20 * Math.log10(peak) : METER_FLOOR;
+    if (db > 0) clipAt = now;
+    // retombe doucement : une crête reste lisible
+    return Math.max(METER_FLOOR, db, meter.value[ch] - 0.8);
+  }) as [number, number];
+  meter.value = next;
+  clipped.value = now - clipAt < 1500;
+  if (playing.value || next.some((v) => v > METER_FLOOR)) meterRaf = requestAnimationFrame(readMeter);
+}
+watch(playing, (on) => { if (on && !meterRaf) meterRaf = requestAnimationFrame(readMeter); });
+onUnmounted(() => cancelAnimationFrame(meterRaf));
+const meterWidth = (db: number) => `${Math.max(0, Math.min(1, (db - METER_FLOOR) / (METER_TOP - METER_FLOOR))) * 100}%`;
 /** Un lecteur qu'on abandonne : débranché du mixage, puis libéré. */
 function unwire(m: HTMLMediaElement | null | undefined) {
   if (m) wires.get(m)?.disconnect();
@@ -88,7 +145,9 @@ const arollGain = computed(() => {
   const i = starts.findLastIndex((s) => s <= t.value);
   return props.tl.aroll[i]?.gain_db ?? 0;
 });
-watch([arollGain, playing], () => { if (el.value) setGain(el.value, 10 ** (arollGain.value / 20)); }, { immediate: true });
+watch([arollGain, playing], () => { if (el.value) setGain(el.value, 10 ** (arollGain.value / 20), "voice"); }, { immediate: true });
+// sans Web Audio, le muet de la voix passe par le volume du lecteur
+watch(() => props.mix, () => { if (el.value && !wires.has(el.value)) setGain(el.value, 10 ** (arollGain.value / 20), "voice"); }, { deep: true });
 onUnmounted(() => { ctx?.close().catch(() => {}); });
 
 // --- zoom de l'A-roll (sa courbe selon son style, comme à l'export)
@@ -241,7 +300,7 @@ watch([t, playing], () => {
         players.set(s.id, a);
       }
       // le volume du son à cet instant : sa courbe et ses fondus compris
-      setGain(a, soundLevel(s, t.value));
+      setGain(a, soundLevel(s, t.value), s.role === "music" ? "music" : "sfx");
       const want = s.in + (t.value - s.at);
       if (Math.abs(a.currentTime - want) > 0.3) a.currentTime = want;
       if (a.paused) a.play().catch(() => {});
@@ -411,6 +470,10 @@ defineExpose({ capture });
       <button class="btn ctl" :title="tr('editing.preview.fwd5')" @click="player.seek(t + 5)">+5 s</button>
       <span class="mono now">{{ tcd(t) }}</span><span class="mono dim">/ {{ mmss(player.total.value) }}</span>
       <span class="spacer" />
+      <div class="meter" :class="{ clip: clipped }" :title="tr('editing.preview.meterTitle')">
+        <i v-for="(db, ch) in meter" :key="ch"><b :style="{ width: meterWidth(db) }" /></i>
+        <em :style="{ left: meterWidth(0) }" />
+      </div>
       <button v-if="!playing" class="btn ctl" :title="tr('editing.preview.reportTitle')" @click="emit('report')">{{ tr("editing.preview.report") }}</button>
     </div>
   </div>
@@ -497,5 +560,11 @@ defineExpose({ capture });
 .btn.ctl { padding: 0 10px; font-size: 12.5px; }
 .btn.play { width: 42px; padding: 0; font-size: 12px; }
 .now { font-size: 12.5px; padding-left: 6px; }
+/* vumètre : deux barres (gauche, droite), un trait à 0 dB, rouge quand ça a saturé */
+.meter { position: relative; width: 110px; display: flex; flex-direction: column; gap: 2px; padding: 3px 0; }
+.meter i { display: block; height: 4px; border-radius: 2px; background: var(--bg-softer, #E9E9E4); overflow: hidden; }
+.meter b { display: block; height: 100%; background: linear-gradient(90deg, #3E9E6E 0 70%, #D9971E 70% 88.9%, #D64545 88.9%); background-size: 110px 100%; }
+.meter em { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ink); opacity: .45; }
+.meter.clip { outline: 1.5px solid #D64545; outline-offset: 2px; border-radius: 2px; }
 .dim { font-size: 12.5px; color: var(--faint); }
 </style>

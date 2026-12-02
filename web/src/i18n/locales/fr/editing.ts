@@ -53,6 +53,7 @@ export default {
     texts: "Texte",
     markers: "Marqueur",
   },
+  mix: { mute: "Muet (à l’écoute seulement : le rendu garde la piste)", solo: "Solo (à l’écoute seulement)" },
   lanes: {
     beats: "Beats",
     chapters: "Chapitres",
@@ -370,6 +371,7 @@ export default {
     sevenDay: "7 j",
   },
   preview: {
+    meterTitle: "Niveau de sortie de l’aperçu, gauche et droite (−48 à +6 dB, trait à 0 dB). Rouge : ça sature à l’écoute ; le rendu retient les crêtes et ramène le niveau moyen à −14 LUFS.",
     textPlaceholder: "Ton texte",
     toWrite: "à écrire",
     start: "Début (Origine)",

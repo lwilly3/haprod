@@ -28,7 +28,7 @@ import Preview from "./montage/Preview.vue";
 import QualityCheck from "./montage/QualityCheck.vue";
 import StylePicker from "./montage/StylePicker.vue";
 import Timeline from "./montage/Timeline.vue";
-import { clipStarts, fxSpan, isImage, needsAnim, spanOf, tcd, trackLabel, TYPE_COLOR, type AnimState, type Beat, type AvailableMedia, type Broll, type MediaTab, type MontageTask, type Motion, type Selection, type Shot, type Timeline as TL, type Track } from "./montage/types";
+import { clipStarts, fxSpan, isImage, needsAnim, spanOf, tcd, trackLabel, TYPE_COLOR, type AnimState, type Beat, type AvailableMedia, type Broll, type Bus, type MixState, type MediaTab, type MontageTask, type Motion, type Selection, type Shot, type Timeline as TL, type Track } from "./montage/types";
 import { useMontage } from "./montage/useMontage";
 import { useStoryboard } from "./montage/useStoryboard";
 
@@ -49,6 +49,20 @@ const t = computed(() => player.t.value);
 const seek = (s: number) => player.seek(Math.max(0, Math.min(s, M.total.value)));
 
 // --- forme d'onde
+/** muet et solo des tranches : un réglage d'écoute, qui ne touche pas au montage ni au rendu */
+const mix = ref<MixState>({ mute: { voice: false, music: false, sfx: false }, solo: { voice: false, music: false, sfx: false } });
+/** la forme d'onde de chaque son de la timeline, demandée une fois par fichier */
+const soundPeaks = ref<Record<string, number[]>>({});
+watch(() => [...new Set(tl.value?.audio.map((s) => s.src) ?? [])].join("\n"), (list) => {
+  for (const src of list.split("\n")) {
+    if (!src || src in soundPeaks.value) continue;
+    soundPeaks.value[src] = [];
+    api<{ peaks: number[] }>(`/api/projects/${project.value.id}/montage/peaks?src=${encodeURIComponent(src)}`)
+      .then((r) => { soundPeaks.value = { ...soundPeaks.value, [src]: r.peaks }; })
+      // un son de la bibliothèque pas encore copié dans le projet : il revient sous son nouveau chemin à l'enregistrement
+      .catch(() => { delete soundPeaks.value[src]; });
+  }
+}, { immediate: true });
 const peaks = ref<number[] | null>(null);
 watch(() => view.value?.analysis.peaks, async (url) => {
   peaks.value = url ? await api<number[]>(url).catch(() => null) : null;
@@ -398,7 +412,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <template v-else-if="tl">
         <div class="top">
           <Preview ref="preview" class="pv" :player="player" :tl="tl" :view="view" :beats="pending" create :anims="anims" :visuals="SB.view.value?.visuals"
-            :text-sel="textSel" editable
+            :text-sel="textSel" editable :mix="mix"
             @create="(id: string) => createAnimations([id])" @stop="(id: string) => SB.stopAnim(id)" @remove="removeBeat" @report="discussFrame" @pick="pickMedia"
             @show="(id: string, text: string) => changeBeat(id, (b) => { b.show = text; }, 800)"
             @pick-text="(id: string) => (selection = { item: { track: 'texts', id } })" @move-text="moveText" />
@@ -465,7 +479,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         <Timeline ref="timeline" v-model:selection="selection" :tl="tl" :total="M.total.value" :t="t" :tool="tool"
           :source-duration="view.source.duration" :analysis="view.analysis" :peaks="peaks"
           :media="view.media" :motions="view.motions" :playing="player.playing.value" :ghosts="ghosts" :beat-sel="beatSel"
-          :words="SB.view.value?.words" :lead="SB.view.value?.lead" :tail="SB.view.value?.tail"
+          :words="SB.view.value?.words" :lead="SB.view.value?.lead" :tail="SB.view.value?.tail" :mix="mix" :sound-peaks="soundPeaks"
+          @mix="(bus: Bus, what: 'mute' | 'solo') => (mix[what][bus] = !mix[what][bus])"
           @seek="seek" @edit="edit" @commit="M.save(150)" @hold="(h: boolean) => (M.holding.value = h)" @blade="blade"
           @ghost="openBeat" @beat="moveBeat" @beat-commit="SB.flush()" @drop="dropMedia" />
         <p class="keys mono">

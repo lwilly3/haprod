@@ -10,6 +10,7 @@ export default {
     notEdited: "Pas monté",
     editing: "Montage…",
   },
+  loudness: "Niveau du son : {before} LUFS au mixage, {after} LUFS dans le fichier (cible {target} LUFS, celle de YouTube)",
   staleTitle: "Le montage a changé depuis ce rendu",
   noEditYet: "Pas encore de montage",
   darylEditing: "Daryl retouche ce short",
