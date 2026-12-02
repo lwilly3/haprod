@@ -18,7 +18,7 @@ type Proposal = { id: string; title: string; promise: string; angle: string; fac
   caution: string; sources: string[]; status: "new" | "kept" | "dismissed" | "created"; project: string | null };
 type Request = { id: string; created_at: number; series: { id: string; name: string }; instructions: string; text: string; text_chars: number;
   sources: Source[]; proposals: Proposal[]; job: { status: string; running: boolean; error: string | null; activity: string | null } | null };
-type Series = { id: string; name: string; archived: boolean };
+type Series = { id: string; name: string; archived: boolean; no_shoot: boolean };
 
 const { t } = useI18n();
 const router = useRouter();
@@ -62,12 +62,13 @@ async function ask() {
 const sort = (r: Request, p: Proposal, status: string) => act(() => post<Request[]>(`/api/series/proposals/${r.id}/${p.id}/status`, { status }));
 const remove = (r: Request) => act(() => del<Request[]>(`/api/series/proposals/${r.id}`));
 
-async function createEpisode(r: Request, p: Proposal) {
+/** `auto` : pour une série sans tournage, le script, la voix et le short s'enchaînent dès la création. */
+async function createEpisode(r: Request, p: Proposal, auto = false) {
   busy.value = true;
   try {
-    const project = await post<Project>(`/api/series/proposals/${r.id}/${p.id}/episode`);
+    const project = await post<Project>(`/api/series/proposals/${r.id}/${p.id}/episode`, { auto });
     receive(project);
-    router.push(`/p/${project.id}/${project.no_shoot ? "script" : "angle"}`);
+    router.push(`/p/${project.id}/${project.no_shoot ? "sans-tournage" : "angle"}`);
   } catch (e) {
     toast((e as Error).message, true);
   } finally {
@@ -81,6 +82,7 @@ const sourceName = (r: Request, key: string) => {
   const s = r.sources.find((x) => x.key === key);
   return s ? s.title || s.url : key;
 };
+const noShoot = (r: Request) => !!series.value.find((s) => s.id === r.series.id)?.no_shoot;
 const shown = (r: Request) => r.proposals.filter((p) => showDismissed.value || p.status !== "dismissed");
 const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed").length;
 </script>
@@ -168,6 +170,7 @@ const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed
           <div class="bar">
             <RouterLink v-if="p.status === 'created' && p.project" :to="`/p/${p.project}`" class="btn md dark">{{ t("series.proposals.open") }}</RouterLink>
             <template v-else>
+              <button v-if="noShoot(r)" class="btn md red" :disabled="busy" @click="createEpisode(r, p, true)">{{ t("series.proposals.createAuto") }}</button>
               <button class="btn md dark" :disabled="busy" @click="createEpisode(r, p)">{{ t("series.proposals.create") }}</button>
               <button v-if="p.status !== 'kept'" class="btn md" :disabled="busy" @click="sort(r, p, 'kept')">{{ t("series.proposals.keep") }}</button>
               <button v-if="p.status !== 'dismissed'" class="btn md" :disabled="busy" @click="sort(r, p, 'dismissed')">{{ t("series.proposals.dismiss") }}</button>

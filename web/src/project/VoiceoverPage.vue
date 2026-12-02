@@ -26,6 +26,8 @@ interface View {
   publish: Publish;
   settings: { voice: string | null; title: string; kicker: string; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null };
   speech: { installed: boolean; model: string | null; voices: { id: string; nom: string; prepared: boolean }[] };
+  chain: { status: string; running: boolean; error: string | null; progress: number; stage: string | null; activity: string | null;
+    to_check: string[]; wrote: boolean; stopped_after_script: boolean } | null;
   music_suggest: { status: string; running: boolean; error: string | null; wish: string; activity: string | null; proposals: Proposal[] | null; queries: string[] } | null;
   library_music: { rel: string; name: string; duration: number | null }[];
   unwritten: string[]; target: number;
@@ -70,7 +72,7 @@ watch(pid, async (id) => {
 
 usePolling(async () => {
   receive(await api<View>(base.value));
-  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running ? 1000 : 5000;
+  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running || view.value?.chain?.running ? 1000 : 5000;
 });
 
 async function act(run: () => Promise<View>) {
@@ -89,6 +91,11 @@ async function setNoShoot(value: boolean) {
   await save({ no_shoot: value });
   await refresh();
 }
+/** Tout enchaîner : l'assistant écrit le script s'il est vide, la voix le dit, le short est fabriqué. */
+const stopAfterScript = ref(false);
+const chain = (rewrite = false) => { stop(); return act(() => post<View>(`${base.value}/chain`, { rewrite, stop_after_script: rewrite || stopAfterScript.value })); };
+const cancelChain = () => act(() => post<View>(`${base.value}/chain/cancel`));
+const chaining = computed(() => !!view.value?.chain?.running);
 const savePublish = (values: Record<string, unknown>) => act(() => putJson<View>(`${base.value}/publish`, values));
 const publish = () => act(() => post<View>(`${base.value}/publish`));
 const cancelPublish = () => act(() => post<View>(`${base.value}/publish/cancel`));
@@ -200,6 +207,29 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
       <p v-else-if="!view.speech.voices.length" class="notice">
         {{ t("voiceover.noVoice") }} <RouterLink to="/settings/voices">{{ t("voiceover.openVoices") }}</RouterLink>
       </p>
+
+      <section class="block chain">
+        <div class="bar">
+          <button v-if="chaining" class="btn lg" @click="cancelChain">{{ t("common.stop") }}</button>
+          <button v-else class="btn lg red" :disabled="busy || !canSpeak" @click="chain()">
+            {{ view.sequences.length ? t("voiceover.chain.run") : t("voiceover.chain.runAll") }}
+          </button>
+          <button v-if="!chaining && view.sequences.length" class="btn md" :disabled="busy" @click="chain(true)">{{ t("voiceover.chain.rewrite") }}</button>
+          <label v-if="!chaining && !view.sequences.length" class="check">
+            <input v-model="stopAfterScript" type="checkbox"><span>{{ t("voiceover.chain.stopAfterScript") }}</span>
+          </label>
+          <span v-if="chaining" class="muted small">
+            {{ t(`voiceover.chain.stage.${view.chain!.stage ?? "script"}`) }} · {{ view.chain!.activity ?? t("voiceover.queued") }} · {{ Math.round(view.chain!.progress * 100) }} %
+          </span>
+        </div>
+        <p v-if="!chaining" class="hint">{{ t("voiceover.chain.hint") }}</p>
+        <p v-if="view.chain?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.chain.error }) }}</p>
+        <p v-if="view.chain?.stopped_after_script && !chaining" class="ok">{{ t("voiceover.chain.stopped") }}</p>
+        <div v-if="view.chain?.to_check.length && !chaining" class="to-check">
+          <b>{{ t("voiceover.chain.toCheck") }}</b>
+          <ul><li v-for="(x, i) in view.chain.to_check" :key="i">{{ x }}</li></ul>
+        </div>
+      </section>
 
       <section class="block">
         <div class="block-head">
@@ -470,6 +500,8 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .fld { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); flex: 1; min-width: 200px; }
 .fld.wide { flex: 2; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.to-check { font-size: 13px; line-height: 1.5; border-left: 2px solid var(--red); padding-left: 10px; }
+.to-check ul { margin: 4px 0 0; padding-left: 18px; }
 .tag.over { background: var(--red-bg); color: var(--red-dark); }
 .seq-intent { margin: 0; font-size: 12.5px; color: var(--muted); }
 .bar.sub { padding-left: 18px; }

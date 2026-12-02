@@ -1715,9 +1715,10 @@ def put_montage_proxy(pid: str, values: dict):
 # --- L'épisode sans tournage : le script dit par une voix de synthèse, puis un short ------------
 
 def _voiceover(pid: str) -> dict:
+    from . import voiceover_chain as chain
     from . import voiceover_music as music_ideas
 
-    return {**voiceover.view(pid, service.load(pid)), "music_suggest": music_ideas.view(pid)}
+    return {**voiceover.view(pid, service.load(pid)), "music_suggest": music_ideas.view(pid), "chain": chain.view(pid)}
 
 
 def _voiceover_do(action) -> None:
@@ -1779,6 +1780,30 @@ async def put_voiceover_music(pid: str, file: UploadFile = File(...)):
 def delete_voiceover_music(pid: str):
     _check(pid)
     voiceover.remove_music(pid)
+    return _voiceover(pid)
+
+
+class ChainRequest(BaseModel):
+    rewrite: bool = False
+    stop_after_script: bool = False
+
+
+@router.post("/{pid}/voiceover/chain")
+def start_voiceover_chain(pid: str, req: ChainRequest):
+    """Tout enchaîner : l'assistant écrit le script, la voix le dit, le short est fabriqué."""
+    from . import voiceover_chain
+
+    _check(pid)
+    _voiceover_do(lambda: voiceover_chain.start(pid, req.rewrite, req.stop_after_script))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/chain/cancel")
+def cancel_voiceover_chain(pid: str):
+    from . import voiceover_chain
+
+    _check(pid)
+    voiceover_chain.cancel(pid)
     return _voiceover(pid)
 
 

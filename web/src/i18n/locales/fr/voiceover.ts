@@ -94,4 +94,14 @@ export default {
     already: "Ce rendu est déjà en ligne. Un nouveau rendu pourra être envoyé.",
     rule: "Le short part seul, sans vidéo longue. En « Privée », toi seul le vois : tu le rends public dans YouTube.",
   },
+  chain: {
+    runAll: "Tout faire : script, voix et short",
+    run: "Dire la voix et fabriquer le short",
+    rewrite: "Faire réécrire le script par l’assistant",
+    stopAfterScript: "M’arrêter après le script, pour le relire",
+    hint: "L’assistant écrit le script d’après le brief et la trame de la série, la voix le dit, puis le short est fabriqué. Rien n’est publié : tu écoutes le résultat avant.",
+    stopped: "Le script est écrit. Relis-le, puis lance la voix et le short.",
+    toCheck: "À vérifier dans le script, d’après l’assistant :",
+    stage: { script: "1/3 Script", voice: "2/3 Voix", render: "3/3 Short", done: "Terminé" },
+  },
 };

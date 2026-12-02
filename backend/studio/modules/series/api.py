@@ -78,10 +78,14 @@ def sort_proposal(rid: str, pid: str, req: ProposalStatus):
     return proposals.all_requests()
 
 
+class EpisodeFromProposal(BaseModel):
+    auto: bool = False
+
+
 @router.post("/proposals/{rid}/{pid}/episode")
-def proposal_episode(rid: str, pid: str):
+def proposal_episode(rid: str, pid: str, req: EpisodeFromProposal):
     """« Créer l'épisode » : le projet de la série, avec le sujet, les faits et les sources de la proposition."""
-    return runtime.view(_proposal_guard(lambda: proposals.create_episode(rid, pid)))
+    return runtime.view(_proposal_guard(lambda: proposals.create_episode(rid, pid, req.auto)))
 
 
 @router.get("")

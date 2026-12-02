@@ -254,7 +254,7 @@ def set_status(rid: str, pid: str, status: str) -> dict:
     return _view(request)
 
 
-def create_episode(rid: str, pid: str) -> dict:
+def create_episode(rid: str, pid: str, auto: bool = False) -> dict:
     """« Créer l'épisode » : un projet de la série, dont le sujet, les faits et les sources sont déjà posés."""
     request = _read(rid)
     proposal = _proposal(request, pid)
@@ -274,6 +274,11 @@ def create_episode(rid: str, pid: str) -> dict:
                                   notes="\n".join(notes), links=links)
     proposal.update(status="created", project=project["id"])
     _write(request)
+    if auto and project.get("no_shoot"):
+        # « Créer et tout enchaîner » : le script, la voix et le short partent sans attendre
+        from ..projects import voiceover_chain
+
+        voiceover_chain.start(project["id"])
     return project
 
 

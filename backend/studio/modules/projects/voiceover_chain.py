@@ -1,0 +1,208 @@
+"""
+L'enchaînement d'un épisode sans tournage : du brief au short, sans s'arrêter à chaque étape (cahier des
+charges, section H).
+
+Trois temps, dans l'ordre : l'assistant écrit le script (s'il n'a pas encore de texte, ou si on le demande), la
+voix le dit, le short est fabriqué. La voix et le short passent par leurs tâches ordinaires (voiceover.py) :
+cette tâche les lance et les attend, depuis sa propre file, pour ne bloquer ni la voix ni le rendu des autres.
+
+La chaîne s'arrête au short : rien n'est publié sans l'auteur. Elle peut aussi s'arrêter après le script, pour
+qu'il soit relu avant d'être dit.
+
+Le script d'un épisode sans tournage n'est pas celui d'une vidéo filmée : pas d'indications de plan, pas de
+mise en forme, les nombres en lettres (la voix les lit ; l'écran les remet en chiffres). Il suit la trame de la
+série, une séquence par section, avec la durée que la trame vise pour chacune.
+"""
+import re
+import time
+
+from ...core import agent, jobs
+from ...core.tasks import TaskContext
+from ..settings import service as settings
+from . import script, service, voiceover
+
+KIND = "project_voiceover_chain"
+# le débit de la voix de synthèse, pour convertir une durée cible en nombre de mots
+WORDS_PER_SECOND = 2.6
+DEFAULT_SECONDS = 45
+
+SYSTEM = """You write the narration of a short vertical video (under a minute), read aloud by a synthetic voice.
+
+Rules:
+- The text is SPOKEN. Plain sentences only: no Markdown, no brackets, no stage directions, no lists, no emoji.
+- Short sentences, one idea each. The first sentence must make people want the rest.
+- Write numbers, years and dates in words, as they are said ("mille quatre cent soixante-douze"): the voice reads
+  the text as written, and the screen shows the digits by itself.
+- Use only the facts given in the brief. Do not add facts from your own memory. When the brief marks a fact as
+  uncertain or disputed, keep that caution in the wording ("selon…", "sans doute").
+- Follow the series charter in the brief (audience, tone, what to avoid).
+- Respect the length asked for each sequence: about {wps} words per second of target.
+- "to_check": what the author should verify before publishing (uncertain facts, names hard to pronounce). Empty
+  when there is nothing.
+- Write in {lang}."""
+
+SCHEMA = {
+    "type": "object", "required": ["sequences", "to_check"], "additionalProperties": False,
+    "properties": {
+        "sequences": {"type": "array", "minItems": 1, "maxItems": 12, "items": {
+            "type": "object", "required": ["title", "text"], "additionalProperties": False,
+            "properties": {"title": {"type": "string"}, "text": {"type": "string"}}}},
+        "to_check": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+
+def _job(pid: str) -> jobs.Job | None:
+    found = [j for j in jobs.list_jobs(service.MODULE) if j.kind == KIND and j.payload.get("project") == pid]
+    return found[-1] if found else None
+
+
+def view(pid: str) -> dict | None:
+    job = _job(pid)
+    if not job:
+        return None
+    return {"status": job.status, "running": not job.finished, "error": job.error, "progress": job.progress,
+            "stage": job.state.get("stage"), "activity": job.state.get("activity"),
+            "to_check": job.state.get("to_check") or [], "wrote": bool(job.state.get("wrote")),
+            "stopped_after_script": bool(job.state.get("stopped_after_script"))}
+
+
+def start(pid: str, rewrite: bool = False, stop_after_script: bool = False) -> None:
+    job = _job(pid)
+    if job and not job.finished:
+        raise ValueError("l'enchaînement est déjà en cours")
+    if voiceover._busy(pid):
+        raise ValueError("une génération est déjà en cours pour ce projet")
+    jobs.create(service.MODULE, KIND, {"project": pid, "rewrite": bool(rewrite),
+                                       "stop_after_script": bool(stop_after_script)}, {})
+
+
+def cancel(pid: str) -> None:
+    job = _job(pid)
+    if job and not job.finished:
+        jobs.cancel(job)
+    voiceover.cancel(pid)
+
+
+# --- Le script -------------------------------------------------------------------------------------
+
+def _outline(project: dict) -> list[dict]:
+    return ((project.get("series") or {}).get("charter") or {}).get("sections") or []
+
+
+def _write_prompt(pid: str, project: dict) -> str:
+    brief = service.read_doc(pid, service.BRIEF_FILE)
+    outline = _outline(project)
+    if outline:
+        rows = []
+        for s in outline:
+            words = round((s.get("seconds") or 0) * WORDS_PER_SECOND)
+            rows.append(f"- \"{s['title']}\"" + (f": {s['hint']}" if s.get("hint") else "")
+                        + (f" About {words} words ({s['seconds']} s)." if words else "")
+                        + (f" Done when: {s['done']}." if s.get("done") else ""))
+        plan = ("Write exactly one sequence per section of the series outline, in this order, with these exact "
+                "titles:\n" + "\n".join(rows))
+    else:
+        plan = (f"The project has no outline: choose 4 to 6 sequences (hook, setting, turning point, resolution, "
+                f"takeaway…), with short titles, for about {round(DEFAULT_SECONDS * WORDS_PER_SECOND)} words in all.")
+    return f"=== Brief of the episode ===\n{brief}\n\n=== What to write ===\n{plan}"
+
+
+def _save(pid: str, sequences: list[dict]) -> None:
+    """Le script, séquence par séquence : un titre (##) puis ses paragraphes. Un titre qui existait déjà garde son
+    bloc, donc ce que la trame y a rattaché."""
+    current = script.load(pid)["blocks"]
+    by_title = {}
+    for block in current:
+        heading = re.match(r"^##\s+(.*)", block["md"])
+        if heading:
+            by_title.setdefault(" ".join(heading.group(1).split()).casefold(), block["id"])
+    blocks = []
+    for sequence in sequences:
+        title = " ".join(sequence["title"].replace("#", "").split())
+        text = sequence["text"].strip()
+        if not title or not text:
+            continue
+        blocks.append({"id": by_title.pop(title.casefold(), None), "md": f"## {title}"})
+        blocks += [{"id": None, "md": " ".join(part.split())} for part in re.split(r"\n\s*\n|\n", text) if part.strip()]
+    if not blocks:
+        raise RuntimeError(f"{agent.name()} n'a rendu aucun texte à dire")
+    script.save(pid, blocks)
+
+
+def write_script(ctx: TaskContext, pid: str, project: dict) -> list[str]:
+    output = None
+    system = SYSTEM.format(wps=WORDS_PER_SECOND, lang=settings.language_name())
+    for event in agent.stream(_write_prompt(pid, project), service.project_dir(pid) / service.SCRIPT_DIR, system, None,
+                              settings.claude_model("heavy"), ctx.check_cancel, tools="", json_schema=SCHEMA):
+        if event.get("type") == "result":
+            if event.get("is_error"):
+                raise RuntimeError(event.get("result") or f"{agent.name()} a renvoyé une erreur")
+            output = event.get("structured_output")
+    if not isinstance(output, dict):
+        raise RuntimeError(f"{agent.name()} n'a pas rendu de script exploitable")
+    _save(pid, output["sequences"])
+    script.attach_outline(pid, _outline(project))
+    return [str(x).strip() for x in output.get("to_check") or [] if str(x).strip()]
+
+
+# --- La chaîne -------------------------------------------------------------------------------------
+
+def _stage(ctx: TaskContext, stage: str, activity: str, progress: float) -> None:
+    ctx.state.update(stage=stage, activity=activity)
+    ctx.progress = progress
+    ctx.save(force=True)
+    ctx.check_cancel()
+
+
+def _wait(ctx: TaskContext, pid: str, kind: str, low: float, high: float) -> None:
+    """Attend la tâche de voix ou de rendu qu'on vient de lancer ; son erreur devient celle de la chaîne."""
+    while True:
+        job = voiceover._job(pid, kind)
+        if job is None:
+            raise RuntimeError("la tâche lancée a disparu")
+        if job.finished:
+            if job.status != "done":
+                raise RuntimeError(job.error or "l'étape a été arrêtée")
+            return
+        ctx.state["activity"] = job.state.get("activity") or ctx.state.get("activity")
+        ctx.progress = low + (high - low) * (job.progress or 0)
+        ctx.save()
+        ctx.check_cancel()
+        time.sleep(1)
+
+
+def run(ctx: TaskContext) -> None:
+    pid = ctx.payload["project"]
+    project = service.load(pid)
+    try:
+        if ctx.payload.get("rewrite") or not voiceover.sequences(pid):
+            ctx.set_status("thinking")
+            _stage(ctx, "script", "écrit le script", 0.03)
+            ctx.state["to_check"] = write_script(ctx, pid, project)
+            ctx.state["wrote"] = True
+            ctx.save(force=True)
+        if ctx.payload.get("stop_after_script"):
+            ctx.state.update(stage="script", activity=None, stopped_after_script=True)
+            return
+        ctx.set_status("working")
+        _stage(ctx, "voice", "la voix dit le script", 0.2)
+        try:
+            voiceover.start_voice(pid, None)
+        except ValueError as e:
+            # tout est déjà dit et à jour : on passe au short ; toute autre raison arrête la chaîne
+            if "déjà à jour" not in str(e) or not voiceover.sequences(pid):
+                raise RuntimeError(str(e)) from e
+        else:
+            _wait(ctx, pid, voiceover.VOICE_KIND, 0.2, 0.6)
+        _stage(ctx, "render", "fabrique le short", 0.6)
+        try:
+            voiceover.start_render(pid, service.load(pid))
+        except ValueError as e:
+            raise RuntimeError(str(e)) from e
+        _wait(ctx, pid, voiceover.RENDER_KIND, 0.6, 1.0)
+        ctx.state.update(stage="done", activity=None)
+    except BaseException:
+        # arrêt ou erreur : la voix ou le rendu lancés par la chaîne ne continuent pas seuls
+        voiceover.cancel(pid)
+        raise

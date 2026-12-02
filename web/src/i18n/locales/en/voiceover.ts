@@ -94,4 +94,14 @@ export default {
     already: "This render is already online. A new render can be sent.",
     rule: "The short goes alone, without a long video. As “Private”, only you see it: you make it public in YouTube.",
   },
+  chain: {
+    runAll: "Do it all: script, voice and short",
+    run: "Speak the voice and make the short",
+    rewrite: "Have the assistant rewrite the script",
+    stopAfterScript: "Stop after the script, so I can review it",
+    hint: "The assistant writes the script from the brief and the series outline, the voice speaks it, then the short is made. Nothing is published: you listen to the result first.",
+    stopped: "The script is written. Review it, then run the voice and the short.",
+    toCheck: "To check in the script, according to the assistant:",
+    stage: { script: "1/3 Script", voice: "2/3 Voice", render: "3/3 Short", done: "Done" },
+  },
 };
