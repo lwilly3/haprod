@@ -26,7 +26,8 @@ timeline.json (temps de la timeline en secondes, sauf `in` / `out` : temps dans 
       "zooms":   [{"id", "at", "dur", "scale", "x", "y", "style"?, "beat"?}], # zoom sur l'A-roll ; x, y : décalage du centre (fraction) ;
                                                                              # style : smooth (défaut), cut ou slow (ZOOM_STYLES)
       "broll":   [{"id", "src", "at", "in", "out", "enter"?, "exit"?, "beat"?,   # plans de coupe, au-dessus de l'A-roll (muets)
-                   "scale"?, "x"?, "y"?, "opacity"?}],   # taille, place et opacité (absents : plein écran) : keys.TRANSFORM
+                   "scale"?, "x"?, "y"?, "opacity"?,     # taille, place et opacité (absents : plein écran) : keys.TRANSFORM
+                   "color"?}],                           # correction de couleur, aussi sur un clip de l'A-roll : keys.COLOR
       "motion":  [{"id", "at", "dur", "title", "kind", "idea", "enter"?, "exit"?, "beat"?}],  # motion design, au-dessus du B-roll
       "audio":   [{"id", "src", "at", "in", "out", "gain_db", "role": "sfx" | "music", "motion"?,
                    "fade_in"?, "fade_out"?, "keys"?}],               # fondus et courbe de volume : voir keys.py
@@ -329,7 +330,9 @@ def clean(pid: str, raw: dict, source_duration: float) -> dict:
         if b - a >= 0.04:
             out["aroll"].append({"id": ident("aroll", c.get("id")), **({"src": src} if src else {}), "in": a, "out": b,
                                  "transition": transitions.clean(c.get("transition")), **({"gain_db": gain} if gain else {}),
-                                 **({"pause": str(c["pause"])[:20]} if pause and c.get("pause") else {})})
+                                 **({"pause": str(c["pause"])[:20]} if pause and c.get("pause") else {}),
+                                 # sa correction de couleur (pas sur une pause : elle est noire)
+                                 **({"color": color} if not pause and (color := keys.clean_color(c.get("color"))) else {})})
     # le son décalé aux raccords (coupes en J et L), dans l'ordre : chaque borne tient compte du raccord d'avant
     shifts = {c.get("id"): _num(c.get("audio_shift")) for c in raw.get("aroll") or [] if isinstance(c, dict)}
     media_length = lambda c: (length(c["src"]) if c.get("src") else source_duration) or 1e9
@@ -366,6 +369,8 @@ def clean(pid: str, raw: dict, source_duration: float) -> dict:
             if track == "broll":
                 entry.update(_ends(item))
                 entry.update(keys.clean_transform(item))
+                if color := keys.clean_color(item.get("color")):
+                    entry["color"] = color
             if track == "broll" and item.get("beat"):
                 # le beat du storyboard dont il vient
                 entry["beat"] = str(item["beat"])[:20]
@@ -1326,6 +1331,10 @@ def build(pid: str) -> tuple[dict, list[str]]:
     for s in timeline["audio"]:
         out["audio"].append({"asset": asset_key(base / s["src"]), "at": s["at"], "in": s["in"], "out": s["out"],
                              "gain_db": s["gain_db"], "role": s["role"]})
+    graded = sum(1 for x in timeline["aroll"] + timeline["broll"] if x.get("color"))
+    if graded:
+        problems.append(f"{graded} plan(s) avec une correction de couleur : sans correction dans Resolve "
+                        "(exacts dans le rendu du studio)")
     faded = sum(1 for b in timeline["broll"] if b.get("opacity") is not None)
     if faded:
         problems.append(f"{faded} B-roll avec une opacité : opaque(s) dans Resolve (exacts dans le rendu du studio)")

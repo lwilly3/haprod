@@ -88,6 +88,62 @@ def place_filters(item: dict, w: int, h: int) -> list[str]:
     return filters
 
 
+# --- couleur d'un clip de l'A-roll ou d'un B-roll : "color": {champ: valeur}, seulement les champs réglés.
+# champ → (minimum, maximum, valeur sans effet)
+COLOR: dict[str, tuple[float, float, float]] = {
+    "exposure": (-2.0, 2.0, 0.0),      # luminosité, en diaphragmes : +1 double les valeurs
+    "contrast": (-1.0, 1.0, 0.0),      # autour du gris moyen : +1 double la pente, −1 la divise par deux
+    "saturation": (0.0, 2.0, 1.0),     # 0 : noir et blanc
+    "temperature": (-1.0, 1.0, 0.0),   # positif : plus chaud (rouge monté, bleu baissé)
+    "tint": (-1.0, 1.0, 0.0),          # positif : vers le magenta (vert baissé)
+}
+# ce que la température et la teinte retirent ou ajoutent au plus à une couleur
+WARMTH, TINT = 0.2, 0.15
+# les poids du rouge, du vert et du bleu dans la luminosité (ceux du filtre « saturate » des navigateurs)
+LUMA = (0.213, 0.715, 0.072)
+
+
+def clean_color(raw) -> dict:
+    """Les réglages de couleur sûrs : seulement ceux qui changent quelque chose."""
+    out = {}
+    for field, (low, high, neutral) in COLOR.items() if isinstance(raw, dict) else ():
+        value = round(max(low, min(_num(raw.get(field), neutral), high)), 3)
+        if value != neutral:
+            out[field] = value
+    return out
+
+
+def grade(color: dict) -> tuple[tuple[float, float, float], float, list[list[float]]] | None:
+    """
+    Le calcul d'une correction de couleur, sur des valeurs de 0 à 1 : par couleur, v × pente + décalage (borné à
+    0–1), puis la matrice de saturation (bornée aussi). Rend (les trois pentes, le décalage, la matrice 3 × 3) ; None
+    sans réglage. L'aperçu fait le même calcul dans un filtre SVG (web montage/types.ts, `gradeOf`).
+    """
+    c = clean_color(color)
+    if not c:
+        return None
+    gain, pivot = 2 ** c.get("exposure", 0.0), 2 ** c.get("contrast", 0.0)
+    warm, tint, sat = c.get("temperature", 0.0), c.get("tint", 0.0), c.get("saturation", 1.0)
+    slopes = tuple(pivot * gain * k for k in (1 + WARMTH * warm, 1 - TINT * tint, 1 - WARMTH * warm))
+    matrix = [[LUMA[j] * (1 - sat) + (sat if i == j else 0.0) for j in range(3)] for i in range(3)]
+    return slopes, 0.5 * (1 - pivot), matrix
+
+
+def grade_filters(color: dict | None, matrix: str = "bt709") -> list[str]:
+    """
+    Les filtres ffmpeg d'une correction de couleur, sur une image YUV de matrice `matrix` (plage vidéo) : passage
+    en RVB, pente et décalage par couleur, saturation, retour dans le même YUV. Vide sans réglage.
+    """
+    g = grade(color or {})
+    if not g:
+        return []
+    slopes, offset, m = g
+    curve = ":".join(f"{ch}='clip(val*{s:.5f}+maxval*{offset:.5f},minval,maxval)'" for ch, s in zip("rgb", slopes))
+    mix = ":".join(f"{a}{b}={m[i][j]:.5f}" for i, a in enumerate("rgb") for j, b in enumerate("rgb"))
+    return [f"scale=in_color_matrix={matrix}:in_range=tv", "format=gbrp", f"lutrgb={curve}", f"colorchannelmixer={mix}",
+            f"scale=out_color_matrix={matrix}:out_range=tv", "format=yuv420p"]
+
+
 def _num(value, default: float = 0.0) -> float:
     try:
         out = float(value)

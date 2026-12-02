@@ -96,6 +96,7 @@ export default {
     hint: "À gauche, coupe en J : on entend ce clip avant de le voir. À droite, coupe en L : le son du clip précédent continue sur l’image de celui-ci. Double-clic : le son coupe avec l’image. Indisponible sur un raccord avec transition.",
   },
   mix: { mute: "Muet (à l’écoute seulement : le rendu garde la piste)", solo: "Solo (à l’écoute seulement)" },
+  color: { title: "Couleur", reset: "Réinitialiser", exposure: "Luminosité", contrast: "Contraste", saturation: "Saturation", temperature: "Température", tint: "Teinte", all: "Appliquer à toute la vidéo", allTitle: "Recopie cette correction sur tous les clips de l’A-roll qui viennent du même média", allDone: "Correction appliquée à {n} clip | Correction appliquée aux {n} clips" },
   lanes: {
     beats: "Beats",
     chapters: "Chapitres",

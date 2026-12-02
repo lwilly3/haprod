@@ -96,6 +96,7 @@ export default {
     hint: "To the left, a J-cut: this clip is heard before it is seen. To the right, an L-cut: the previous clip’s sound carries on over this one’s picture. Double-click: the sound cuts with the picture. Not available on a cut with a transition.",
   },
   mix: { mute: "Mute (monitoring only: the render keeps the track)", solo: "Solo (monitoring only)" },
+  color: { title: "Color", reset: "Reset", exposure: "Exposure", contrast: "Contrast", saturation: "Saturation", temperature: "Temperature", tint: "Tint", all: "Apply to the whole video", allTitle: "Copies this correction to every A-roll clip that comes from the same media", allDone: "Correction applied to {n} clip | Correction applied to {n} clips" },
   lanes: {
     beats: "Beats",
     chapters: "Chapters",

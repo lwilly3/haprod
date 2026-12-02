@@ -10,7 +10,37 @@ import type { Fx } from "../../../lib/transitions";
  * clip précédent, le son change de clip `audio_shift` s après l'image (négatif : avant). Coupe en J (négatif) : on
  * entend le clip avant de le voir ; coupe en L (positif) : le son du précédent continue sur l'image de celui-ci
  */
-export interface ArollClip { id: string; src?: string; in: number; out: number; transition: Fx | null; gain_db?: number; pause?: string; audio_shift?: number }
+export interface ArollClip {
+  id: string; src?: string; in: number; out: number; transition: Fx | null; gain_db?: number; pause?: string; audio_shift?: number;
+  /** sa correction de couleur */
+  color?: Color;
+}
+/**
+ * La correction de couleur d'un plan (backend keys.COLOR) : seulement les champs réglés. exposure en diaphragmes,
+ * contrast autour du gris moyen, saturation (1 : inchangée, 0 : noir et blanc), temperature (positif : plus chaud),
+ * tint (positif : vers le magenta).
+ */
+export interface Color { exposure?: number; contrast?: number; saturation?: number; temperature?: number; tint?: number }
+export const COLOR_FIELDS: { key: keyof Color; min: number; max: number; neutral: number }[] = [
+  { key: "exposure", min: -2, max: 2, neutral: 0 },
+  { key: "contrast", min: -1, max: 1, neutral: 0 },
+  { key: "saturation", min: 0, max: 2, neutral: 1 },
+  { key: "temperature", min: -1, max: 1, neutral: 0 },
+  { key: "tint", min: -1, max: 1, neutral: 0 },
+];
+const WARMTH = 0.2, TINT = 0.15, LUMA = [0.213, 0.715, 0.072];
+/**
+ * Le calcul d'une correction, sur des valeurs de 0 à 1 : par couleur v × pente + décalage, puis la matrice de
+ * saturation (les 20 valeurs d'un feColorMatrix). Le rendu fait le même calcul (keys.grade). Null sans réglage.
+ */
+export function gradeOf(c?: Color): { id: string; slopes: number[]; offset: number; matrix: string } | null {
+  if (!c || !COLOR_FIELDS.some((f) => c[f.key] !== undefined && c[f.key] !== f.neutral)) return null;
+  const gain = 2 ** (c.exposure ?? 0), pivot = 2 ** (c.contrast ?? 0), warm = c.temperature ?? 0, sat = c.saturation ?? 1;
+  const slopes = [1 + WARMTH * warm, 1 - TINT * (c.tint ?? 0), 1 - WARMTH * warm].map((k) => pivot * gain * k);
+  const rows = [0, 1, 2].map((i) => [...LUMA.map((l, j) => l * (1 - sat) + (i === j ? sat : 0)), 0, 0]);
+  const id = `grade-${COLOR_FIELDS.map((f) => Math.round((c[f.key] ?? f.neutral) * 1000)).join("_").replace(/-/g, "m")}`;
+  return { id, slopes, offset: 0.5 * (1 - pivot), matrix: [...rows.flat(), 0, 0, 0, 1, 0].join(" ") };
+}
 /** Le plus grand décalage du son à un raccord, et ce qui reste au moins du son d'un clip (backend montage.AUDIO_SHIFT_*). */
 export const AUDIO_SHIFT_MAX = 5, AUDIO_SHIFT_KEEP = 0.2;
 /** La vidéo noire et muette des pauses (backend montage.PAUSE_SRC), faite par le serveur au premier besoin. */
@@ -40,7 +70,7 @@ export function zoomAmount(z: { at: number; dur: number; style?: ZoomStyle }, t:
  * du centre en fraction de l'image (positif : à droite, en bas). Absents : plein écran, opaque.
  */
 export interface Placement { scale?: number; x?: number; y?: number; opacity?: number }
-export interface Broll extends Placement { id: string; src: string; at: number; in: number; out: number; enter?: Fx | null; exit?: Fx | null }
+export interface Broll extends Placement { id: string; src: string; at: number; in: number; out: number; enter?: Fx | null; exit?: Fx | null; color?: Color }
 export const PLACE_FIELDS = ["scale", "x", "y", "opacity"] as const;
 export const isPlaced = (b: Placement) => PLACE_FIELDS.some((k) => b[k] !== undefined);
 /** Le style CSS d'un plan placé, sur un calque de la taille de l'image (le rendu fait le même calcul : keys.place_filters). */

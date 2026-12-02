@@ -20,7 +20,7 @@ import LayerVideo from "./LayerVideo.vue";
 import { releaseMedia } from "../../../lib/media";
 import {
   type ArollClip, clipStarts, soundStarts, isImage, slideImage, tcd, TEXT_BORDER, TEXT_FADE, TEXT_FONT, type AnimState, type Beat, type MontageView, type TextNote, type Timeline, type Visual, zoomAmount, soundLevel,
-  type Bus, BUSES, busLevel, type MixState, type Placement, placeStyle,
+  type Bus, BUSES, busLevel, type MixState, type Placement, placeStyle, type Color, gradeOf,
 } from "./types";
 
 const props = defineProps<{
@@ -251,6 +251,29 @@ const arollFx = computed(() => {
     url: clipUrl(before ? c.cur : c.prev), time, held: time !== want,
   };
 });
+// --- couleur : chaque correction visible devient un filtre SVG (même calcul qu'au rendu : types.ts gradeOf), que le
+// lecteur porte en plus du style de sa transition
+const clipNow = computed(() => {
+  const starts = clipStarts(props.tl);
+  return props.tl.aroll[starts.findLastIndex((s) => s <= t.value)] ?? null;
+});
+/** l'autre côté de la transition en cours : le clip qui arrive avant la coupe, celui qui part après */
+const clipOther = computed(() => {
+  const c = cuts.value.find((x) => Math.abs(t.value - x.at) < x.half);
+  return c ? (t.value < c.at ? c.cur : c.prev) : null;
+});
+function graded(style: Record<string, string | number> | null | undefined, color?: Color): Record<string, string | number> {
+  const g = gradeOf(color);
+  if (!g) return style ?? {};
+  // devant un éventuel filtre de la transition (un flou) : la couleur d'abord
+  return { ...style, filter: `url(#${g.id})${style?.filter ? ` ${style.filter}` : ""}` };
+}
+const grades = computed(() => {
+  const all = [clipNow.value?.color, clipOther.value?.color, ...brollLayers.value.map((l) => l.box.color)]
+    .map((c) => gradeOf(c)).filter((g): g is NonNullable<ReturnType<typeof gradeOf>> => !!g);
+  return [...new Map(all.map((g) => [g.id, g])).values()];
+});
+
 // hors transition, le second lecteur attend déjà au début de la prochaine
 const ghost = computed(() => {
   if (arollFx.value) return { url: arollFx.value.url, time: arollFx.value.time };
@@ -260,9 +283,9 @@ const ghost = computed(() => {
 
 // --- B-roll : les plans visibles à t, avec leurs transitions (deux à la fois pendant un enchaînement)
 const brolls = computed(() => {
-  const items: (Placement & { id: string; at: number; len: number; enter?: Fx | null; exit?: Fx | null; src: string; in: number })[] =
+  const items: (Placement & { color?: Color; id: string; at: number; len: number; enter?: Fx | null; exit?: Fx | null; src: string; in: number })[] =
     props.tl.broll.map((b) => ({ id: b.id, at: b.at, len: b.out - b.in, enter: b.enter, exit: b.exit, src: b.src, in: b.in,
-      scale: b.scale, x: b.x, y: b.y, opacity: b.opacity }));
+      scale: b.scale, x: b.x, y: b.y, opacity: b.opacity, color: b.color }));
   const bb = brollBeat.value;
   // un beat pas encore posé, s'il n'y a rien d'autre
   if (bb && !items.some((b) => t.value >= b.at && t.value < b.at + b.len)) {
@@ -396,6 +419,8 @@ async function capture(W = 1280): Promise<string | null> {
     const z = zoom.value, k = Math.min(W / a.videoWidth, H / a.videoHeight);
     const w = a.videoWidth * k, h = a.videoHeight * k;
     g.save();
+    const grade = gradeOf(clipNow.value?.color);
+    if (grade) g.filter = `url(#${grade.id})`;
     g.translate(W / 2 - z.x * W, H / 2 - z.y * H);
     g.scale(z.s, z.s);
     g.translate(-W / 2, -H / 2);
@@ -409,6 +434,7 @@ async function capture(W = 1280): Promise<string | null> {
     const num = (v: string | undefined, d: number) => (v === undefined ? d : Number(v));
     const s = num(b.dataset.scale, 1), dx = num(b.dataset.x, 0) * W, dy = num(b.dataset.y, 0) * H;
     g.save();
+    if (b.dataset.grade) g.filter = `url(#${b.dataset.grade})`;
     g.globalAlpha = num(b.dataset.opacity, 1);
     g.drawImage(b, (b.videoWidth - w) / 2, (b.videoHeight - h) / 2, w, h, W / 2 + dx - (W * s) / 2, H / 2 + dy - (H * s) / 2, W * s, H * s);
     g.restore();
@@ -436,17 +462,28 @@ defineExpose({ capture });
 
 <template>
   <div class="preview">
+    <svg class="grades" width="0" height="0" aria-hidden="true">
+      <filter v-for="g in grades" :id="g.id" :key="g.id" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+        <feComponentTransfer>
+          <feFuncR type="linear" :slope="g.slopes[0]" :intercept="g.offset" />
+          <feFuncG type="linear" :slope="g.slopes[1]" :intercept="g.offset" />
+          <feFuncB type="linear" :slope="g.slopes[2]" :intercept="g.offset" />
+        </feComponentTransfer>
+        <feColorMatrix type="matrix" :values="g.matrix" />
+      </filter>
+    </svg>
     <div ref="stage" class="stage hatch-dark">
       <div class="aroll-box layer" :style="videoStyle" @click="player.toggle()">
-        <video ref="el" class="aroll" preload="auto" playsinline :style="arollFx?.main" />
+        <video ref="el" class="aroll" preload="auto" playsinline :style="graded(arollFx?.main, clipNow?.color)" />
         <div v-if="arollFx?.veil" class="veil" :style="arollFx.veil" />
         <LayerVideo v-if="ghost" class="aroll ghost" :class="{ idle: !arollFx }" :src="ghost.url"
-          :time="ghost.time" :playing="playing && !!arollFx && !arollFx.held" :style="arollFx?.ghost" />
+          :time="ghost.time" :playing="playing && !!arollFx && !arollFx.held" :style="graded(arollFx?.ghost, clipOther?.color)" />
       </div>
       <template v-for="l in brollLayers" :key="l.id">
         <div v-if="l.veil && !l.over" class="veil layer" :style="l.veil" />
         <div class="layer placed" :style="l.style">
-          <LayerVideo class="broll" :src="l.url" :time="l.time" :playing="playing" :style="l.place"
+          <LayerVideo class="broll" :src="l.url" :time="l.time" :playing="playing" :style="graded(l.place, l.box.color)"
+            :data-grade="gradeOf(l.box.color)?.id"
             :data-scale="l.box.scale" :data-x="l.box.x" :data-y="l.box.y" :data-opacity="l.box.opacity" />
         </div>
         <div v-if="l.veil && l.over" class="veil layer" :style="l.veil" />
@@ -548,6 +585,7 @@ defineExpose({ capture });
 .broll { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 /* le calque d'un B-roll : les transitions l'animent en entier, le plan y est posé à sa taille et à sa place */
 .placed { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.grades { position: absolute; pointer-events: none; }
 /* les calques d'une transition : la composition (mise à l'échelle par SlideFrame) et l'aplat d'un passage par une couleur */
 .mlayer, .veil { position: absolute; inset: 0; pointer-events: none; }
 .mlayer { overflow: hidden; }

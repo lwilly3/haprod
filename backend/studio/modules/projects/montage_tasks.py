@@ -157,7 +157,11 @@ La musique de la pause se fait plus tard, à l'habillage musical : n'en mets pas
 - broll : plan de coupe muet qui couvre l'A-roll (la voix continue). Pour l'incruster au lieu de couvrir \
 (une vignette dans un coin, la voix restant à l'image) : "scale" (1 : plein écran, 0.35 : une vignette), \
 "x" et "y" (décalage du centre en fraction de l'image, positif vers la droite et vers le bas : 0.3, 0.3 = en bas \
-à droite), "opacity" (0 à 1) ; absents : plein écran, opaque. `src` : EXACTEMENT un \
+à droite), "opacity" (0 à 1) ; absents : plein écran, opaque.
+- couleur d'un clip de l'A-roll ou d'un B-roll : "color": {{"exposure": 0.3, "contrast": 0.1, "saturation": 1.1, \
+"temperature": 0.2, "tint": 0}} (exposure −2 à 2 en diaphragmes, contrast −1 à 1, saturation 0 à 2 avec 1 = \
+inchangé, temperature −1 froid à 1 chaud, tint −1 vert à 1 magenta ; ne mets que les champs réglés). Pour \
+corriger toute la vidéo, mets le même "color" sur tous les clips de l'A-roll sans `src`. `src` : EXACTEMENT un \
 chemin listé dans contexte.md ; in/out dans la durée du média. 2 à 6 s en général.
 - motion : `id` nouveau, pris dans les ids qui te sont réservés pour cette demande, dans l'ordre : \
 {", ".join(ids)} (les autres demandes en cours ont les leurs), puis écris montage/motion/<id>.html. \

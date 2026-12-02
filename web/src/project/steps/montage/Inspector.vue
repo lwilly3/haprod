@@ -12,11 +12,12 @@ import type { Fx } from "../../../lib/transitions";
 import { post } from "../../../lib/api";
 import { duration as fmtDur } from "../../../lib/format";
 import { toast } from "../../../lib/toast";
+import ColorPanel from "./ColorPanel.vue";
 import MediaPicker from "./MediaPicker.vue";
 import { addMedia as addMediaTo, addText as addTextTo, pauseOf, remove } from "./ops";
 import {
   audioShiftRange, fxSpan, newId, prevJoined, spanOf, tcd, trackLabel, ZOOM_STYLES,
-  type AvailableMedia, type ArollClip, type Broll, type ItemRef, type MediaTab, type Marker, type MontageView, type Motion, type Selection, type Sound, type TextNote, type Timeline, type Zoom,
+  type AvailableMedia, type ArollClip, type Broll, type Color, type ItemRef, type MediaTab, type Marker, type MontageView, type Motion, type Selection, type Sound, type TextNote, type Timeline, type Zoom,
   type ZoomStyle,
 } from "./types";
 
@@ -171,6 +172,21 @@ const shiftRange = computed(() => {
 });
 const fmtShift = (d?: number) => (!d ? tr("editing.jl.none") : tr(d < 0 ? "editing.jl.j" : "editing.jl.l", { dur: Math.abs(d).toFixed(2) }));
 const fmtGain = (db?: number) => (db ? `${db > 0 ? "+" : ""}${db} dB` : "0 dB");
+// --- la couleur d'un clip de l'A-roll ou d'un B-roll
+function setColor(c: Color | undefined) {
+  set<ArollClip | Broll>((x) => { if (c) x.color = c; else delete x.color; });
+}
+/** La correction du clip sélectionné, recopiée sur tous les clips de l'A-roll du même média (pas les pauses). */
+function colorAll() {
+  const it = item.value;
+  if (!it || it.track !== "aroll") return;
+  const from = it.data as ArollClip;
+  emit("edit", (tl) => {
+    for (const c of tl.aroll) if (c.src === from.src && !c.pause && from.color) c.color = { ...from.color };
+  });
+  toast(tr("editing.color.allDone", props.tl.aroll.filter((c) => c.src === from.src && !c.pause).length));
+}
+
 // --- la place d'un B-roll : plein écran, ou une vignette dans un coin (à 4 % du bord)
 const PIP = 0.35, PIP_OFF = round2(0.5 - PIP / 2 - 0.04);
 const PLACES = [
@@ -252,6 +268,9 @@ const SOUND_ROLES = computed(() => [["sfx", tr("editing.inspector.sound")], ["mu
                 @input="set<ArollClip>((x) => { const v = num($event); if (v) x.audio_shift = v; else delete x.audio_shift; })"
                 @dblclick="set<ArollClip>((x) => { delete x.audio_shift; })">
             </label>
+            <ColorPanel :color="(item.data as ArollClip).color" @update="setColor">
+              <button v-if="(item.data as ArollClip).color" class="link-btn" :title="tr('editing.color.allTitle')" @click="colorAll">{{ tr("editing.color.all") }}</button>
+            </ColorPanel>
           </template>
           <TransitionPicker v-if="tl.aroll[0]?.id !== item.data.id" :title="tr('transitions.withPrev')"
             :model-value="(item.data as ArollClip).transition" @update:model-value="(v) => set<ArollClip>((x) => { x.transition = v ?? null; })" />
@@ -301,6 +320,7 @@ const SOUND_ROLES = computed(() => [["sfx", tr("editing.inspector.sound")], ["mu
             <input type="range" min="0" max="1" step="0.01" :value="(item.data as Broll).opacity ?? 1"
               @input="setPlaceField('opacity', num($event), 1)" @dblclick="setPlaceField('opacity', 1, 1)">
           </label>
+          <ColorPanel :color="(item.data as Broll).color" @update="setColor" />
         </template>
 
         <template v-else-if="item.track === 'motion'">

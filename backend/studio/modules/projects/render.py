@@ -135,7 +135,8 @@ def plan(pid: str, quality: str) -> dict:
     ends = lambda x: {"enter": x.get("enter"), "exit": x.get("exit")}
     overlays = [{"path": str(base / b["src"]), "at": b["at"], "in": b["in"], "out": b["out"], "alpha": False,
                  "lane": "broll", "length": media.probe(base / b["src"]).get("duration") or 0.0, **ends(b),
-                 **keys.clean_transform(b)}
+                 **keys.clean_transform(b), "color": b.get("color"),
+                 "colorspace": media.probe(base / b["src"]).get("colorspace")}
                 for b in timeline["broll"]]
     # un motion n'a rien avant ni après sa composition : ses bords sont prolongés par son image
     overlays += [{"path": str(motions[m["id"]]), "at": m["at"], "in": 0.0, "out": m["dur"], "alpha": True,
@@ -418,7 +419,9 @@ def segment_args(p: dict, seg: dict, dest: Path) -> list[str]:
         hold = f"tpad=start_mode=clone:start_duration={lead:.6f}," if lead > 0 else ""
         # ramené à 0 avant la cadence : après la recherche dans la source, la première image arrive un peu après 0,
         # fps la placerait une image plus loin, et le recollage laisserait un trou d'une image dans l'A-roll
-        return (f"setpts=PTS-STARTPTS,fps={rate},{convert}"
+        # sa correction de couleur, sur l'image déjà en BT.709
+        graded = "".join(f"{f}," for f in keys.grade_filters(clip.get("color")))
+        return (f"setpts=PTS-STARTPTS,fps={rate},{convert}{graded}"
                 f"setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv,"
                 f"setsar=1,format=yuv420p,{hold}tpad=stop_mode=clone:stop_duration={float(length) + 0.5:.3f},"
                 f"trim=end_frame={n}")
@@ -582,7 +585,9 @@ def chunk_args(p: dict, aroll: Path, span: tuple[int, int], dest: Path, script: 
                    f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h}")
             # sa taille, sa place, son opacité : le plan devient un calque transparent de la taille de l'image
             placed = keys.place_filters(o, w, h)
-            fit = ",".join([fit, *placed])
+            # sa correction de couleur, dans la matrice du média (elle reste la sienne, corrigée ou non)
+            graded = keys.grade_filters(o.get("color"), "bt601" if o.get("colorspace") in BT601 else "bt709")
+            fit = ",".join([fit, *graded, *placed])
             if plain:
                 fmt = "yuva420p" if o["alpha"] or placed else "yuv420p"
                 graph.append(f"[{index}:v]fps={rate},{fit},format={fmt},setsar=1,"
