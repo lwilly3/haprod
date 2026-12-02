@@ -18,6 +18,7 @@ export default {
   unusedCategories: {
     assets: "Media not on the timeline or in motions",
     motion_renders: "Renders of removed motions",
+    retime: "Slowed or sped-up passages no longer used",
     motion_media: "Media no motion uses anymore",
     derush: "Orphaned rough-cut exports & caches",
     videos: "Removed footage & sources",

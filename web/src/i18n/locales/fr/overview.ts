@@ -18,6 +18,7 @@ export default {
   unusedCategories: {
     assets: "Médias absents de la timeline et des motions",
     motion_renders: "Rendus de motions retirés",
+    retime: "Passages ralentis ou accélérés qui ne servent plus",
     motion_media: "Médias que plus aucun motion ne pose",
     derush: "Exports et caches du dérush orphelins",
     videos: "Rushes et sources retirés",

@@ -7,6 +7,8 @@ Ce qui ne sert plus dans le dossier d'un projet, et sa purge :
   montage/motion/renders/  le rendu d'un motion retiré du montage (ou d'une version de sa composition qui n'est plus
                            la sienne) ; refait de lui-même si le motion revient (annuler)
   montage/motion/media/    un média qu'aucune composition ne pose plus, ni dans l'historique ni chez Daryl
+  montage/retime/          un passage de l'A-roll refait à une autre vitesse (retime.py) que plus aucun clip ne lit,
+                           ni dans la timeline ni dans son historique
   derush/                  l'export d'une timeline supprimée, les niveaux et la vignette d'un rush retiré
   rushes/, source/         une vidéo que le projet n'utilise plus (rush retiré, source remplacée)
 
@@ -20,9 +22,9 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from ...core import jobs
-from . import assets, montage, service
+from . import assets, montage, retime, service
 
-ORDER = ("assets", "motion_renders", "motion_media", "derush", "videos")
+ORDER = ("assets", "motion_renders", "motion_media", "retime", "derush", "videos")
 # les caches du dérush d'un rush : levels-<rush>-<clé>.json, peaks-…, thumb-<rush>-<clé>.jpg
 _RUSH_CACHE = re.compile(r"(?:levels|peaks|thumb)-([^-]+)-.+")
 _TIMELINE_EXPORT = re.compile(r"derush-(.+)\.mp4")
@@ -129,6 +131,11 @@ def unused(pid: str) -> dict[str, list[Path]]:
     for path in _files(montage.motion_dir(pid) / montage.MEDIA_DIR):
         if path.name not in media and path.name not in state:
             out["motion_media"].append(path)
+
+    # les passages refaits : gardés tant que la timeline, son historique ou une copie de travail de Daryl les nomme
+    for path in _files(montage.root(pid) / retime.DIR):
+        if not path.name.startswith(".") and not named(path):
+            out["retime"].append(path)
 
     rushes = {r["id"] for r in project["rushes"]}
     timelines = {t["id"] for t in project["derush"]["timelines"]}
