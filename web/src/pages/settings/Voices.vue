@@ -1,0 +1,122 @@
+<script setup lang="ts">
+/**
+ * Les voix de synthèse du studio : les écouter, les exporter en archive (sauvegarde, autre poste), en
+ * importer depuis une archive ou depuis la prise et sa fiche (settings/voices.py).
+ */
+import { onMounted, ref } from "vue";
+import { useI18n } from "vue-i18n";
+import ConfirmX from "../../components/ConfirmX.vue";
+import { api, del } from "../../lib/api";
+import { toast } from "../../lib/toast";
+import { droppedFiles, upload } from "../../lib/upload";
+
+type Voice = { id: string; nom: string; duree_s?: number; accord_de: string; quand?: string; prise?: string };
+type Imported = { imported: string[]; replaced: string[]; voices: Voice[] };
+
+const { t, locale } = useI18n();
+const voices = ref<Voice[] | null>(null);
+const busy = ref(false);
+const over = ref(false);
+const input = ref<HTMLInputElement>();
+
+onMounted(async () => {
+  try {
+    voices.value = await api<Voice[]>("/api/settings/voices");
+  } catch (e) {
+    toast((e as Error).message, true);
+  }
+});
+
+async function send(files: File[]) {
+  if (!files.length || busy.value) return;
+  busy.value = true;
+  try {
+    const r = await upload<Imported>("/api/settings/voices/import", files);
+    voices.value = r.voices;
+    const parts = [];
+    if (r.imported.length) parts.push(t("settings.voices.imported", { names: r.imported.join(", ") }, r.imported.length));
+    if (r.replaced.length) parts.push(t("settings.voices.replaced", { names: r.replaced.join(", ") }, r.replaced.length));
+    toast(parts.join(" · "));
+  } catch (e) {
+    toast((e as Error).message, true);
+  } finally {
+    busy.value = false;
+  }
+}
+
+function picked(e: Event) {
+  const el = e.target as HTMLInputElement;
+  send(Array.from(el.files ?? []));
+  el.value = "";
+}
+
+function dropped(e: DragEvent) {
+  over.value = false;
+  send(droppedFiles(e));
+}
+
+async function remove(v: Voice) {
+  try {
+    voices.value = await del<Voice[]>(`/api/settings/voices/${v.id}`);
+    toast(t("settings.voices.removed", { name: v.nom }));
+  } catch (e) {
+    toast((e as Error).message, true);
+  }
+}
+
+const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(locale.value, { day: "numeric", month: "long", year: "numeric" }) : "");
+</script>
+
+<template>
+  <template v-if="voices !== null">
+    <p class="intro muted">{{ t("settings.voices.intro") }}</p>
+
+    <div class="field">
+      <label>{{ t("settings.voices.list") }}</label>
+      <p v-if="!voices.length" class="empty muted">{{ t("settings.voices.empty") }}</p>
+      <div v-for="v in voices" :key="v.id" class="voice">
+        <div class="head">
+          <span class="name">{{ v.nom }}</span>
+          <span class="meta muted">
+            {{ [v.duree_s ? t("settings.voices.seconds", { n: Math.round(v.duree_s) }) : "", day(v.quand)].filter(Boolean).join(" · ") }}
+          </span>
+          <a class="btn sm" :href="`/api/settings/voices/${v.id}/export`" download>{{ t("settings.voices.export") }}</a>
+          <ConfirmX :title="t('settings.voices.remove')" @confirm="remove(v)" />
+        </div>
+        <span class="consent muted">{{ t("settings.voices.consent", { who: v.accord_de }) }}</span>
+        <audio controls preload="none" :src="`/api/settings/voices/${v.id}/audio`" />
+      </div>
+    </div>
+
+    <div class="field">
+      <label>{{ t("settings.voices.import") }}</label>
+      <span class="hint">{{ t("settings.voices.importHint") }}</span>
+      <div class="drop" :class="{ over }" @dragover.prevent="over = true" @dragleave="over = false" @drop.prevent="dropped">
+        <input ref="input" type="file" multiple accept=".zip,.wav,.json" hidden @change="picked">
+        <button class="btn md" :disabled="busy" @click="input?.click()">
+          {{ busy ? t("settings.voices.importing") : t("settings.voices.choose") }}
+        </button>
+        <span class="muted">{{ t("settings.voices.orDrop") }}</span>
+      </div>
+      <span class="hint">{{ t("settings.voices.consentRule") }}</span>
+    </div>
+  </template>
+</template>
+
+<style scoped>
+.intro { font-size: 14px; line-height: 1.5; margin: -8px 0 0; }
+.field { display: flex; flex-direction: column; gap: 8px; }
+.field label { font-size: 13.5px; font-weight: 600; }
+.hint { font-size: 12.5px; color: var(--faint); margin-top: -4px; }
+.empty { margin: 0; font-size: 13.5px; }
+.voice { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 4px; }
+.head { display: flex; align-items: center; gap: 10px; }
+.name { font-size: 14.5px; font-weight: 600; }
+.meta { flex: 1; font-size: 12.5px; }
+.consent { font-size: 12.5px; }
+.voice audio { width: 100%; height: 34px; margin-top: 2px; }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+.drop { display: flex; align-items: center; gap: 12px; padding: 16px; border: 1px dashed var(--dash); border-radius: 4px; font-size: 13px; }
+.drop.over { background: var(--bg-soft); border-color: var(--faint); }
+.drop + .hint { margin-top: 0; }
+</style>

@@ -6,10 +6,11 @@ videos et le moteur de transcription.
 import os
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from ...core import agent, claude, codex, jobs, system, update, youtube_api
-from . import pronunciation, service
+from . import pronunciation, service, voices
 
 router = APIRouter()
 
@@ -59,6 +60,48 @@ def try_pronunciations(body: PronunciationTry):
         return pronunciation.speak(body.text[:2000], pronunciation.clean(body.entries))
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+
+@router.get("/voices")
+def get_voices():
+    return voices.voices()
+
+
+@router.post("/voices/import")
+async def import_voices(files: list[UploadFile] = File(...)):
+    """Des archives exportées, ou la prise et la fiche d'une voix (les deux fichiers ensemble)."""
+    try:
+        result = voices.import_files([(f.filename or "", await f.read()) for f in files])
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return {**result, "voices": voices.voices()}
+
+
+@router.get("/voices/{voice_id}/export")
+def export_voice(voice_id: str):
+    try:
+        name, content = voices.export(voice_id)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    return Response(content, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/voices/{voice_id}/audio")
+def voice_audio(voice_id: str):
+    try:
+        return FileResponse(voices.audio(voice_id), media_type="audio/wav")
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.delete("/voices/{voice_id}")
+def delete_voice(voice_id: str):
+    try:
+        voices.remove(voice_id)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    return voices.voices()
 
 
 @router.get("/publish")
