@@ -176,7 +176,7 @@ def state(fetch: bool = False) -> dict:
     out["ahead"], out["behind"] = int(counts[0]), int(counts[1])
     out["dirty"] = bool(_git("status", "--porcelain", "--untracked-files=no"))
     if out["behind"]:
-        out["changes"] = (_git("log", "--format=%s", "-12", "HEAD..@{u}") or "").splitlines()
+        out["changes"] = (_git("log", "--no-merges", "--format=%s", "-12", "HEAD..@{u}") or "").splitlines()
     return out
 
 
