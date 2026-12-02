@@ -9,7 +9,7 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
 from ...core import agent, claude, codex, jobs, system, update, youtube_api
-from . import service
+from . import pronunciation, service
 
 router = APIRouter()
 
@@ -32,6 +32,33 @@ def search_channels(q: str):
         return service.search_channels(q)
     except Exception as e:  # noqa: BLE001  yt-dlp leve des erreurs de toutes sortes (reseau, YouTube)
         raise HTTPException(502, f"recherche YouTube impossible : {e}") from e
+
+
+@router.get("/pronunciations")
+def get_pronunciations():
+    return pronunciation.entries()
+
+
+@router.put("/pronunciations")
+def put_pronunciations(values: list[dict]):
+    try:
+        return pronunciation.save(values)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+class PronunciationTry(BaseModel):
+    text: str
+    entries: list[dict]
+
+
+@router.post("/pronunciations/try")
+def try_pronunciations(body: PronunciationTry):
+    """Ce que la voix recevrait pour une phrase, avec le lexique en cours de saisie (pas encore enregistré)."""
+    try:
+        return pronunciation.speak(body.text[:2000], pronunciation.clean(body.entries))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 @router.get("/publish")
