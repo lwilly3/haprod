@@ -3,7 +3,7 @@ import { computed, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { bytes, shortDate } from "../lib/format";
-import { bars, doneCount, firstCur, stage, STEPS, stepById } from "../project/steps";
+import { bars, doneCount, firstCur, stage, stepById, stepsOf } from "../project/steps";
 import { close, loadList, store } from "../project/store";
 import type { ProjectSummary } from "../project/types";
 
@@ -21,7 +21,7 @@ const others = computed(() => store.list.slice(1));
 function card(p: ProjectSummary) {
   return {
     stage: stage(p), bars: bars(p), date: shortDate(p.updated_at), size: bytes(p.size ?? 0),
-    done: t("home.stepsDone", { done: doneCount(p), total: STEPS.length }),
+    done: t("home.stepsDone", { done: doneCount(p), total: stepsOf(p).length }),
     idea: p.brief.idea || (p.mode === "video" ? t("home.fromVideo") : ""),
   };
 }

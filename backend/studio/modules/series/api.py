@@ -11,6 +11,7 @@ router = APIRouter()
 class SeriesRequest(BaseModel):
     name: str
     charter: dict = {}
+    no_shoot: bool = False
 
 
 class ArchiveRequest(BaseModel):
@@ -38,7 +39,7 @@ def list_series():
 
 @router.post("")
 def create(req: SeriesRequest):
-    return _guard(lambda: service.create(req.name, req.charter))
+    return _guard(lambda: service.create(req.name, req.charter, req.no_shoot))
 
 
 @router.get("/{sid}")
@@ -48,7 +49,7 @@ def get(sid: str):
 
 @router.put("/{sid}")
 def update(sid: str, req: SeriesRequest):
-    return _guard(lambda: service.update(sid, req.name, req.charter))
+    return _guard(lambda: service.update(sid, req.name, req.charter, req.no_shoot))
 
 
 @router.post("/{sid}/archive")

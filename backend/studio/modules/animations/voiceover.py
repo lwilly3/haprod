@@ -32,6 +32,10 @@ from . import render as montage
 SIZE = (1080, 1920)
 FPS = 30
 VIDEO_FILE = "video.mp4"
+# les fonds : une image avance lentement (de tant, sur toute la durée), une vidéo tourne en boucle
+IMAGE_TYPES = (".jpg", ".jpeg", ".png", ".webp")
+VIDEO_TYPES = (".mp4", ".mov", ".webm", ".mkv", ".m4v")
+ZOOM = 0.12
 # le silence gardé après le dernier mot, pour que la fin ne tombe pas sur la voix
 TAIL = 0.8
 # voix de synthèse : combien de fois redire un morceau où un passage a sauté, et la marge autour du morceau
@@ -178,11 +182,21 @@ def build_video(voice: Path, music: Path | None, background: Path | None, durati
     width, height = SIZE
     design = kit.design()
     args = [tool("ffmpeg"), "-y", "-v", "error"]
-    if background:
+    # un fond remplit le cadre, puis est assombri : les sous-titres et la slide doivent rester lisibles
+    dim = "eq=brightness=-0.12:saturation=0.9"
+    if background and background.suffix.lower() in VIDEO_TYPES:
+        # une vidéo de fond tourne en boucle, sans son, le temps de la voix
+        args += ["-stream_loop", "-1", "-i", str(background)]
+        picture = (f"[0:v]fps={FPS},scale={width}:{height}:force_original_aspect_ratio=increase,"
+                   f"crop={width}:{height},{dim}")
+    elif background:
         args += ["-loop", "1", "-framerate", str(FPS), "-i", str(background)]
-        # remplit le cadre, puis assombrit : les sous-titres et la slide doivent rester lisibles
-        picture = (f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
-                   f"eq=brightness=-0.12:saturation=0.9")
+        # une image fixe avance lentement vers son centre : agrandie d'abord, pour que le zoom ne tremble pas
+        frames = max(int(duration * FPS), 1)
+        picture = (f"[0:v]scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase,"
+                   f"crop={width * 2}:{height * 2},"
+                   f"zoompan=z='1+{ZOOM}*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:"
+                   f"s={width}x{height}:fps={FPS},{dim}")
     else:
         colors = ":".join(f"c{i}=0x{design[k].lstrip('#')}" for i, k in enumerate(("card", "card-2", "card", "line")))
         args += ["-f", "lavfi", "-i", f"gradients=s={width}x{height}:r={FPS}:{colors}:nb_colors=4:speed=0.012"]

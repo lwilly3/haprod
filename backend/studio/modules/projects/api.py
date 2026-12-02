@@ -267,7 +267,7 @@ def list_projects():
     out = []
     for p in service.list_projects():
         out.append({k: p.get(k) for k in ("id", "title", "mode", "status", "brief", "created_at", "updated_at",
-                                          "opened_at")} | {"series": (p.get("series") or {}).get("name")} | {"angle": (p["angles"][p["angle_sel"]]["t"]
+                                          "opened_at")} | {"series": (p.get("series") or {}).get("name"), "no_shoot": bool(p.get("no_shoot"))} | {"angle": (p["angles"][p["angle_sel"]]["t"]
                                                                      if p.get("angle_sel") is not None and p["angles"] else None),
                                                        "thumb": _cover(p),
                                                        "size": sum(service.storage(p["id"]).values())})
@@ -1778,6 +1778,58 @@ def delete_voiceover_music(pid: str):
     _check(pid)
     voiceover.remove_music(pid)
     return _voiceover(pid)
+
+
+@router.put("/{pid}/voiceover/publish")
+def put_voiceover_publish(pid: str, values: dict):
+    """Le titre, la description, les mots-clés et la visibilité du short sur YouTube."""
+    _check(pid)
+    _voiceover_do(lambda: voiceover.set_publish(pid, values))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/publish")
+def start_voiceover_publish(pid: str):
+    """Envoie le short sur YouTube, seul (sans vidéo longue)."""
+    _check(pid)
+    _voiceover_do(lambda: voiceover.start_publish(pid, service.load(pid)))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/publish/cancel")
+def cancel_voiceover_publish(pid: str):
+    _check(pid)
+    voiceover.cancel_publish(pid)
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/background")
+def put_voiceover_background(pid: str, file: UploadFile = File(...)):
+    """Le fond du short : une image ou une vidéo, écrite sur le disque au fil de l'envoi (une vidéo pèse lourd)."""
+    _check(pid)
+    folder = service.project_dir(pid) / voiceover.DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    received = folder / f".recu-{uuid.uuid4().hex[:8]}"
+    with received.open("wb") as f:
+        shutil.copyfileobj(file.file, f, length=8 * 1024 * 1024)
+    _voiceover_do(lambda: voiceover.set_background(pid, file.filename or "", received))
+    return _voiceover(pid)
+
+
+@router.delete("/{pid}/voiceover/background")
+def delete_voiceover_background(pid: str):
+    _check(pid)
+    voiceover.remove_background(pid)
+    return _voiceover(pid)
+
+
+@router.get("/{pid}/voiceover/background")
+def voiceover_background(pid: str):
+    _check(pid)
+    path = voiceover.background(pid)
+    if not path:
+        raise HTTPException(404, "pas de fond")
+    return FileResponse(path)
 
 
 @router.get("/{pid}/voiceover/audio/{sid}")

@@ -4,7 +4,7 @@ d'une voix off à un fichier vertical fini, par le rendu existant des animations
 
     ..\.venv\Scripts\python tools\short_sans_tournage.py <voix.wav> [--titre "..."] [--surtitre "..."]
                                                          [--texte <script.txt>] [--musique <fichier>]
-                                                         [--fond <image>] [--affichage-ia | --texte-affiche <txt>]
+                                                         [--fond <image ou vidéo>] [--affichage-ia | --texte-affiche <txt>]
                                                          [--sortie <dossier>] [--langue fr]
     ..\.venv\Scripts\python tools\short_sans_tournage.py --voix-de-synthese [voix-xxxxxxxx] --texte <script.txt> …
 
@@ -20,7 +20,8 @@ nombre sont gardés, et la proposition est écrite dans texte-affiche.txt. --tex
 Avec --voix-de-synthese à la place du fichier de voix, le studio dit lui-même le script (settings/speech.py), avec
 la voix nommée ou la voix par défaut, et le lexique de prononciation : le short part du seul script. Whisper
 réécoute alors la voix : un passage du script qu'elle n'a pas dit est redit (ce morceau seulement), deux fois au plus.
-Sans --musique, une nappe de synthèse sert de musique ; sans --fond, un dégradé aux couleurs de la charte.
+Sans --musique, une nappe de synthèse sert de musique ; sans --fond, un dégradé aux couleurs de la charte
+(une image de fond avance lentement, une vidéo tourne en boucle, sans son).
 Écrit data/tests/short-sans-tournage/renders/short.mp4 et mesures.json (le temps de chaque étape).
 """
 import argparse
@@ -49,7 +50,7 @@ def main() -> None:
                        help="l'assistant du studio propose le texte affiché (les nombres en chiffres)")
     shown.add_argument("--texte-affiche", type=Path, help="le texte affiché, écrit à la main")
     parser.add_argument("--musique", type=Path, help="un fichier de musique (sinon une nappe de synthèse)")
-    parser.add_argument("--fond", type=Path, help="une image de fond (sinon un dégradé de la charte)")
+    parser.add_argument("--fond", type=Path, help="une image ou une vidéo de fond (sinon un dégradé de la charte)")
     parser.add_argument("--sortie", type=Path, default=DATA_DIR / "tests" / "short-sans-tournage")
     parser.add_argument("--langue", default="fr")
     opts = parser.parse_args()

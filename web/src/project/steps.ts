@@ -32,6 +32,14 @@ export const ALL_STEPS: Step[] = [
 
 export const STEPS = ALL_STEPS.filter((s) => s.ready);
 
+/** Un projet sans tournage (voix de synthèse) s'arrête à la préproduction : la suite est la page « Sans tournage ». */
+const NO_SHOOT_STEPS = STEPS.filter((s) => s.g === "pre");
+
+/** Les étapes d'un projet, selon son format. */
+export function stepsOf(p: { no_shoot?: boolean } | null | undefined): Step[] {
+  return p?.no_shoot ? NO_SHOOT_STEPS : STEPS;
+}
+
 const phase = (g: Phase) => t(`steps.phases.${g}`);
 export const PHASES: Readonly<Record<Phase, string>> = {
   get pre() { return phase("pre"); }, get tour() { return phase("tour"); }, get post() { return phase("post"); },
@@ -42,29 +50,31 @@ export function stepById(id: string): Step | undefined {
   return STEPS.find((s) => s.id === id);
 }
 
-type WithStatus = Pick<ProjectSummary, "status">;
+type WithStatus = Pick<ProjectSummary, "status" | "no_shoot">;
 
 const state = (p: WithStatus, id: string): StepState => p.status[id] ?? "todo";
 
 /** « Script · Tournage », ou « Publiée ». */
 export function stage(p: WithStatus): string {
-  const cur = STEPS.filter((s) => state(p, s.id) === "cur").map((s) => s.label);
+  const cur = stepsOf(p).filter((s) => state(p, s.id) === "cur").map((s) => s.label);
   if (cur.length) return cur.join(" · ");
+  if (p.no_shoot) return t("voiceover.nav");
   return ALL_STEPS.every((s) => state(p, s.id) === "done") ? t("steps.published") : "—";
 }
 
 /** L'étape où reprendre le projet. */
 export function firstCur(p: WithStatus): string {
-  return (STEPS.find((s) => state(p, s.id) === "cur") ?? STEPS.find((s) => state(p, s.id) === "todo") ?? STEPS[0]).id;
+  const steps = stepsOf(p);
+  return (steps.find((s) => state(p, s.id) === "cur") ?? steps.find((s) => state(p, s.id) === "todo") ?? steps[0]).id;
 }
 
 export function doneCount(p: WithStatus): number {
-  return STEPS.filter((s) => ["done", "skip"].includes(state(p, s.id))).length;
+  return stepsOf(p).filter((s) => ["done", "skip"].includes(state(p, s.id))).length;
 }
 
 /** Couleurs de la barre d'avancement d'un projet, une case par étape. */
 export function bars(p: WithStatus): string[] {
-  return STEPS.map((s) => {
+  return stepsOf(p).map((s) => {
     const st = state(p, s.id);
     return st === "done" ? "var(--ink)" : st === "cur" ? "var(--red)" : st === "skip" ? "var(--line-strong)" : "var(--hatch-a)";
   });

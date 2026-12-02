@@ -12,23 +12,30 @@ Chaque séquence a son audio, qui s'écoute et se refait seul. L'audio est daté
   voiceover/seq/<id>.wav        l'audio d'une séquence ; seq/<id>/NNN.wav ses morceaux (pour n'en redire qu'un)
   voiceover/voix.wav            la voix entière, les séquences bout à bout
   voiceover/music.<ext>         la musique choisie (sinon une nappe de synthèse)
+  voiceover/background.<ext>    le fond choisi, image ou vidéo (sinon un dégradé de la charte)
   voiceover/short/              le dossier de rendu ; renders/short.mp4 le fichier fini
 
 Le chemin de la voix au fichier est celui de animations/voiceover.py.
+
+Le short se publie seul sur YouTube, sans vidéo longue : le titre, la description, les mots-clés et la
+visibilité sont gardés dans voiceover.json ("publish"), et l'envoi est celui de publish.py (même tâche, même
+compte). Un rendu déjà envoyé ne repart pas ; un nouveau rendu peut l'être.
 """
 import hashlib
 import json
 import re
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
 from ...core import jobs
+from ...core.system import tool
 from ...core.tasks import TaskContext
 from ..animations import voiceover as short
 from ..settings import pronunciation, speech, voices
 from ..settings import service as settings
-from . import script, service
+from . import publish, script, service
 
 DIR = "voiceover"
 STATE_FILE = "voiceover.json"
@@ -38,6 +45,8 @@ RENDER_KIND = "project_voiceover_render"
 SEQUENCE_PAUSE = 0.7
 MUSIC_TYPES = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac")
 MAX_MUSIC_BYTES = 80 * 1024 * 1024
+BACKGROUND_TYPES = (*short.IMAGE_TYPES, *short.VIDEO_TYPES)
+MAX_BACKGROUND_BYTES = 800 * 1024 * 1024
 INTRO = "intro"
 
 
@@ -52,7 +61,7 @@ def _read(pid: str) -> dict:
         data = {}
     return {"voice": data.get("voice"), "title": data.get("title"), "kicker": data.get("kicker"),
             "numbers": data.get("numbers", True), "sequences": data.get("sequences") or {},
-            "render": data.get("render")}
+            "render": data.get("render"), "publish": data.get("publish") or {}}
 
 
 def _write(pid: str, data: dict) -> None:
@@ -158,6 +167,140 @@ def _music_name(pid: str) -> str | None:
         return music(pid).name
 
 
+def background(pid: str) -> Path | None:
+    found = [p for p in _dir(pid).glob("background.*") if p.suffix.lower() in BACKGROUND_TYPES]
+    return found[0] if found else None
+
+
+def set_background(pid: str, name: str, received: Path) -> None:
+    """`received` : le fichier envoyé, déjà sur le disque ; il devient le fond s'il se lit comme une image."""
+    suffix = Path(name).suffix.lower()
+    try:
+        if suffix not in BACKGROUND_TYPES:
+            raise ValueError("fond : une image (jpg, png, webp) ou une vidéo (mp4, mov, webm, mkv)")
+        if received.stat().st_size > MAX_BACKGROUND_BYTES:
+            raise ValueError("fond trop lourd : 800 Mo au plus")
+        probe = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                "stream=width,height", "-of", "csv=p=0", str(received)], capture_output=True, text=True)
+        if not re.match(r"\d+,\d+", probe.stdout.strip()):
+            raise ValueError("fond illisible : ce fichier n'a pas d'image")
+        remove_background(pid)
+        received.replace(_dir(pid) / f"background{suffix}")
+        (_dir(pid) / "background.txt").write_text(Path(name).name, encoding="utf-8")
+    finally:
+        received.unlink(missing_ok=True)
+
+
+def remove_background(pid: str) -> None:
+    for path in _dir(pid).glob("background.*"):
+        path.unlink()
+
+
+def _background_view(pid: str) -> dict | None:
+    path = background(pid)
+    if not path:
+        return None
+    try:
+        name = (_dir(pid) / "background.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        name = path.name
+    return {"name": name, "kind": "video" if path.suffix.lower() in short.VIDEO_TYPES else "image",
+            "v": path.stat().st_mtime_ns}
+
+
+# --- Publication : le short envoyé seul sur YouTube ---------------------------------------------
+
+PUBLISH_VIDEO = "voiceover"
+
+
+def _publish_settings(data: dict, project: dict) -> dict:
+    saved = data["publish"]
+    idea = str((project.get("brief") or {}).get("idea") or "").strip()
+    return {"title": saved.get("title", _title(data, project))[:publish.MAX_TITLE],
+            "desc": saved.get("desc", publish._with_footer(f"{idea}\n\n#shorts" if idea else "#shorts")),
+            "tags": saved.get("tags", ["shorts"]),
+            "vis": saved.get("vis", "private"), "sched": saved.get("sched", "")}
+
+
+def _uploads(pid: str) -> list[jobs.Job]:
+    return [j for j in jobs.list_jobs(service.MODULE) if j.kind == publish.KIND
+            and j.payload.get("project") == pid and j.payload.get("video") == PUBLISH_VIDEO]
+
+
+def _publish_view(pid: str, data: dict, project: dict, rendered: dict | None) -> dict:
+    from ...core import youtube_api
+
+    found = _uploads(pid)
+    last = found[-1] if found else None
+    sent = next((j for j in reversed(found) if j.status == "done" and j.state.get("video_id")), None)
+    return {
+        **_publish_settings(data, project), "connected": youtube_api.ready(),
+        "upload": {"status": last.status, "running": not last.finished, "progress": last.progress,
+                   "error": last.error, "warning": last.state.get("warning")} if last else None,
+        # le dernier short en ligne ; `current` : c'est bien le rendu affiché qui y est
+        "sent": {"video_id": sent.state["video_id"], "at": sent.finished_at,
+                 "current": bool(rendered) and sent.payload.get("render") == rendered.get("at")} if sent else None,
+    }
+
+
+def set_publish(pid: str, values: dict) -> None:
+    data = _read(pid)
+    saved = data["publish"]
+    if "title" in values:
+        saved["title"] = " ".join(str(values["title"] or "").split())[:publish.MAX_TITLE]
+    if "desc" in values:
+        saved["desc"] = str(values["desc"] or "")[:publish.MAX_DESC]
+    if "tags" in values:
+        tags = values["tags"] if isinstance(values["tags"], list) else str(values["tags"] or "").replace(",", " ").split()
+        saved["tags"] = [t for t in dict.fromkeys(str(t).strip().lstrip("#") for t in tags) if t][:30]
+    if "vis" in values:
+        if values["vis"] not in publish.VISIBILITIES:
+            raise ValueError("visibilité inconnue")
+        saved["vis"] = values["vis"]
+    if "sched" in values:
+        saved["sched"] = str(values["sched"] or "")[:16]
+    _write(pid, data)
+
+
+def start_publish(pid: str, project: dict) -> None:
+    from ...core import youtube_api
+
+    if not youtube_api.ready():
+        raise ValueError("connecte d'abord ton compte YouTube (Réglages, onglet Publication)")
+    state = view(pid, project)
+    rendered = state["render"]
+    if not rendered:
+        raise ValueError("fabrique d'abord le short")
+    if rendered["stale"]:
+        raise ValueError("le short n'est plus à jour : refais-le avant de l'envoyer")
+    if _busy(pid):
+        raise ValueError("une génération est en cours pour ce projet")
+    pub = state["publish"]
+    if pub["upload"] and pub["upload"]["running"]:
+        raise ValueError("envoi déjà en cours")
+    if pub["sent"] and pub["sent"]["current"]:
+        raise ValueError("ce short est déjà en ligne")
+    if not publish._check_title(pub["title"]):
+        raise ValueError(f"il faut un titre, de {publish.MAX_TITLE} caractères au plus")
+    desc, tags = pub["desc"], pub["tags"]
+    # sur un short, ce sont les hashtags de la description qui comptent
+    missing = [f"#{t}" for t in tags if f"#{t}".lower() not in desc.lower()]
+    if missing:
+        desc = f"{desc.rstrip()}\n{' '.join(missing)}"
+    if len(desc) > publish.MAX_DESC:
+        raise ValueError(f"description trop longue ({len(desc)}/{publish.MAX_DESC})")
+    jobs.create(service.MODULE, publish.KIND, {
+        "project": pid, "video": PUBLISH_VIDEO, "render": rendered["at"], "file": str(video(pid)),
+        "title": pub["title"].strip(), "desc": desc, "tags": tags, "vis": pub["vis"],
+        "publish_at": publish._publish_at(pub["sched"]) if pub["vis"] == "scheduled" else None, "thumb": None}, {})
+
+
+def cancel_publish(pid: str) -> None:
+    for job in _uploads(pid):
+        if not job.finished:
+            jobs.cancel(job)
+
+
 def _job(pid: str, kind: str) -> jobs.Job | None:
     found = [j for j in jobs.list_jobs(service.MODULE) if j.kind == kind and j.payload.get("project") == pid]
     return found[-1] if found else None
@@ -180,9 +323,9 @@ def _kicker(data: dict, project: dict) -> str:
 
 def _render_print(pid: str, data: dict, project: dict, items: list[dict], voice_id: str | None) -> str:
     """L'empreinte de ce que le short montre : les séquences dites, le titre, la musique, le texte affiché."""
-    track = music(pid)
+    stamp = lambda path: f"{path.name}:{path.stat().st_mtime_ns}" if path else ""  # noqa: E731
     parts = [*(_print(s["text"], voice_id) for s in items), _title(data, project), _kicker(data, project),
-             str(data["numbers"]), f"{track.name}:{track.stat().st_mtime_ns}" if track else ""]
+             str(data["numbers"]), stamp(music(pid)), stamp(background(pid))]
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
@@ -199,8 +342,12 @@ def view(pid: str, project: dict) -> dict:
                      "at": done.get("at") if ready else None})
     rendered = data["render"] if data["render"] and (_dir(pid) / "short" / "renders" / "short.mp4").is_file() else None
     return {
+        "publish": _publish_view(pid, data, project, rendered),
         "settings": {"voice": voice_id, "title": _title(data, project), "kicker": _kicker(data, project),
-                     "numbers": data["numbers"], "music": _music_name(pid)},
+                     "numbers": data["numbers"], "music": _music_name(pid),
+                     "background": _background_view(pid)},
+        # le projet se fait sans tournage : l'interface n'en montre plus les étapes de tournage et de montage
+        "no_shoot": bool(project.get("no_shoot")),
         "speech": speech.status(),
         "sequences": rows,
         "seconds": round(sum(r["seconds"] or 0 for r in rows) + SEQUENCE_PAUSE * max(len(rows) - 1, 0), 1),
@@ -222,6 +369,9 @@ def set_settings(pid: str, values: dict) -> None:
     if "numbers" in values:
         data["numbers"] = bool(values["numbers"])
     _write(pid, data)
+    if "no_shoot" in values:
+        with service.editing(pid) as project:
+            project["no_shoot"] = bool(values["no_shoot"])
 
 
 def _busy(pid: str) -> bool:
@@ -369,7 +519,7 @@ def run_render(ctx: TaskContext) -> None:
     ctx.set_status("working")
     measures = short.produce(
         folder / "short", folder / "voix.wav", text, title=_title(data, project), kicker=_kicker(data, project),
-        music=music(pid), language=settings.language(), numbers=data["numbers"], redo=redo,
+        music=music(pid), background=background(pid), language=settings.language(), numbers=data["numbers"], redo=redo,
         engine=transcript._pick_engine(), on_stage=on_stage, on_progress=on_progress, check_cancel=ctx.check_cancel)
     data = _read(pid)
     data["render"] = {"print": _render_print(pid, data, project, items, voice_id), "at": time.time(),

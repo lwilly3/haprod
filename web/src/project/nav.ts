@@ -1,6 +1,6 @@
 /** Ce que la barre du haut et la vue d'ensemble affichent de chaque étape. */
 import { locale, t } from "../i18n";
-import { PHASES, STEPS, type Phase, type Step } from "./steps";
+import { PHASES, stepsOf, type Phase, type Step } from "./steps";
 import type { Project, StepState } from "./types";
 
 /** Pastille d'une étape : [fond, bordure]. */
@@ -38,11 +38,12 @@ export interface StepGroup { g: Phase; label: string; items: StepItem[] }
 
 /** Les étapes du projet, par phase. */
 export function stepGroups(p: Project): StepGroup[] {
-  const phases = [...new Set(STEPS.map((s) => s.g))];
+  const steps = stepsOf(p);
+  const phases = [...new Set(steps.map((s) => s.g))];
   return phases.map((g) => ({
     g,
     label: PHASES[g],
-    items: STEPS.filter((s) => s.g === g).map((s) => {
+    items: steps.filter((s) => s.g === g).map((s) => {
       const state = p.status[s.id] ?? "todo";
       return { ...s, state, sub: stepSub(p, s.id), dot: DOT[state] };
     }),

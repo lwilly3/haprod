@@ -7,7 +7,7 @@ import { api } from "../lib/api";
 import { bytes } from "../lib/format";
 import { toast } from "../lib/toast";
 import { stepGroups } from "./nav";
-import { bars, doneCount, firstCur, stepById, STEPS } from "./steps";
+import { bars, doneCount, firstCur, stepById, stepsOf } from "./steps";
 import { open, removeProject, store } from "./store";
 import type { ProjectStorage, UnusedStorage } from "./types";
 
@@ -124,7 +124,7 @@ async function remove() {
       <section>
         <div class="row-between">
           <span class="eyebrow">{{ t("overview.progress") }}</span>
-          <span class="mono">{{ t("home.stepsDone", { done: doneCount(project), total: STEPS.length }) }}</span>
+          <span class="mono">{{ t("home.stepsDone", { done: doneCount(project), total: stepsOf(project).length }) }}</span>
         </div>
         <div class="bars"><div v-for="(c, i) in bars(project)" :key="i" :style="{ background: c }" /></div>
       </section>

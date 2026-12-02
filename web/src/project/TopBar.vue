@@ -210,6 +210,7 @@ function openProject(id: string) {
           </div>
         </div>
       </nav>
+      <RouterLink v-if="project.no_shoot" :to="`/p/${project.id}/sans-tournage`" class="nav-item" :class="{ on: route.name === 'voiceover' }">{{ t("voiceover.nav") }}</RouterLink>
       <RouterLink :to="`/p/${project.id}/ressources`" class="nav-item" :class="{ on: route.name === 'resources' }">{{ t("nav.media") }}</RouterLink>
       <div class="divider" />
       <RouterLink to="/bibliotheque" class="nav-item">{{ t("nav.library") }}</RouterLink>

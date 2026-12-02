@@ -11,15 +11,21 @@ import { usePolling } from "../lib/composables";
 import { duration as fmtDuration } from "../lib/format";
 import { toast } from "../lib/toast";
 import { upload } from "../lib/upload";
-import { open, store } from "./store";
+import { open, refresh, store } from "./store";
 
 interface Sequence { id: string; title: string; text: string; words: number; status: "todo" | "ready" | "stale"; seconds: number | null; warnings: string[]; at: number | null }
 interface Job { id: string; status: string; running: boolean; error: string | null; progress: number; activity: string | null; current: string | null }
 interface Render { at: number; seconds: number; missing: string[]; redone: string[]; shown: string[]; shown_error: string | null; stale: boolean }
+interface Publish {
+  title: string; desc: string; tags: string[]; vis: "private" | "unlisted" | "public" | "scheduled"; sched: string; connected: boolean;
+  upload: { status: string; running: boolean; progress: number; error: string | null; warning: string | null } | null;
+  sent: { video_id: string; at: number; current: boolean } | null;
+}
 interface View {
-  settings: { voice: string | null; title: string; kicker: string; numbers: boolean; music: string | null };
+  publish: Publish;
+  settings: { voice: string | null; title: string; kicker: string; numbers: boolean; music: string | null; background: { name: string; kind: "image" | "video"; v: number } | null };
   speech: { installed: boolean; model: string | null; voices: { id: string; nom: string; prepared: boolean }[] };
-  sequences: Sequence[]; seconds: number; voice_job: Job | null; render_job: Job | null; render: Render | null;
+  no_shoot: boolean; sequences: Sequence[]; seconds: number; voice_job: Job | null; render_job: Job | null; render: Render | null;
 }
 
 const { t } = useI18n();
@@ -29,7 +35,11 @@ const base = computed(() => `/api/projects/${pid.value}/voiceover`);
 const view = ref<View | null>(null);
 const title = ref("");
 const kicker = ref("");
+/** La fiche YouTube en cours de saisie : relue du studio tant qu'on n'y écrit pas. */
+const pub = ref({ title: "", desc: "", tags: "" });
 const musicInput = ref<HTMLInputElement>();
+const backgroundInput = ref<HTMLInputElement>();
+const sending = ref<number | null>(null);
 
 const voiceJob = computed(() => (view.value?.voice_job?.running ? view.value.voice_job : null));
 const renderJob = computed(() => (view.value?.render_job?.running ? view.value.render_job : null));
@@ -43,6 +53,10 @@ function receive(v: View) {
   // les champs en cours de saisie ne sont pas écrasés par le rafraîchissement
   if (first || document.activeElement?.id !== "vo-title") title.value = v.settings.title;
   if (first || document.activeElement?.id !== "vo-kicker") kicker.value = v.settings.kicker;
+  const focus = document.activeElement?.id;
+  if (first || focus !== "vo-pub-title") pub.value.title = v.publish.title;
+  if (first || focus !== "vo-pub-desc") pub.value.desc = v.publish.desc;
+  if (first || focus !== "vo-pub-tags") pub.value.tags = v.publish.tags.map((x) => `#${x}`).join(" ");
 }
 
 watch(pid, async (id) => {
@@ -52,7 +66,7 @@ watch(pid, async (id) => {
 
 usePolling(async () => {
   receive(await api<View>(base.value));
-  return busy.value ? 1000 : 5000;
+  return busy.value || view.value?.publish.upload?.running ? 1000 : 5000;
 });
 
 async function act(run: () => Promise<View>) {
@@ -66,6 +80,14 @@ async function act(run: () => Promise<View>) {
 const save = (values: Record<string, unknown>) => act(() => putJson<View>(base.value, values));
 const speak = (ids?: string[]) => { stop(); return act(() => post<View>(`${base.value}/voice`, { sequences: ids ?? null })); };
 const render = () => act(() => post<View>(`${base.value}/render`));
+/** Le format du projet : coché, la barre du haut ne garde que la préproduction et cette page. */
+async function setNoShoot(value: boolean) {
+  await save({ no_shoot: value });
+  await refresh();
+}
+const savePublish = (values: Record<string, unknown>) => act(() => putJson<View>(`${base.value}/publish`, values));
+const publish = () => act(() => post<View>(`${base.value}/publish`));
+const cancelPublish = () => act(() => post<View>(`${base.value}/publish/cancel`));
 const cancel = () => act(() => post<View>(`${base.value}/cancel`));
 
 function pickMusic(e: Event) {
@@ -74,6 +96,16 @@ function pickMusic(e: Event) {
   el.value = "";
   if (file) act(() => upload<View>(`${base.value}/music`, [file], "file"));
 }
+function pickBackground(e: Event) {
+  const el = e.target as HTMLInputElement;
+  const file = el.files?.[0];
+  el.value = "";
+  if (!file) return;
+  sending.value = 0;
+  act(() => upload<View>(`${base.value}/background`, [file], "file", {}, (f) => { sending.value = Math.round(f * 100); }))
+    .finally(() => { sending.value = null; });
+}
+const removeBackground = () => act(() => del<View>(`${base.value}/background`));
 const removeMusic = () => act(() => del<View>(`${base.value}/music`));
 
 /** L'écoute d'une séquence : une à la fois. */
@@ -108,6 +140,10 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
     </div>
 
     <template v-if="view">
+      <label class="check format">
+        <input type="checkbox" :checked="view.no_shoot" @change="setNoShoot(($event.target as HTMLInputElement).checked)">
+        <span>{{ t("voiceover.noShoot") }}</span>
+      </label>
       <p v-if="!view.speech.installed" class="notice">{{ t("voiceover.notInstalled") }}</p>
       <p v-else-if="!view.speech.model" class="notice">{{ t("voiceover.noModel") }}</p>
       <p v-else-if="!view.speech.voices.length" class="notice">
@@ -177,6 +213,18 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           <span>{{ t("voiceover.numbers") }}</span>
         </label>
         <div class="bar">
+          <span class="muted">{{ t("voiceover.background") }}</span>
+          <img v-if="view.settings.background?.kind === 'image'" class="bg-thumb" :src="`${base}/background?v=${view.settings.background.v}`" alt="">
+          <video v-else-if="view.settings.background" class="bg-thumb" muted preload="metadata" :src="`${base}/background?v=${view.settings.background.v}`" />
+          <span>{{ view.settings.background?.name ?? t("voiceover.backgroundGradient") }}</span>
+          <input ref="backgroundInput" type="file" accept="image/jpeg,image/png,image/webp,video/*,.mkv" hidden @change="pickBackground">
+          <button class="btn sm" :disabled="busy || sending != null" @click="backgroundInput?.click()">
+            {{ sending != null ? t("voiceover.sending", { pct: sending }) : t("voiceover.musicChoose") }}
+          </button>
+          <button v-if="view.settings.background" class="btn sm" :disabled="busy" @click="removeBackground">{{ t("common.remove") }}</button>
+          <span class="hint">{{ t("voiceover.backgroundHint") }}</span>
+        </div>
+        <div class="bar">
           <span class="muted">{{ t("voiceover.music") }}</span>
           <span>{{ view.settings.music ?? t("voiceover.musicPad") }}</span>
           <input ref="musicInput" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac" hidden @change="pickMusic">
@@ -217,6 +265,54 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           </div>
         </div>
       </section>
+      <section v-if="view.render" class="block">
+        <div class="block-head">
+          <span class="step-n">4</span>
+          <span class="h2">{{ t("voiceover.publish.title") }}</span>
+        </div>
+        <p v-if="!view.publish.connected" class="notice">
+          {{ t("voiceover.publish.notConnected") }} <RouterLink to="/settings/publish">{{ t("voiceover.publish.openSettings") }}</RouterLink>
+        </p>
+        <p v-if="view.publish.sent" class="ok">
+          {{ t(view.publish.sent.current ? "voiceover.publish.online" : "voiceover.publish.onlineOlder", { when: when(view.publish.sent.at) }) }}
+          <a :href="`https://www.youtube.com/shorts/${view.publish.sent.video_id}`" target="_blank" rel="noopener">{{ t("voiceover.publish.see") }}</a> ·
+          <a :href="`https://studio.youtube.com/video/${view.publish.sent.video_id}/edit`" target="_blank" rel="noopener">YouTube Studio</a>
+        </p>
+        <label class="fld">
+          <span>{{ t("voiceover.publish.videoTitle") }} · {{ pub.title.length }}/100</span>
+          <input id="vo-pub-title" v-model="pub.title" class="input" maxlength="100" @change="savePublish({ title: pub.title })">
+        </label>
+        <label class="fld">
+          <span>{{ t("voiceover.publish.desc") }}</span>
+          <textarea id="vo-pub-desc" v-model="pub.desc" class="textarea" rows="5" maxlength="5000" @change="savePublish({ desc: pub.desc })" />
+        </label>
+        <label class="fld">
+          <span>{{ t("voiceover.publish.tags") }}</span>
+          <input id="vo-pub-tags" v-model="pub.tags" class="input" :placeholder="t('voiceover.publish.tagsPlaceholder')" @change="savePublish({ tags: pub.tags })">
+        </label>
+        <div class="bar">
+          <label class="inline">
+            <span class="muted">{{ t("voiceover.publish.visibility") }}</span>
+            <select class="input" :value="view.publish.vis" @change="savePublish({ vis: ($event.target as HTMLSelectElement).value })">
+              <option v-for="k in ['private', 'unlisted', 'public', 'scheduled']" :key="k" :value="k">{{ t(`voiceover.publish.vis.${k}`) }}</option>
+            </select>
+          </label>
+          <input v-if="view.publish.vis === 'scheduled'" type="datetime-local" class="input when" :value="view.publish.sched"
+                 @change="savePublish({ sched: ($event.target as HTMLInputElement).value })">
+        </div>
+        <div class="bar">
+          <button v-if="view.publish.upload?.running" class="btn lg" @click="cancelPublish">{{ t("common.stop") }}</button>
+          <button v-else class="btn lg dark" :disabled="busy || !view.publish.connected || view.render.stale || !!view.publish.sent?.current" @click="publish">
+            {{ t("voiceover.publish.send") }}
+          </button>
+          <span v-if="view.publish.upload?.running" class="muted small">{{ t("voiceover.publish.sending", { pct: Math.round(view.publish.upload.progress * 100) }) }}</span>
+          <span v-else-if="view.render.stale" class="muted small">{{ t("voiceover.publish.stale") }}</span>
+          <span v-else-if="view.publish.sent?.current" class="muted small">{{ t("voiceover.publish.already") }}</span>
+          <span v-else class="muted small">{{ t("voiceover.publish.rule") }}</span>
+        </div>
+        <p v-if="view.publish.upload?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.publish.upload.error }) }}</p>
+        <p v-if="view.publish.upload?.warning" class="warn">{{ view.publish.upload.warning }}</p>
+      </section>
     </template>
   </div>
 </template>
@@ -237,6 +333,8 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13.5px; }
 .inline { display: inline-flex; align-items: center; gap: 8px; }
 .inline .input { width: 220px; }
+.input.when { width: 220px; }
+.block > .fld { flex: none; }
 .seq { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 4px; }
 .seq.stale { border-style: dashed; border-color: var(--dash); }
 .seq-head { display: flex; align-items: center; gap: 8px; }
@@ -252,6 +350,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .fld { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); flex: 1; min-width: 200px; }
 .fld.wide { flex: 2; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.bg-thumb { width: 27px; height: 48px; object-fit: cover; border-radius: 3px; border: 1px solid var(--line); }
 .result { display: flex; gap: 18px; align-items: flex-start; }
 .video { width: 225px; aspect-ratio: 9 / 16; background: #000; border-radius: 4px; flex: none; }
 .notes { display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.5; }

@@ -58,7 +58,7 @@ def get(sid: str) -> dict:
         data = json.loads(_path(sid).read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         raise KeyError(sid) from None
-    return {**data, "charter": clean_charter(data.get("charter"))}
+    return {**data, "charter": clean_charter(data.get("charter")), "no_shoot": bool(data.get("no_shoot"))}
 
 
 def _write(series: dict) -> dict:
@@ -74,15 +74,18 @@ def _name(value) -> str:
     return name
 
 
-def create(name: str, charter) -> dict:
+def create(name: str, charter, no_shoot: bool = False) -> dict:
+    """`no_shoot` : les épisodes se font sans tournage (voix de synthèse). Propre à haprod, hors de la charte
+    partagée avec RadioManager."""
     now = time.time()
-    return _write({"id": uuid.uuid4().hex[:10], "name": _name(name), "archived": False,
+    return _write({"id": uuid.uuid4().hex[:10], "name": _name(name), "archived": False, "no_shoot": bool(no_shoot),
                    "created_at": now, "updated_at": now, "charter": clean_charter(charter)})
 
 
-def update(sid: str, name: str, charter) -> dict:
+def update(sid: str, name: str, charter, no_shoot: bool = False) -> dict:
     series = get(sid)
-    return _write({**series, "name": _name(name), "charter": clean_charter(charter), "updated_at": time.time()})
+    return _write({**series, "name": _name(name), "charter": clean_charter(charter), "no_shoot": bool(no_shoot),
+                   "updated_at": time.time()})
 
 
 def archive(sid: str, archived: bool) -> dict:
@@ -120,4 +123,9 @@ def new_episode(sid: str, title: str, idea: str) -> dict:
     # la durée de la série remplace celle d'un projet ordinaire (10 à 20 min), qui contredirait la charte
     if series["charter"]["typical_duration"]:
         brief["dur"] = series["charter"]["typical_duration"]
-    return projects.create("idea", title, brief, series=copy)
+    project = projects.create("idea", title, brief, series=copy)
+    if series["no_shoot"]:
+        with projects.editing(project["id"]) as stored:
+            stored["no_shoot"] = True
+        project = projects.load(project["id"])
+    return project

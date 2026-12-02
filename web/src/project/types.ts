@@ -149,6 +149,8 @@ export interface PublishData {
 
 export interface Project {
   id: string; title: string; mode: "idea" | "video";
+  /** le projet se fait sans tournage (voix de synthèse) : ses étapes s'arrêtent à la préproduction */
+  no_shoot?: boolean;
   created_at: number; updated_at: number; opened_at: number;
   status: Record<string, StepState>;
   brief: Brief;
@@ -180,6 +182,8 @@ export interface ProjectSummary {
   size: number;
   /** le nom de la série dont le projet est un épisode */
   series?: string | null;
+  /** le projet se fait sans tournage (voix de synthèse) : ses étapes s'arrêtent à la préproduction */
+  no_shoot?: boolean;
 }
 
 /** Place occupée par un projet, par catégorie (GET /storage). */

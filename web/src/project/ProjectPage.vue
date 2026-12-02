@@ -4,7 +4,7 @@ import { computed, defineAsyncComponent, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { stepGroups } from "./nav";
-import { firstCur, stepById, STEPS } from "./steps";
+import { firstCur, stepById, stepsOf } from "./steps";
 import { act, open, store } from "./store";
 
 const SCREENS: Record<string, ReturnType<typeof defineAsyncComponent>> = {
@@ -49,9 +49,10 @@ watch([project, step, locale], ([p, s]) => {
   if (p && s) document.title = `${s.label} · ${p.title} · Daryl`;
 }, { immediate: true });
 
-const index = computed(() => (step.value ? STEPS.findIndex((s) => s.id === step.value!.id) : 0));
-const prev = computed(() => STEPS[index.value - 1]);
-const next = computed(() => STEPS[index.value + 1]);
+const steps = computed(() => stepsOf(project.value));
+const index = computed(() => (step.value ? steps.value.findIndex((s) => s.id === step.value!.id) : 0));
+const prev = computed(() => steps.value[index.value - 1]);
+const next = computed(() => steps.value[index.value + 1]);
 const state = computed(() => (project.value && step.value ? project.value.status[step.value.id] ?? "todo" : "todo"));
 const chip = computed(() => ({
   done: [t("project.state.done"), "var(--ink)", "#fff"], cur: [t("project.state.cur"), "var(--red-bg)", "var(--red-dark)"],
@@ -93,6 +94,8 @@ function toggleDone() {
         <button v-else class="btn" disabled style="color: var(--off-2)">{{ t("project.start") }}</button>
         <button v-if="next" class="btn dark" :disabled="blocked" :title="blocked ? t('project.needAngle') : ''"
           @click="router.push(`/p/${project.id}/${next.id}`)">{{ next.label }} →</button>
+        <!-- un projet sans tournage : après la préproduction, la voix de synthèse et le short -->
+        <button v-else-if="project.no_shoot" class="btn dark" @click="router.push(`/p/${project.id}/sans-tournage`)">{{ t("voiceover.nav") }} →</button>
       </div>
     </header>
     <div class="body">

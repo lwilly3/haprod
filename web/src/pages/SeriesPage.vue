@@ -14,7 +14,7 @@ import type { Project } from "../project/types";
 type Section = { title: string; hint: string };
 type Shot = { label: string; kind: string; framing: string };
 type Charter = { audience: string; tone: string; avoid: string; typical_duration: string; sections: Section[]; shots: Shot[] };
-type Series = { id: string; name: string; archived: boolean; charter: Charter; episodes: { id: string; title: string }[] };
+type Series = { id: string; name: string; archived: boolean; no_shoot: boolean; charter: Charter; episodes: { id: string; title: string }[] };
 
 const { t } = useI18n();
 const router = useRouter();
@@ -36,12 +36,13 @@ onMounted(() => {
 
 /** La fiche en cours de saisie : `id` vide pour une nouvelle série. */
 const empty = (): Charter => ({ audience: "", tone: "", avoid: "", typical_duration: "", sections: [], shots: [] });
-const form = reactive({ open: false, id: "", name: "", charter: empty() });
+const form = reactive({ open: false, id: "", name: "", no_shoot: false, charter: empty() });
 
 function edit(s?: Series) {
   form.open = true;
   form.id = s?.id ?? "";
   form.name = s?.name ?? "";
+  form.no_shoot = s?.no_shoot ?? false;
   form.charter = s ? JSON.parse(JSON.stringify(s.charter)) : empty();
   episode.id = "";
 }
@@ -56,7 +57,7 @@ async function save() {
   if (!form.name.trim()) return;
   busy.value = true;
   try {
-    const body = { name: form.name, charter: form.charter };
+    const body = { name: form.name, charter: form.charter, no_shoot: form.no_shoot };
     await (form.id ? putJson(`/api/series/${form.id}`, body) : post("/api/series", body));
     form.open = false;
     await load();
@@ -100,6 +101,7 @@ async function createEpisode() {
 }
 
 const summary = (s: Series) => [
+  s.no_shoot ? t("series.noShootTag") : "",
   s.charter.typical_duration,
   s.charter.sections.length ? t("series.sectionsCount", { n: s.charter.sections.length }, s.charter.sections.length) : "",
   t("series.episodesCount", { n: s.episodes.length }, s.episodes.length),
@@ -137,6 +139,11 @@ const summary = (s: Series) => [
       <div class="field">
         <label>{{ t("series.duration") }}</label>
         <input v-model="form.charter.typical_duration" class="input" maxlength="100" :placeholder="t('series.durationPlaceholder')">
+      </div>
+      <div class="field">
+        <label>{{ t("series.format") }}</label>
+        <label class="check"><input v-model="form.no_shoot" type="checkbox"><span>{{ t("series.noShoot") }}</span></label>
+        <span class="hint">{{ t("series.noShootHint") }}</span>
       </div>
 
       <div class="field">
@@ -228,6 +235,7 @@ const summary = (s: Series) => [
 <style scoped>
 .page { flex: 1; overflow: auto; padding: 32px 40px 56px; display: flex; flex-direction: column; gap: 18px; }
 .page > * { max-width: 860px; width: 100%; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 400; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.015em; }
 .h2 { font-size: 18px; font-weight: 600; }
