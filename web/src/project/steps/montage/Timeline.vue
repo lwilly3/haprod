@@ -745,7 +745,7 @@ let edgeRaf = 0;
 function edgeScroll() {
   edgeRaf = 0;
   const el = scroller.value, e = lastMove;
-  if (!el || !e || !(drag || ghostDrag || rangeDrag || scrub || shiftDrag)) return;
+  if (!el || !e || !(drag || ghostDrag || rangeDrag || lassoDrag || scrub || shiftDrag)) return;
   const left = el.getBoundingClientRect().left, right = left + el.clientWidth;
   const over = e.clientX < left + EDGE ? e.clientX - left - EDGE : e.clientX > right - EDGE ? e.clientX - right + EDGE : 0;
   if (!over) return;
@@ -790,6 +790,8 @@ function dragTo(e: PointerEvent) {
       return;
     }
     emit("edit", (tl) => { Object.assign(tl, clone(d.origin)); apply(tl, d, t); });
+  } else if (lassoDrag) {
+    lassoTo(e);
   } else if (rangeDrag) {
     const t = timeAt(e);
     const a = Math.min(rangeDrag.a, t), b = Math.max(rangeDrag.a, t);
@@ -829,18 +831,53 @@ function up() {
   }
   shiftDrag = null;
   rangeDrag = null;
+  lassoDrag = null;
+  lasso.value = null;
   scrub = null;
   lastMove = null;
   cancelAnimationFrame(edgeRaf);
   edgeRaf = 0;
 }
 
-/** Zone vide : clic = tête de lecture, glisser = plage. */
+// --- le lasso : Maj + glisser sur le fond trace un rectangle ; les éléments qu'il touche sont sélectionnés (ajoutés à
+// la sélection en cours). Pas ceux d'une piste verrouillée, ni les clips de l'A-roll (ils se sélectionnent un par un)
+const lasso = ref<{ a: number; b: number; y0: number; y1: number } | null>(null);
+let lassoDrag: { t0: number; y0: number; top: number; base: ItemRef[] } | null = null;
+/** Les éléments posés, avec leur place à l'écran : [début, fin] sur la timeline, [haut, bas] dans la zone. */
+function boxes(): { ref: ItemRef; a: number; b: number; top: number; bottom: number }[] {
+  const tp = tops.value, out: { ref: ItemRef; a: number; b: number; top: number; bottom: number }[] = [];
+  const add = (track: Track, id: string, a: number, b: number, top: number, h: number) => out.push({ ref: { track, id }, a, b, top, bottom: top + h });
+  for (const v of textsV.value) add("texts", v.it.id, v.a, v.b, tp.texts, rowH.texts);
+  for (const v of motionV.value) add("motion", v.it.id, v.a, v.b, tp.motion, rowH.motion);
+  for (const v of zoomsV.value) add("zooms", v.it.id, v.a, v.b, tp.zooms, rowH.zooms);
+  for (const v of brollV.value) add("broll", v.it.id, v.a, v.b, brollTop(v.it), BROLL_SUB - 2);
+  for (const v of musicV.value) add("audio", v.it.id, v.a, v.b, tp.music, rowH.music);
+  for (const v of sfxV.value) add("audio", v.it.id, v.a, v.b, tp.sfx + 2 + (sfxLanes.value.lane.get(v.it.id) ?? 0) * SFX_SUB, SFX_SUB - 2);
+  return out;
+}
+function lassoTo(e: PointerEvent) {
+  const d = lassoDrag!;
+  const t = timeAt(e), y = e.clientY - d.top;
+  const r = { a: Math.min(d.t0, t), b: Math.max(d.t0, t), y0: Math.min(d.y0, y), y1: Math.max(d.y0, y) };
+  lasso.value = r;
+  const hit = boxes().filter((k) => k.a < r.b && k.b > r.a && k.top < r.y1 && k.bottom > r.y0 && !isLocked(k.ref.track, k.ref.id)).map((k) => k.ref);
+  const next = [...d.base.filter((p) => !hit.some((h) => h.track === p.track && h.id === p.id)), ...hit];
+  picked.value = next;
+  sel.value = next.length === 1 ? { item: next[0] } : null;
+}
+
+/** Zone vide : clic = tête de lecture, glisser = plage ; Maj + glisser = lasso. */
 function downEmpty(e: PointerEvent) {
   if (e.button !== 0) return;
   const t = timeAt(e);
   if (props.tool === "blade") {
     emit("blade", "aroll", "", snap(t, [props.t]));
+    return;
+  }
+  if (e.shiftKey) {
+    const top = (e.currentTarget as HTMLElement).getBoundingClientRect().top;
+    lassoDrag = { t0: t, y0: e.clientY - top, top, base: [...picked.value] };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     return;
   }
   sel.value = null;
@@ -1078,6 +1115,7 @@ function motionState(id: string) {
         <canvas ref="soundCanvas" class="wave sounds" :style="{ top: `${tops.music}px`, left: `${scrollX}px`, width: `${viewW}px`, height: `${soundsH}px` }" />
 
         <!-- plage sélectionnée, tête de lecture -->
+        <div v-if="lasso" class="lasso" :style="{ left: `${x(lasso.a)}px`, width: `${x(lasso.b - lasso.a)}px`, top: `${lasso.y0}px`, height: `${lasso.y1 - lasso.y0}px` }" />
         <div v-if="range" class="range" :style="{ left: `${x(range[0])}px`, width: `${x(range[1] - range[0])}px`, top: `${RULER}px`, height: `${height - RULER}px` }" />
         <div v-if="range" class="range-bar" :style="{ left: `${x(range[0])}px`, width: `${x(range[1] - range[0])}px`, height: `${RULER}px` }" />
         <div class="head" :style="{ left: `${x(t)}px`, height: `${height}px` }"><i /></div>
@@ -1201,6 +1239,7 @@ function motionState(id: string) {
 .blade .edge { cursor: crosshair; }
 .clip .edge:hover, .item .edge:hover { background: rgba(229, 72, 77, .5); }
 
+.lasso { position: absolute; background: rgba(40, 110, 220, .10); border: 1px solid rgba(40, 110, 220, .7); pointer-events: none; z-index: 4; }
 .range { position: absolute; background: rgba(229, 72, 77, .08); border-left: 1px solid var(--red); border-right: 1px solid var(--red); pointer-events: none; z-index: 2; }
 .range-bar { position: absolute; top: 0; background: rgba(229, 72, 77, .25); pointer-events: none; z-index: 4; }
 .drop { position: absolute; width: 2px; margin-left: -1px; background: #3B82C4; pointer-events: none; z-index: 6; }
