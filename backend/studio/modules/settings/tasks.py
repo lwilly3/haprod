@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...core import agent
 from ...core.tasks import Task, TaskContext
-from . import analysis, service
+from . import analysis, pronunciation, service
 
 TRANSCRIPTS = 3
 # en dessous, c'est un Short ou un extrait : pas representatif du ton
@@ -155,5 +155,37 @@ def youtube_connect(ctx: TaskContext) -> None:
     ctx.state["channel"] = result["channel"]
 
 
+def scan_pronunciations(ctx: TaskContext) -> None:
+    """L'assistant repère les mots que la voix risque de mal dire ; seules les propositions vérifiées restent."""
+    text = ctx.payload["text"]
+    known = pronunciation.entries()
+    service.WORK_DIR.mkdir(parents=True, exist_ok=True)
+    ctx.set_status("thinking")
+    output = None
+    for event in agent.stream(pronunciation.scan_prompt(text, known), service.WORK_DIR,
+                               pronunciation.SCAN_SYSTEM.format(lang=service.language_name()), None,
+                               service.claude_model("light"), ctx.check_cancel, tools=pronunciation.SCAN_TOOLS,
+                               json_schema=pronunciation.SCAN_SCHEMA, allowed_tools=pronunciation.SCAN_WEB):
+        kind = event.get("type")
+        if kind == "assistant":
+            # ce qu'il cherche, pour que l'attente se comprenne
+            for block in event["message"]["content"]:
+                if block["type"] in ("tool_use", "server_tool_use") and block.get("name") in ("WebSearch", "WebFetch"):
+                    query = (block.get("input") or {}).get("query") or (block.get("input") or {}).get("url") or ""
+                    ctx.state["activity"] = f"cherche « {query[:80]} »" if query else "cherche sur le web"
+                    ctx.set_status("working")
+                    ctx.save(force=True)
+        if kind == "result":
+            if event.get("is_error"):
+                raise RuntimeError(event.get("result") or f"{agent.name()} a renvoyé une erreur")
+            output = event.get("structured_output")
+    if output is None:
+        raise RuntimeError(f"{agent.name()} n'a pas renvoyé de liste exploitable")
+    ctx.state["activity"] = None
+    ctx.state["result"] = {"assistant": agent.name(),
+                           "items": pronunciation.keep_proposals(output.get("words"), text, known)}
+
+
 TASKS = {service.ANALYSIS_KIND: Task(queue="settings", run=analyse),
+         pronunciation.SCAN_KIND: Task(queue="settings", run=scan_pronunciations),
          service.YOUTUBE_KIND: Task(queue="youtube_auth", run=youtube_connect)}

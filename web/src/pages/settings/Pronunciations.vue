@@ -6,10 +6,13 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, post, putJson } from "../../lib/api";
+import { usePolling } from "../../lib/composables";
 import { toast } from "../../lib/toast";
 
 type Entry = { written: string; spoken: string; note: string };
 type Spoken = { text: string; applied: string[] };
+type Proposal = { written: string; spoken: string; alternatives: string[]; ipa: string; why: string; source: string; sure: boolean };
+type Scan = { id: string; status: string; error: string | null; text: string; activity?: string | null; result: { assistant: string; items: Proposal[] } | null };
 
 const { t } = useI18n();
 const entries = ref<Entry[]>([]);
@@ -57,6 +60,39 @@ async function save() {
   }
 }
 
+/** Le repérage : l'assistant lit un texte et propose une écriture pour les mots que la voix dirait mal. */
+const scanText = ref("");
+const scan = ref<Scan | null>(null);
+const scanning = computed(() => !!scan.value && !["done", "error", "cancelled"].includes(scan.value.status));
+/** Les propositions pas encore traitées : ni ajoutées au lexique, ni écartées. */
+const dismissed = ref<string[]>([]);
+const proposals = computed(() => (scan.value?.status === "done" ? scan.value.result?.items ?? [] : []).filter((p) =>
+  !dismissed.value.includes(p.written) && !entries.value.some((e) => e.written.trim().toLowerCase() === p.written.toLowerCase())));
+
+usePolling(async () => {
+  const fresh = await api<Scan | null>("/api/settings/pronunciations/scan");
+  if (fresh?.id !== scan.value?.id) dismissed.value = [];
+  scan.value = fresh;
+  if (fresh && !scanText.value) scanText.value = fresh.text;
+  return scanning.value ? 1500 : 8000;
+});
+
+async function startScan() {
+  try {
+    dismissed.value = [];
+    scan.value = await post<Scan>("/api/settings/pronunciations/scan", { text: scanText.value });
+  } catch (e) {
+    toast((e as Error).message, true);
+  }
+}
+
+/** Accepter une proposition l'ajoute aux lignes : elle reste à enregistrer, et se corrige avant. */
+function accept(p: Proposal, spoken: string) {
+  entries.value.push({ written: p.written, spoken, note: [p.ipa && `[${p.ipa}]`, p.why].filter(Boolean).join(" ") });
+}
+
+const host = (url: string) => url.replace(/^https?:\/\/(www\.)?/, "").split("/")[0];
+
 /** L'essai : la phrase telle que la voix la recevrait, avec le lexique en cours de saisie. */
 const sample = ref("");
 const spoken = ref<Spoken | null>(null);
@@ -102,6 +138,39 @@ watch([sample, complete], () => {
     </div>
 
     <div class="field">
+      <label>{{ t("settings.pronunciation.scan") }}</label>
+      <span class="hint">{{ t("settings.pronunciation.scanHint") }}</span>
+      <textarea v-model="scanText" class="textarea" rows="4" :placeholder="t('settings.pronunciation.scanPlaceholder')" />
+      <div class="scan-row">
+        <button class="btn md dark" :disabled="scanning || !scanText.trim()" @click="startScan">
+          {{ scanning ? t("settings.pronunciation.scanning") : t("settings.pronunciation.scanStart") }}
+        </button>
+        <span v-if="scanning" class="muted small">{{ scan?.activity ?? t("settings.pronunciation.scanWait") }}</span>
+        <span v-else-if="scan?.status === 'error'" class="error">{{ scan.error }}</span>
+        <span v-else-if="scan?.status === 'done' && !scan.result?.items.length" class="muted small">{{ t("settings.pronunciation.scanNone") }}</span>
+        <span v-else-if="scan?.status === 'done' && !proposals.length" class="muted small">{{ t("settings.pronunciation.scanAllDone") }}</span>
+      </div>
+      <div v-for="p in proposals" :key="p.written" class="proposal">
+        <div class="p-head">
+          <span class="word">{{ p.written }}</span>
+          <span v-if="p.ipa" class="ipa">[{{ p.ipa }}]</span>
+          <span v-if="!p.sure" class="unsure">{{ t("settings.pronunciation.unsure") }}</span>
+          <span class="spacer" />
+          <button class="btn sm" @click="dismissed.push(p.written)">{{ t("common.dismiss") }}</button>
+        </div>
+        <span class="why muted">
+          {{ p.why }}
+          <a v-if="p.source" :href="p.source" target="_blank" rel="noopener">{{ host(p.source) }}</a>
+        </span>
+        <div class="choices">
+          <span class="muted small">{{ t("settings.pronunciation.choose") }}</span>
+          <button v-for="c in [p.spoken, ...p.alternatives]" :key="c" class="btn sm choice" @click="accept(p, c)">{{ c }}</button>
+        </div>
+      </div>
+      <span v-if="proposals.length" class="hint after">{{ t("settings.pronunciation.scanRule", { assistant: scan?.result?.assistant }) }}</span>
+    </div>
+
+    <div class="field">
       <label>{{ t("settings.pronunciation.try") }}</label>
       <span class="hint">{{ t("settings.pronunciation.tryHint") }}</span>
       <textarea v-model="sample" class="textarea" rows="2" :placeholder="t('settings.pronunciation.tryPlaceholder')" />
@@ -135,6 +204,19 @@ watch([sample, complete], () => {
 .result { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; background: var(--bg-soft); border: 1px dashed var(--dash); border-radius: 4px; }
 .result p { margin: 0; font-size: 14.5px; line-height: 1.5; }
 .result .hint { margin-top: 0; }
+.scan-row { display: flex; align-items: center; gap: 12px; }
+.small { font-size: 12.5px; }
+.proposal { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--bg-soft); border: 1px dashed var(--dash); border-radius: 4px; }
+.p-head { display: flex; align-items: center; gap: 8px; }
+.p-head .spacer { flex: 1; }
+.word { font-size: 14.5px; font-weight: 600; }
+.ipa { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+.choices { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.choice { font-weight: 600; color: var(--red-dark); }
+.why a { margin-left: 4px; }
+.unsure { font-size: 11.5px; padding: 1px 7px; border: 1px solid var(--dash); border-radius: 999px; color: var(--muted); }
+.why { font-size: 12.5px; line-height: 1.45; }
+.hint.after { margin-top: 0; }
 .submit { display: flex; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
 .btn.off { background: var(--toggle-off); border-color: var(--toggle-off); color: #fff; }
 </style>

@@ -62,6 +62,24 @@ def try_pronunciations(body: PronunciationTry):
         raise HTTPException(400, str(e)) from e
 
 
+class PronunciationScan(BaseModel):
+    text: str
+
+
+@router.get("/pronunciations/scan")
+def get_pronunciation_scan():
+    return pronunciation.scan_view()
+
+
+@router.post("/pronunciations/scan")
+def start_pronunciation_scan(body: PronunciationScan):
+    """L'assistant repère dans un texte les mots que la voix risque de mal dire."""
+    try:
+        return pronunciation.start_scan(body.text)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @router.get("/voices")
 def get_voices():
     return voices.voices()
