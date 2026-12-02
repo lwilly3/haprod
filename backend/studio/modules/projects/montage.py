@@ -157,6 +157,50 @@ def root(pid: str) -> Path:
     return service.project_dir(pid) / MONTAGE_DIR
 
 
+# --- Coller depuis un autre projet : ses médias sont recopiés dans celui-ci
+IMPORTED_DIR = "imported"
+
+
+def import_media(pid: str, origin: str, srcs: list[str], video: bool) -> dict:
+    """
+    Recopie dans le projet `pid` des médias du projet `origin` (ceux d'éléments copiés là-bas et collés ici) :
+    rend {"srcs": {src là-bas: src ici}, "video": src ici de la vidéo source de `origin` (si `video`), ou None}.
+    Les copies vont dans assets/imported/<origin>/ : comme tout média de assets/, le ménage du projet les retire
+    quand la timeline ne s'en sert plus. Un média introuvable est absent du résultat.
+    """
+    base, target = service.project_dir(origin), service.project_dir(pid)
+    folder = target / service.ASSETS_DIR / IMPORTED_DIR / origin
+
+    def bring(path: Path) -> str | None:
+        if not path.is_file():
+            return None
+        dest = folder / path.name
+        size = path.stat().st_size
+        if dest.is_file() and dest.stat().st_size != size:
+            # un autre fichier du même nom : le sien, distingué par son dossier d'origine
+            dest = folder / f"{hashlib.sha1(str(path).encode()).hexdigest()[:8]}-{path.name}"
+        if not dest.is_file():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            partial = dest.with_name(f".{dest.name}")
+            shutil.copy2(path, partial)
+            partial.replace(dest)
+        return dest.relative_to(target).as_posix()
+
+    out: dict = {"srcs": {}, "video": None}
+    for src in dict.fromkeys(srcs):
+        clean_src = str(src or "").replace("\\", "/").strip().lstrip("/")
+        if not clean_src or ".." in clean_src.split("/"):
+            continue
+        # un média de la bibliothèque déjà copié sous le même chemin dans les deux projets : rien à faire
+        if (found := bring(base / clean_src)):
+            out["srcs"][src] = found
+    if video:
+        source = _source(service.load(origin))
+        if source and source.get("path"):
+            out["video"] = bring(Path(source["path"]))
+    return out
+
+
 # --- Les pistes de l'éditeur : leur nom et leur verrou (montage/tracks.json). Un réglage de l'éditeur, pas du
 # montage : il n'entre ni dans la timeline, ni dans son historique, ni dans le rendu.
 TRACKS_FILE = "tracks.json"

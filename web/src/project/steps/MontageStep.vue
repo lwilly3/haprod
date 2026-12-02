@@ -154,7 +154,62 @@ function copyPicked(): boolean {
   if (c?.skipped) toast(tr("editing.multi.motionSkipped", c.skipped));
   if (!c?.items.length) return false;
   copied.value = c;
+  // gardé aussi par le navigateur, avec son projet : on colle dans un autre projet, ou après un rechargement
+  try {
+    localStorage.setItem(CLIPBOARD, JSON.stringify({ pid: project.value.id, copied: c }));
+  } catch { /* stockage plein ou refusé : le presse-papiers reste celui de cette page */ }
   toast(tr("editing.multi.copied", c.items.length));
+  return true;
+}
+const CLIPBOARD = "studio.montage.clipboard";
+/** Ce qui a été copié en dernier, ici ou dans un autre projet. */
+function clipboard(): { pid: string; copied: Copied } | null {
+  try {
+    const found = JSON.parse(localStorage.getItem(CLIPBOARD) ?? "null") as { pid: string; copied: Copied } | null;
+    if (found?.pid && found.copied?.items?.length) return found;
+  } catch { /* illisible : comme vide */ }
+  return copied.value ? { pid: project.value.id, copied: copied.value } : null;
+}
+/**
+ * Colle le presse-papiers à la tête de lecture. Venu d'un autre projet, ses médias sont d'abord recopiés dans
+ * celui-ci ; un clip de l'A-roll de l'autre projet devient un clip inséré qui lit sa vidéo source.
+ */
+async function pasteClipboard(): Promise<boolean> {
+  const clip = clipboard();
+  if (!clip) return false;
+  if (clip.pid === project.value.id) {
+    await paste(clip.copied, t.value);
+    return true;
+  }
+  const srcOf = (x: Copied["items"][number]) => (typeof x.data.src === "string" ? x.data.src : "");
+  const srcs = [...new Set(clip.copied.items.map(srcOf).filter(Boolean))];
+  const video = clip.copied.items.some((x) => x.track === "aroll" && !srcOf(x));
+  try {
+    const got = await post<{ srcs: Record<string, string>; video: string | null }>(
+      `/api/projects/${project.value.id}/montage/import`, { source: clip.pid, srcs, video });
+    const items = clip.copied.items.flatMap((x) => {
+      const data = { ...x.data };
+      // d'où vient un passage refait ne vaut que dans son projet : ici, c'est un clip inséré ordinaire
+      delete data.retime;
+      const src = srcOf(x);
+      if (src) {
+        if (!got.srcs[src]) return [];
+        data.src = got.srcs[src];
+      } else if (x.track === "aroll") {
+        if (!got.video) return [];
+        data.src = got.video;
+      }
+      return [{ ...x, data }];
+    });
+    const lost = clip.copied.items.length - items.length;
+    if (lost) toast(tr("editing.multi.importLost", lost), true);
+    if (!items.length) return true;
+    await M.loadAvailable();
+    await paste({ ...clip.copied, items }, t.value);
+    toast(tr("editing.multi.imported", items.length));
+  } catch (e) {
+    toast((e as Error).message, true);
+  }
   return true;
 }
 /** Colle `c` à l'instant `at` ; ce qui est collé devient la sélection. */
@@ -462,7 +517,7 @@ function onKey(e: KeyboardEvent) {
   if (ctrl && k === "z") { if (e.shiftKey) M.redo(); else M.undo(); }
   else if (ctrl && k === "c") handled = copyPicked();
   else if (ctrl && k === "x") { if (copyPicked()) removePicked(); else handled = false; }
-  else if (ctrl && k === "v") { if (copied.value) paste(copied.value, t.value); else handled = false; }
+  else if (ctrl && k === "v") { if (clipboard()) pasteClipboard(); else handled = false; }
   else if (ctrl && k === "d") duplicatePicked();
   else if (ctrl && k === "a") selectAll();
   else if (ctrl && e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) nudgeClip(e.key === "ArrowLeft" ? -1 : 1);

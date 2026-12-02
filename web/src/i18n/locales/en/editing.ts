@@ -43,7 +43,7 @@ export default {
     kit: "My design system (library)",
     custom: "Custom",
   },
-  keys: "Ctrl+scroll move playhead · Alt+scroll zoom · Shift+Z fit · Space play · J K L · ←→ frame · ↑↓ cuts · A/B select/blade · Ctrl+B cut · Del · M beat · I/O range · Ctrl+Z undo · Ctrl+Shift+Z redo · drag on empty space = range · Shift+click multi-select · Ctrl+C/X/V/D copy, cut, paste, duplicate · Del on a range removes it · drag a clip or Ctrl+Shift+←→ to reorder",
+  keys: "Ctrl+scroll move playhead · Alt+scroll zoom · Shift+Z fit · Space play · J K L · ←→ frame · ↑↓ cuts · A/B select/blade · Ctrl+B cut · Del · M beat · I/O range · Ctrl+Z undo · Ctrl+Shift+Z redo · drag on empty space = range · Shift+drag on empty space = lasso · Shift+click multi-select · Ctrl+C/X/V/D copy, cut, paste, duplicate · Del on a range removes it · drag a clip or Ctrl+Shift+←→ to reorder",
   tracks: {
     aroll: "Video",
     zooms: "Zoom",
@@ -75,6 +75,8 @@ export default {
     retry: "Retry",
   },
   multi: {
+    imported: "Pasted from another project: {n} item, its media copied here | Pasted from another project: {n} items, their media copied here",
+    importLost: "{n} item could not be pasted: its media is missing in the other project | {n} items could not be pasted: their media is missing in the other project",
     selected: "{n} item selected | {n} items selected",
     hint: "Drag one of them to move them all. Shift + click adds or removes one. Ctrl+C copy, Ctrl+X cut, Ctrl+V paste at the playhead.",
     clear: "Clear the selection",

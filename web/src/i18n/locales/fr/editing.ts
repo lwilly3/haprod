@@ -43,7 +43,7 @@ export default {
     kit: "Mon design system (bibliothèque)",
     custom: "Personnalisé",
   },
-  keys: "Ctrl+molette déplacer la tête · Alt+molette zoom · Maj+Z ajuster · Espace lecture · J K L · ←→ image · ↑↓ coupes · A/B sélection/lame · Ctrl+B couper · Suppr · M beat · I/O plage · Ctrl+Z annuler · Ctrl+Maj+Z rétablir · glisser sur une zone vide = plage · Maj+clic sélection multiple · Ctrl+C/X/V/D copier, couper, coller, dupliquer · Suppr sur une plage la retire · glisser un clip ou Ctrl+Maj+←→ le change de place",
+  keys: "Ctrl+molette déplacer la tête · Alt+molette zoom · Maj+Z ajuster · Espace lecture · J K L · ←→ image · ↑↓ coupes · A/B sélection/lame · Ctrl+B couper · Suppr · M beat · I/O plage · Ctrl+Z annuler · Ctrl+Maj+Z rétablir · glisser sur une zone vide = plage · Maj+glisser dans le vide = lasso · Maj+clic sélection multiple · Ctrl+C/X/V/D copier, couper, coller, dupliquer · Suppr sur une plage la retire · glisser un clip ou Ctrl+Maj+←→ le change de place",
   tracks: {
     aroll: "Vidéo",
     zooms: "Zoom",
@@ -75,6 +75,8 @@ export default {
     retry: "Réessayer",
   },
   multi: {
+    imported: "Collé depuis un autre projet : {n} élément, son média recopié ici | Collé depuis un autre projet : {n} éléments, leurs médias recopiés ici",
+    importLost: "{n} élément n’a pas pu être collé : son média est introuvable dans l’autre projet | {n} éléments n’ont pas pu être collés : leur média est introuvable dans l’autre projet",
     selected: "{n} élément sélectionné | {n} éléments sélectionnés",
     hint: "Glisse l’un d’eux pour les déplacer tous. Maj + clic en ajoute ou en retire un. Ctrl+C copier, Ctrl+X couper, Ctrl+V coller à la tête de lecture.",
     clear: "Vider la sélection",

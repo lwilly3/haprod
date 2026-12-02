@@ -1780,6 +1780,24 @@ def duck_montage(pid: str, req: MontageDuckRequest):
     return _montage_view(pid)
 
 
+class MontageImportRequest(BaseModel):
+    # le projet d'où viennent les éléments collés, les médias qu'ils lisent, et s'il faut aussi sa vidéo source
+    # (des clips de son A-roll)
+    source: str
+    srcs: list[str] = []
+    video: bool = False
+
+
+@router.post("/{pid}/montage/import")
+def import_montage_media(pid: str, req: MontageImportRequest):
+    """Recopie dans ce projet les médias d'éléments copiés dans un autre projet, avant de les coller."""
+    _check(pid)
+    _check(req.source)
+    if req.source == pid:
+        raise HTTPException(400, "c'est le même projet")
+    return montage.import_media(pid, req.source, req.srcs, req.video)
+
+
 class MontageRetimeRequest(BaseModel):
     # le clip de l'A-roll à ralentir ou accélérer, et sa vitesse (1 : il redevient le passage d'origine)
     id: str
