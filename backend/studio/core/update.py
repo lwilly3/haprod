@@ -216,7 +216,9 @@ def start_from_app() -> None:
     if os.name == "nt":
         # `start` : une fenêtre à elle, où l'on suit la mise à jour ; son parent (cmd) a déjà fini quand le studio
         # s'arrête, elle n'est donc pas emportée avec lui
-        subprocess.Popen(["cmd", "/c", "start", "Studio", *args, "--pause"], cwd=BACKEND_DIR, creationflags=NO_WINDOW,
+        # (le titre entre guillemets : sans eux, `start` prendrait le premier mot pour le programme)
+        command = 'start "Studio" ' + subprocess.list2cmdline([*args, "--pause"])
+        subprocess.Popen(command, shell=True, cwd=BACKEND_DIR, creationflags=NO_WINDOW,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         LOG_DIR.mkdir(parents=True, exist_ok=True)
