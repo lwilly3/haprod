@@ -181,7 +181,26 @@ def name_from_idea(idea: str) -> str:
     return (first[:1].upper() + first[1:]) or "Nouveau projet"
 
 
-def write_brief(pid: str, brief: dict) -> None:
+def series_brief(series: dict) -> str:
+    """La charte de la série, telle que Claude la lit dans brief.md : la copie gardée par l'épisode."""
+    charter = series["charter"]
+    parts = [f"## Série : {series['name']}\n\nCet épisode fait partie d'une série. Sa charte s'applique à tout "
+             "ce que tu proposes et écris pour lui : elle passe avant le profil général de la chaîne.\n"]
+    for key, label in (("audience", "Public"), ("tone", "Ton"), ("avoid", "À éviter"), ("typical_duration", "Durée type")):
+        if charter.get(key):
+            parts.append(f"### {label}\n\n{charter[key]}\n")
+    if charter.get("sections"):
+        rows = [f"{i}. **{s['title']}**" + (f" : {s['hint']}" if s["hint"] else "")
+                for i, s in enumerate(charter["sections"], 1)]
+        parts.append("### Structure de l'épisode\n\nLe script suit ces sections, dans cet ordre :\n\n" + "\n".join(rows) + "\n")
+    if charter.get("shots"):
+        rows = ["- " + s["label"] + (f" ({', '.join(x for x in (s['kind'], s['framing']) if x)})" if s["kind"] or s["framing"] else "")
+                for s in charter["shots"]]
+        parts.append("### Plans habituels de la série\n\n" + "\n".join(rows) + "\n")
+    return "\n".join(parts)
+
+
+def write_brief(pid: str, brief: dict, series: dict | None = None) -> None:
     """brief.md : ce que Claude lit pour chercher des angles et écrire le script."""
     parts = [f"# Brief\n\n{brief.get('idea', '').strip()}\n"]
     if brief.get("dir", "").strip():
@@ -192,6 +211,8 @@ def write_brief(pid: str, brief: dict) -> None:
         parts.append(f"## Notes\n\n{brief['notes'].strip()}\n")
     if brief.get("links"):
         parts.append("## Liens fournis\n\n" + "\n".join(f"- {link}" for link in brief["links"]) + "\n")
+    if series:
+        parts.append(series_brief(series))
     (project_dir(pid) / SCRIPT_DIR / BRIEF_FILE).write_text("\n".join(parts), encoding="utf-8")
 
 
@@ -220,7 +241,8 @@ def copy_skills(pid: str) -> None:
             shutil.copytree(source, target)
 
 
-def create(mode: str, title: str, brief: dict, pid: str | None = None) -> dict:
+def create(mode: str, title: str, brief: dict, pid: str | None = None, series: dict | None = None) -> dict:
+    """`series` : {id, name, charter}, la copie de la série dont le projet est un épisode."""
     pid = pid or uuid.uuid4().hex[:10]
     directory = project_dir(pid)
     for sub in (SCRIPT_DIR, RUSHES_DIR, TRANSCRIPTS_DIR, DERUSH_DIR, SOURCE_DIR, RESOURCES_DIR, ASSETS_DIR):
@@ -244,8 +266,15 @@ def create(mode: str, title: str, brief: dict, pid: str | None = None) -> dict:
         "assets": empty_assets(),
         "jobs": {}, "copies": [],
     }
+    if series:
+        project["series"] = series
     _write(project)
-    write_brief(pid, brief)
+    write_brief(pid, brief, series)
+    sections = (series or {}).get("charter", {}).get("sections") or []
+    script_md = directory / SCRIPT_DIR / SCRIPT_FILE
+    if sections and not script_md.exists():
+        # la structure de la série, en titres : le script se remplit dessous
+        script_md.write_text("\n\n".join(f"## {s['title']}" for s in sections) + "\n", encoding="utf-8")
     write_documentation(pid, project["research"])
     if not (directory / SCRIPT_DIR / NOTES_FILE).exists():
         (directory / SCRIPT_DIR / NOTES_FILE).write_text("", encoding="utf-8")
@@ -344,7 +373,7 @@ def patch(pid: str, changes: dict) -> dict:
             else:
                 project[key] = value
         if "brief" in changes:
-            write_brief(pid, project["brief"])
+            write_brief(pid, project["brief"], project.get("series"))
         if "research" in changes:
             write_documentation(pid, project["research"])
     return project

@@ -51,6 +51,7 @@ function go(p: ProjectSummary) {
         <div v-else class="thumb hatch" />
         <div class="info">
           <span class="title">{{ resume.title }}</span>
+          <span v-if="resume.series" class="serie">{{ resume.series }}</span>
           <span v-if="card(resume).idea" class="idea">{{ card(resume).idea }}</span>
           <div class="bars wide"><div v-for="(c, i) in card(resume).bars" :key="i" :style="{ background: c }" /></div>
           <div class="cta-row">
@@ -67,7 +68,7 @@ function go(p: ProjectSummary) {
         <div v-for="p in others" :key="p.id" class="card" @click="go(p)">
           <img v-if="cover(p)" class="thumb" :src="cover(p)!" alt="" loading="lazy">
           <div v-else class="thumb hatch" />
-          <div class="names"><span class="t">{{ p.title }}</span><span class="s">{{ card(p).stage }}</span></div>
+          <div class="names"><span class="t">{{ p.title }}</span><span class="s">{{ [p.series, card(p).stage].filter(Boolean).join(" · ") }}</span></div>
           <div class="bars"><div v-for="(c, i) in card(p).bars" :key="i" :style="{ background: c }" /></div>
           <div class="foot"><span>{{ card(p).done }}</span><span class="right"><span>{{ card(p).size }}</span><span>{{ card(p).date }}</span></span></div>
         </div>
@@ -91,6 +92,7 @@ section { display: flex; flex-direction: column; gap: 10px; }
 .thumb { aspect-ratio: 16 / 9; width: 100%; object-fit: cover; display: block; }
 .info { display: flex; flex-direction: column; gap: 12px; justify-content: center; min-width: 0; }
 .title { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+.serie { font-family: var(--mono); font-size: 12px; color: var(--faint); margin-top: -8px; }
 .idea { font-size: 14px; color: var(--muted); line-height: 1.5; text-wrap: pretty; }
 .bars { display: flex; gap: 2px; }
 .bars.wide { max-width: 420px; }

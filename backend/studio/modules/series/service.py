@@ -1,0 +1,123 @@
+"""
+Les séries : une recette réutilisable dont chaque épisode est un projet.
+
+  data/series/<id>.json : {id, name, archived, created_at, updated_at, charter}
+
+La charte a un tronc commun avec le module de préproduction de RadioManager : ses six champs portent les
+mêmes noms que dans son API (`audience`, `tone`, `avoid`, `typical_duration`, `sections`, `shots`), pour
+qu'un épisode préparé là-bas arrive ici avec sa charte. Ce que haprod ajoutera (voix, modèles,
+publication) viendra à côté, sans renommer ces champs.
+
+« Nouvel épisode » crée un projet qui garde une copie de la charte (project["series"]) : modifier la
+série ensuite ne touche que les épisodes suivants.
+"""
+import json
+import re
+import time
+import uuid
+from pathlib import Path
+
+from ...config import DATA_DIR
+from ..projects import service as projects
+
+SERIES_DIR = DATA_DIR / "series"
+_ID = re.compile(r"^[0-9a-f]{10}$")
+TEXTS = ("audience", "tone", "avoid", "typical_duration")
+MAX_ROWS = 40
+
+
+def _text(value, limit: int = 4000) -> str:
+    return str(value or "").strip()[:limit]
+
+
+def clean_charter(raw) -> dict:
+    """La charte, réduite à son tronc commun. Accepte aussi `typicalDuration`, l'écriture de l'interface
+    de RadioManager."""
+    raw = raw if isinstance(raw, dict) else {}
+    charter = {key: _text(raw.get(key)) for key in TEXTS}
+    charter["typical_duration"] = charter["typical_duration"] or _text(raw.get("typicalDuration"))
+    sections, shots = [], []
+    for row in (raw.get("sections") or [])[:MAX_ROWS]:
+        if isinstance(row, dict) and _text(row.get("title")):
+            sections.append({"title": _text(row.get("title"), 200), "hint": _text(row.get("hint"), 1000)})
+    for row in (raw.get("shots") or [])[:MAX_ROWS]:
+        if isinstance(row, dict) and _text(row.get("label")):
+            shots.append({"label": _text(row.get("label"), 200), "kind": _text(row.get("kind"), 100),
+                          "framing": _text(row.get("framing"), 200)})
+    return {**charter, "sections": sections, "shots": shots}
+
+
+def _path(sid: str) -> Path:
+    if not _ID.match(sid):
+        raise KeyError(sid)
+    return SERIES_DIR / f"{sid}.json"
+
+
+def get(sid: str) -> dict:
+    try:
+        data = json.loads(_path(sid).read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        raise KeyError(sid) from None
+    return {**data, "charter": clean_charter(data.get("charter"))}
+
+
+def _write(series: dict) -> dict:
+    SERIES_DIR.mkdir(parents=True, exist_ok=True)
+    _path(series["id"]).write_text(json.dumps(series, ensure_ascii=False, indent=2), encoding="utf-8")
+    return series
+
+
+def _name(value) -> str:
+    name = " ".join(str(value or "").split())[:120]
+    if not name:
+        raise ValueError("la série a besoin d'un nom")
+    return name
+
+
+def create(name: str, charter) -> dict:
+    now = time.time()
+    return _write({"id": uuid.uuid4().hex[:10], "name": _name(name), "archived": False,
+                   "created_at": now, "updated_at": now, "charter": clean_charter(charter)})
+
+
+def update(sid: str, name: str, charter) -> dict:
+    series = get(sid)
+    return _write({**series, "name": _name(name), "charter": clean_charter(charter), "updated_at": time.time()})
+
+
+def archive(sid: str, archived: bool) -> dict:
+    return _write({**get(sid), "archived": bool(archived), "updated_at": time.time()})
+
+
+def all_series() -> list[dict]:
+    """Toutes les séries, avec leurs épisodes (les projets qui en sont issus), les plus récentes d'abord."""
+    if not SERIES_DIR.is_dir():
+        return []
+    episodes: dict[str, list[dict]] = {}
+    for project in projects.list_projects():
+        sid = (project.get("series") or {}).get("id")
+        if sid:
+            episodes.setdefault(sid, []).append({"id": project["id"], "title": project["title"]})
+    found = []
+    for path in SERIES_DIR.glob("*.json"):
+        try:
+            series = get(path.stem)
+        except KeyError:
+            continue
+        found.append({**series, "episodes": episodes.get(series["id"], [])})
+    return sorted(found, key=lambda s: s["updated_at"], reverse=True)
+
+
+def new_episode(sid: str, title: str, idea: str) -> dict:
+    """Un projet prérempli par la série : sa charte copiée dans le brief, sa structure dans le script."""
+    series = get(sid)
+    if series["archived"]:
+        raise ValueError("cette série est archivée")
+    if not idea.strip():
+        raise ValueError("le sujet de l'épisode est nécessaire")
+    copy = {"id": series["id"], "name": series["name"], "charter": series["charter"]}
+    brief = {"idea": idea.strip()}
+    # la durée de la série remplace celle d'un projet ordinaire (10 à 20 min), qui contredirait la charte
+    if series["charter"]["typical_duration"]:
+        brief["dur"] = series["charter"]["typical_duration"]
+    return projects.create("idea", title, brief, series=copy)

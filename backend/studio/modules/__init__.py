@@ -7,4 +7,4 @@ Les modules du studio. Chacun est un sous-package avec :
 
 Ajouter un module = creer le dossier et l'ajouter a cette liste.
 """
-MODULES = ("transcript", "youtube", "animations", "shorts", "projects", "settings")
+MODULES = ("transcript", "youtube", "animations", "shorts", "projects", "series", "settings")

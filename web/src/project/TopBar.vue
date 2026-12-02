@@ -122,6 +122,7 @@ async function quitApp() {
 const globalNav = computed(() => [
   { label: t("nav.home"), to: "/", on: route.name === "home" },
   { label: t("nav.newProjectBtn"), to: "/nouveau", on: route.name === "new" },
+  { label: t("nav.series"), to: "/series", on: route.name === "series" },
   { label: t("nav.library"), to: "/bibliotheque", on: route.name === "library" },
 ]);
 

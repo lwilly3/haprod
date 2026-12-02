@@ -178,6 +178,8 @@ export interface ProjectSummary {
   thumb: string | null;
   /** octets occupés par le dossier du projet */
   size: number;
+  /** le nom de la série dont le projet est un épisode */
+  series?: string | null;
 }
 
 /** Place occupée par un projet, par catégorie (GET /storage). */

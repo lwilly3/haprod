@@ -267,7 +267,7 @@ def list_projects():
     out = []
     for p in service.list_projects():
         out.append({k: p.get(k) for k in ("id", "title", "mode", "status", "brief", "created_at", "updated_at",
-                                          "opened_at")} | {"angle": (p["angles"][p["angle_sel"]]["t"]
+                                          "opened_at")} | {"series": (p.get("series") or {}).get("name")} | {"angle": (p["angles"][p["angle_sel"]]["t"]
                                                                      if p.get("angle_sel") is not None and p["angles"] else None),
                                                        "thumb": _cover(p),
                                                        "size": sum(service.storage(p["id"]).values())})
