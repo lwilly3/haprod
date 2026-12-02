@@ -26,7 +26,17 @@ MAX_PICKS = 4
 SYSTEM = """You choose background music for a short vertical video (under a minute) told by a single narrator.
 The music sits low under the voice: it must carry the mood without drawing attention (no vocals, no busy lead).
 You cannot hear the tracks: judge from names, tags and descriptions, and say so plainly rather than pretend.
+The author may describe what they want loosely, in their own words and language, without the right musical
+term ("something that sounds like a village at night"): translate that intent, together with the content of the
+narration, into the search words a music catalogue would understand.
 Write every "why" in {lang}, one short sentence."""
+
+MORE_SCHEMA = {
+    "type": "object", "required": ["queries"], "additionalProperties": False,
+    "properties": {"queries": {"type": "array", "minItems": 1, "maxItems": 5, "items": {"type": "string"}}},
+}
+# en dessous de tant de pistes trouvées, l'assistant donne d'autres mots, une fois
+ENOUGH = 4
 
 FIRST_SCHEMA = {
     "type": "object", "required": ["library", "queries"], "additionalProperties": False,
@@ -55,7 +65,8 @@ def view(pid: str) -> dict | None:
     if not job:
         return None
     return {"status": job.status, "running": not job.finished, "error": job.error, "wish": job.payload.get("wish", ""),
-            "activity": job.state.get("activity"), "proposals": job.state.get("proposals")}
+            "activity": job.state.get("activity"), "proposals": job.state.get("proposals"),
+            "queries": job.state.get("queries") or []}
 
 
 def start(pid: str, wish: str) -> None:
@@ -119,15 +130,31 @@ def run(ctx: TaskContext) -> None:
                  for p in first["library"] if p["rel"] in by_rel]
 
     found: dict[str, dict] = {}
-    # un seul mot par recherche, même si l'assistant en a écrit plusieurs
-    queries = list(dict.fromkeys(w.lower() for q in first["queries"] for w in q.split() if len(w) > 2))[:MAX_QUERIES]
-    for i, query in enumerate(queries):
-        _step(ctx, f"cherche « {query[:60]} »", 0.3 + 0.4 * i / max(len(queries), 1))
-        try:
-            for item in free_audio.search("musique", query)["items"][:PER_QUERY]:
-                found.setdefault(item["id"], item)
-        except ValueError as e:  # une recherche qui échoue (quota, réseau) ne perd pas les autres
-            ctx.state["warning"] = str(e)
+    tried: list[str] = []
+
+    def search(words: list[str], start: float) -> None:
+        for i, query in enumerate(words):
+            _step(ctx, f"cherche « {query[:60]} »", start + 0.2 * i / max(len(words), 1))
+            tried.append(query)
+            try:
+                for item in free_audio.search("musique", query)["items"][:PER_QUERY]:
+                    found.setdefault(item["id"], item)
+            except ValueError as e:  # une recherche qui échoue (quota, réseau) ne perd pas les autres
+                ctx.state["warning"] = str(e)
+
+    def words_of(raw: list[str]) -> list[str]:
+        # un seul mot par recherche, même si l'assistant en a écrit plusieurs
+        return [w for w in dict.fromkeys(w.lower() for q in raw for w in q.split() if len(w) > 2) if w not in tried]
+
+    search(words_of(first["queries"])[:MAX_QUERIES], 0.3)
+    if len(found) < ENOUGH:
+        # trop peu de pistes : d'autres mots, plus courants, pour la même intention
+        _step(ctx, "cherche d'autres mots", 0.5)
+        more = _ask(ctx, context + f"These one-word searches returned too few tracks: {', '.join(tried)}.\n"
+                    "\"queries\": up to 5 OTHER single English words for the same intent, more common ones "
+                    "(broader moods, genres or instruments).", MORE_SCHEMA)
+        search(words_of(more["queries"])[:MAX_QUERIES], 0.55)
+    ctx.state["queries"] = tried
     if found:
         _step(ctx, "choisit parmi les pistes trouvées", 0.75)
         catalogue = json.dumps([{"id": x["id"], "title": x["title"], "creator": x["creator"], "tags": x["tags"],
@@ -137,10 +164,15 @@ def run(ctx: TaskContext) -> None:
                       "tracks at least as long as a short (30 s or more). None if nothing fits.", PICK_SCHEMA)
         for p in picked["picks"]:
             item = found.get(p["id"])
-            if item and not any(x.get("id") == item["id"] for x in proposals):
+            # une piste déjà téléchargée dans la bibliothèque n'est pas proposée deux fois
+            owned = library.find_credit("musique", item["url"]) if item else None
+            if owned and owned in by_rel:
+                if not any(x.get("rel") == owned for x in proposals):
+                    proposals.append({"source": "library", "rel": owned, "title": by_rel[owned]["name"],
+                                      "duration": by_rel[owned]["duration"], "why": p["why"].strip()})
+            elif item and not any(x.get("id") == item["id"] for x in proposals):
                 proposals.append({"source": "free", "id": item["id"], "title": item["title"], "creator": item["creator"],
                                   "license": item["license"], "preview": item["preview"], "duration": item["duration"],
                                   "why": p["why"].strip()})
     ctx.state["proposals"] = proposals
-    ctx.state["queries"] = queries
     ctx.state["activity"] = None

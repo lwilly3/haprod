@@ -26,7 +26,7 @@ interface View {
   publish: Publish;
   settings: { voice: string | null; title: string; kicker: string; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null };
   speech: { installed: boolean; model: string | null; voices: { id: string; nom: string; prepared: boolean }[] };
-  music_suggest: { status: string; running: boolean; error: string | null; wish: string; activity: string | null; proposals: Proposal[] | null } | null;
+  music_suggest: { status: string; running: boolean; error: string | null; wish: string; activity: string | null; proposals: Proposal[] | null; queries: string[] } | null;
   library_music: { rel: string; name: string; duration: number | null }[];
   no_shoot: boolean; sequences: Sequence[]; seconds: number; voice_job: Job | null; render_job: Job | null; render: Render | null;
 }
@@ -143,6 +143,12 @@ async function takeFree(track: FreeTrack) {
 /** L'assistant propose : il lit le script (et le souhait écrit ici), choisit dans la bibliothèque et cherche en ligne. */
 const wish = ref("");
 const suggest = () => act(() => post<View>(`${base.value}/music/suggest`, { wish: wish.value }));
+/** La recherche à la main n'a rien donné : sa description passe à l'assistant, qui trouve les mots-clés. */
+function askFromSearch() {
+  wish.value = free.value.q;
+  free.value.items = null;
+  return suggest();
+}
 const cancelSuggest = () => act(() => post<View>(`${base.value}/music/suggest/cancel`));
 const libraryUrl = (rel: string) => `/api/projects/library/file/${rel.split("/").map(encodeURIComponent).join("/")}`;
 const proposalKey = (p: Proposal) => `idea:${p.rel ?? p.id}`;
@@ -302,6 +308,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           <p v-if="view.music_suggest?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.music_suggest.error }) }}</p>
           <div v-if="view.music_suggest?.proposals && !view.music_suggest.running" class="free">
             <p class="muted small">{{ view.music_suggest.proposals.length ? t("voiceover.musicIdeaRule") : t("voiceover.musicIdeaNone") }}</p>
+            <p v-if="view.music_suggest.queries.length" class="muted small">{{ t("voiceover.musicIdeaWords", { words: view.music_suggest.queries.join(", ") }) }}</p>
             <div v-for="p in view.music_suggest.proposals" :key="proposalKey(p)" class="idea">
               <div class="free-row">
                 <button class="btn sm" @click="play(proposalKey(p), p.source === 'library' ? libraryUrl(p.rel!) : p.preview!)">{{ playing === proposalKey(p) ? "■" : "▶" }}</button>
@@ -319,7 +326,10 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
             <button class="btn sm" :disabled="free.busy || !free.q.trim()" @click="searchFree">{{ free.busy ? t("voiceover.musicFreeSearching") : t("voiceover.musicFreeSearch") }}</button>
           </div>
           <div v-if="free.items" class="free">
-            <p v-if="!free.items.length" class="muted small">{{ t("voiceover.musicFreeNone") }}</p>
+            <p v-if="!free.items.length" class="muted small">
+              {{ t("voiceover.musicFreeNone") }}
+              <button class="btn sm" :disabled="view.music_suggest?.running" @click="askFromSearch">{{ t("voiceover.musicFreeAsk") }}</button>
+            </p>
             <div v-for="x in free.items" :key="x.id" class="free-row">
               <button class="btn sm" @click="play(`free:${x.id}`, x.preview)">{{ playing === `free:${x.id}` ? "■" : "▶" }}</button>
               <span class="free-name">{{ x.title }} <span class="muted">· {{ x.creator }} · {{ x.license }}{{ x.duration ? ` · ${fmtDuration(x.duration)}` : "" }}</span></span>
