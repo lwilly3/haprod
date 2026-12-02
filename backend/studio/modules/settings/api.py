@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from ...core import agent, claude, codex, jobs, system, update, youtube_api
-from . import pronunciation, service, voices
+from . import pronunciation, service, speech, voices
 
 router = APIRouter()
 
@@ -78,6 +78,59 @@ def start_pronunciation_scan(body: PronunciationScan):
         return pronunciation.start_scan(body.text)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+
+class Speech(BaseModel):
+    text: str
+    voice: str | None = None
+    # le lexique en cours de saisie, pour écouter une prononciation avant de l'enregistrer
+    entries: list[dict] | None = None
+
+
+@router.get("/speech")
+def get_speech():
+    return speech.status()
+
+
+@router.post("/speech")
+def start_speech(body: Speech):
+    """Fait dire un texte par une voix du studio : l'écoute arrive par le job rendu."""
+    try:
+        return speech.start(body.text, body.voice, body.entries)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.get("/speech/{job_id}")
+def get_speech_job(job_id: str):
+    found = speech.view(jobs.get(job_id))
+    if not found:
+        raise HTTPException(404, "écoute inconnue")
+    return found
+
+
+@router.get("/speech/{job_id}/audio")
+def speech_audio(job_id: str):
+    try:
+        path = speech.audio_file(job_id)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    if not path.is_file():
+        raise HTTPException(404, "écoute inconnue")
+    return FileResponse(path, media_type="audio/wav")
+
+
+class DefaultVoice(BaseModel):
+    id: str
+
+
+@router.put("/voices/default")
+def put_default_voice(body: DefaultVoice):
+    try:
+        voices.set_default(body.id)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    return speech.status()
 
 
 @router.get("/voices")

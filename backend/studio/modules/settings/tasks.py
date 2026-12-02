@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...core import agent
 from ...core.tasks import Task, TaskContext
-from . import analysis, pronunciation, service
+from . import analysis, pronunciation, service, speech
 
 TRANSCRIPTS = 3
 # en dessous, c'est un Short ou un extrait : pas representatif du ton
@@ -186,6 +186,26 @@ def scan_pronunciations(ctx: TaskContext) -> None:
                            "items": pronunciation.keep_proposals(output.get("words"), text, known)}
 
 
+def speak(ctx: TaskContext) -> None:
+    """Une écoute demandée depuis l'interface : le texte dit par une voix du studio."""
+    p = ctx.payload
+    ctx.state["activity"] = "prépare la voix"
+    ctx.set_status("working")
+    ctx.save(force=True)
+
+    def on_piece(index: int, total: int) -> None:
+        ctx.progress = index / total
+        ctx.state["activity"] = "dit le texte" if total == 1 else f"dit le texte ({index + 1} sur {total})"
+        ctx.save(force=True)
+
+    result = speech.synthesize(p["text"], p["voice"], speech.audio_file(ctx.job.id), p.get("entries"),
+                               on_piece, ctx.check_cancel)
+    ctx.state["activity"] = None
+    ctx.state["result"] = result
+
+
 TASKS = {service.ANALYSIS_KIND: Task(queue="settings", run=analyse),
          pronunciation.SCAN_KIND: Task(queue="settings", run=scan_pronunciations),
+         # sa propre file : une écoute n'attend pas l'assistant, et le modèle ne dit qu'un texte à la fois
+         speech.KIND: Task(queue="speech", run=speak),
          service.YOUTUBE_KIND: Task(queue="youtube_auth", run=youtube_connect)}

@@ -3,10 +3,11 @@
  * Le lexique de prononciation : pour un mot que la voix de synthèse dit mal, l'écriture à lui donner.
  * L'écran garde le mot tel qu'il s'écrit ; seul le texte envoyé à la voix change (settings/pronunciation.py).
  */
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, post, putJson } from "../../lib/api";
 import { usePolling } from "../../lib/composables";
+import { say, speaking, speechActivity, stopSpeech, type SpeechStatus } from "../../lib/speech";
 import { toast } from "../../lib/toast";
 
 type Entry = { written: string; spoken: string; note: string };
@@ -37,7 +38,27 @@ function receive(list: Entry[]) {
   saved.value = JSON.stringify(list);
 }
 
+/** L'écoute : possible dès que le moteur est installé et qu'une voix est là. */
+const speech = ref<SpeechStatus | null>(null);
+const voice = ref<string | null>(null);
+const canListen = computed(() => !!speech.value?.installed && !!speech.value.model && !!voice.value);
+onUnmounted(stopSpeech);
+
+async function chooseVoice() {
+  try {
+    speech.value = await putJson<SpeechStatus>("/api/settings/voices/default", { id: voice.value });
+  } catch (e) {
+    toast((e as Error).message, true);
+  }
+}
+
 onMounted(async () => {
+  try {
+    speech.value = await api<SpeechStatus>("/api/settings/speech");
+    voice.value = speech.value.default;
+  } catch {
+    speech.value = null;
+  }
   try {
     receive(await api<Entry[]>("/api/settings/pronunciations"));
   } catch (e) {
@@ -91,6 +112,18 @@ function accept(p: Proposal, spoken: string) {
   entries.value.push({ written: p.written, spoken, note: [p.ipa && `[${p.ipa}]`, p.why].filter(Boolean).join(" ") });
 }
 
+/** La phrase du texte analysé où se trouve le mot : une écriture s'écoute mieux dans sa phrase que seule. */
+function sentenceOf(word: string) {
+  const lower = word.toLowerCase();
+  return scanText.value.split(/(?<=[.!?…])\s+|\n+/).find((part) => part.toLowerCase().includes(lower))?.trim() ?? word;
+}
+
+/** Écouter une écriture proposée, sans l'ajouter : elle remplace le mot le temps de l'écoute. */
+function hear(p: Proposal, candidate: string) {
+  const others = complete.value.filter((e) => e.written.trim().toLowerCase() !== p.written.toLowerCase());
+  say(`${p.written}→${candidate}`, sentenceOf(p.written), { voice: voice.value, entries: [...others, { written: p.written, spoken: candidate }] });
+}
+
 const host = (url: string) => url.replace(/^https?:\/\/(www\.)?/, "").split("/")[0];
 
 /** L'essai : la phrase telle que la voix la recevrait, avec le lexique en cours de saisie. */
@@ -125,10 +158,15 @@ watch([sample, complete], () => {
         <span class="eyebrow">{{ t("settings.pronunciation.spoken") }}</span>
         <span class="eyebrow">{{ t("settings.pronunciation.note") }}</span>
         <span />
+        <span />
         <template v-for="(e, i) in entries" :key="i">
           <input v-model="e.written" class="input" :placeholder="t('settings.pronunciation.writtenPlaceholder')" maxlength="80">
           <input v-model="e.spoken" class="input" :placeholder="t('settings.pronunciation.spokenPlaceholder')" maxlength="80">
           <input v-model="e.note" class="input" :placeholder="t('settings.pronunciation.notePlaceholder')" maxlength="200">
+          <button class="btn sm" :disabled="!canListen || !e.spoken.trim()" :title="t('settings.pronunciation.listenWord')"
+                  :aria-label="t('settings.pronunciation.listenWord')" @click="say(`row-${i}`, e.spoken, { voice, entries: [] })">
+            {{ speaking === `row-${i}` ? "■" : "▶" }}
+          </button>
           <button class="btn sm" :title="t('common.remove')" :aria-label="t('common.remove')" @click="remove(i)">✕</button>
         </template>
       </div>
@@ -164,7 +202,13 @@ watch([sample, complete], () => {
         </span>
         <div class="choices">
           <span class="muted small">{{ t("settings.pronunciation.choose") }}</span>
-          <button v-for="c in [p.spoken, ...p.alternatives]" :key="c" class="btn sm choice" @click="accept(p, c)">{{ c }}</button>
+          <span v-for="c in [p.spoken, ...p.alternatives]" :key="c" class="pair">
+            <button class="btn sm" :disabled="!canListen" :title="t('settings.pronunciation.listenInSentence')"
+                    :aria-label="t('settings.pronunciation.listenInSentence')" @click="hear(p, c)">
+              {{ speaking === `${p.written}→${c}` ? "■" : "▶" }}
+            </button>
+            <button class="btn sm choice" :title="t('settings.pronunciation.keep')" @click="accept(p, c)">{{ c }}</button>
+          </span>
         </div>
       </div>
       <span v-if="proposals.length" class="hint after">{{ t("settings.pronunciation.scanRule", { assistant: scan?.result?.assistant }) }}</span>
@@ -180,7 +224,29 @@ watch([sample, complete], () => {
         <span class="hint">
           {{ spoken.applied.length ? t("settings.pronunciation.applied", { words: spoken.applied.join(", ") }) : t("settings.pronunciation.noneApplied") }}
         </span>
+        <div class="scan-row">
+          <button class="btn md" :disabled="!canListen" @click="say('sample', sample, { voice, entries: complete })">
+            {{ speaking === "sample" ? `■ ${t("common.stop")}` : `▶ ${t("common.play")}` }}
+          </button>
+          <span v-if="speaking === 'sample' && speechActivity" class="muted small">{{ speechActivity }}</span>
+        </div>
       </div>
+    </div>
+
+    <div v-if="speech" class="field">
+      <label>{{ t("settings.pronunciation.listen") }}</label>
+      <span v-if="!speech.installed" class="hint">{{ t("settings.pronunciation.listenNotInstalled") }}</span>
+      <span v-else-if="!speech.model" class="hint">{{ t("settings.pronunciation.listenNoModel") }}</span>
+      <span v-else-if="!speech.voices.length" class="hint">{{ t("settings.pronunciation.listenNoVoice") }}</span>
+      <template v-else>
+        <span class="hint">{{ t("settings.pronunciation.listenHint") }}</span>
+        <div class="scan-row">
+          <select v-model="voice" class="input voice" @change="chooseVoice">
+            <option v-for="v in speech.voices" :key="v.id" :value="v.id">{{ v.nom }}</option>
+          </select>
+          <span v-if="speaking && speechActivity" class="muted small">{{ speechActivity }}</span>
+        </div>
+      </template>
     </div>
 
     <div class="submit">
@@ -196,7 +262,7 @@ watch([sample, complete], () => {
 .field { display: flex; flex-direction: column; gap: 8px; }
 .field label { font-size: 13.5px; font-weight: 600; }
 .hint { font-size: 12.5px; color: var(--faint); margin-top: -4px; }
-.grid { display: grid; grid-template-columns: 1fr 1fr 1.3fr auto; gap: 6px 8px; align-items: center; }
+.grid { display: grid; grid-template-columns: 1fr 1fr 1.3fr auto auto; gap: 6px 8px; align-items: center; }
 .grid .input { min-width: 0; }
 .grid .btn { height: 38px; }
 .empty { margin: 0; font-size: 13.5px; }
@@ -211,7 +277,9 @@ watch([sample, complete], () => {
 .p-head .spacer { flex: 1; }
 .word { font-size: 14.5px; font-weight: 600; }
 .ipa { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
-.choices { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.choices { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin-top: 2px; }
+.pair { display: inline-flex; gap: 3px; }
+.voice { width: 260px; }
 .choice { font-weight: 600; color: var(--red-dark); }
 .why a { margin-left: 4px; }
 .unsure { font-size: 11.5px; padding: 1px 7px; border: 1px solid var(--dash); border-radius: 999px; color: var(--muted); }

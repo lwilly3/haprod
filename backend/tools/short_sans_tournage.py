@@ -6,6 +6,7 @@ d'une voix off à un fichier vertical fini, par le rendu existant des animations
                                                          [--texte <script.txt>] [--musique <fichier>]
                                                          [--fond <image>] [--affichage-ia | --texte-affiche <txt>]
                                                          [--sortie <dossier>] [--langue fr]
+    ..\.venv\Scripts\python tools\short_sans_tournage.py --voix-de-synthese [voix-xxxxxxxx] --texte <script.txt> …
 
   1. Whisper cale les mots de la voix (les sous-titres mot à mot) ;
   2. ffmpeg fabrique video.mp4 : un fond 1080×1920, la voix, la musique baissée sous la voix ;
@@ -16,6 +17,9 @@ caler les mots, et un passage du script que la voix n'a pas dit est signalé.
 Avec --affichage-ia, l'assistant choisi dans les Réglages (Claude ou ChatGPT) propose le texte affiché : le script
 écrit les nombres en lettres pour la voix, l'écran les veut en chiffres. Seuls les changements qui posent un
 nombre sont gardés, et la proposition est écrite dans texte-affiche.txt. --texte-affiche donne ce texte à la main.
+Avec --voix-de-synthese à la place du fichier de voix, le studio dit lui-même le script (settings/speech.py), avec
+la voix nommée ou la voix par défaut, et le lexique de prononciation : le short part du seul script. Whisper
+réécoute alors la voix : un passage du script qu'elle n'a pas dit est redit (ce morceau seulement), deux fois au plus.
 Sans --musique, une nappe de synthèse sert de musique ; sans --fond, un dégradé aux couleurs de la charte.
 Écrit data/tests/short-sans-tournage/renders/short.mp4 et mesures.json (le temps de chaque étape).
 """
@@ -37,6 +41,7 @@ from studio.core import agent  # noqa: E402
 from studio.core.system import h264, tool  # noqa: E402
 from studio.modules.animations import captions, kit  # noqa: E402
 from studio.modules.animations import render as montage  # noqa: E402
+from studio.modules.settings import speech, voices  # noqa: E402
 from studio.modules.settings.service import claude_model  # noqa: E402
 from studio.modules.transcript import cues, mlx_engine  # noqa: E402
 
@@ -45,6 +50,11 @@ FPS = 30
 VIDEO_FILE = "video.mp4"
 # le silence gardé après le dernier mot, pour que la fin ne tombe pas sur la voix
 TAIL = 0.8
+# voix de synthèse : combien de fois redire un morceau où un passage a sauté, et la marge autour du morceau
+REDO_ROUNDS = 2
+# un passage du script d'au moins tant de mots, dont Whisper n'entend pas la moitié, compte comme non dit
+UNHEARD_MIN_WORDS = 4
+PAUSE_MARGIN = 0.4
 # la musique : son niveau hors voix, puis la baisse quand la voix parle (compresseur piloté par la voix)
 MUSIC_LEVEL = "-16dB"
 DUCK = "threshold=0.02:ratio=10:attack=15:release=450"
@@ -136,7 +146,11 @@ def align(script: str, words: list[dict]) -> tuple[list[dict], list[str]]:
             # « 1914 » entendu pour « mille neuf cent quatorze » : Whisper donne peu de temps à un nombre, le
             # passage est pourtant dit
             number = any(re.search(r"\d", w["text"]) for w in heard[j1:j2])
-            if total > SPOKEN_MAX_RATE * max(end - start, 0.0) and total > 6 and not number:
+            # pas la place d'avoir été dit ; ou la place y est mais Whisper n'y entend presque rien : la voix a
+            # bredouillé (plusieurs mots du script pour moins de la moitié en face)
+            no_room = total > SPOKEN_MAX_RATE * max(end - start, 0.0) and total > 6
+            unheard = len(texts) >= UNHEARD_MIN_WORDS and (j2 - j1) * 2 < len(texts)
+            if (no_room or unheard) and not number:
                 missing.append(f"{' '.join(texts)} (vers {start:.1f} s)")
             t = start
             for text in texts:
@@ -255,7 +269,9 @@ def title_slide(kicker: str, title: str, seconds: float) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Prototype du short sans tournage (voie 1).")
-    parser.add_argument("voix", type=Path, help="la voix off (wav, mp3…)")
+    parser.add_argument("voix", type=Path, nargs="?", help="la voix off (wav, mp3…)")
+    parser.add_argument("--voix-de-synthese", nargs="?", const="", metavar="VOIX",
+                        help="le studio dit le script lui-même, avec cette voix (sinon la voix par défaut)")
     parser.add_argument("--titre", default="", help="le titre de la slide d'ouverture (aucune slide sans titre)")
     parser.add_argument("--surtitre", default="Le saviez-vous ?")
     parser.add_argument("--texte", type=Path, help="le script dit par la voix : il devient le texte des sous-titres")
@@ -273,16 +289,33 @@ def main() -> None:
             parser.error(f"fichier introuvable : {path}")
     if (opts.affichage_ia or opts.texte_affiche) and not opts.texte:
         parser.error("le texte affiché se cale sur le script : il faut --texte")
+    synthetic = opts.voix_de_synthese is not None
+    if synthetic == bool(opts.voix):
+        parser.error("il faut la voix off : un fichier, ou --voix-de-synthese")
+    if synthetic and not opts.texte:
+        parser.error("la voix de synthèse dit le script : il faut --texte")
 
     directory: Path = opts.sortie
     (directory / "slides").mkdir(parents=True, exist_ok=True)
-    measures: dict = {"voix": opts.voix.name, "musique": opts.musique.name if opts.musique else "nappe de synthèse",
-                      "fond": opts.fond.name if opts.fond else "dégradé de la charte"}
-    spoken = cues.probe_duration(opts.voix)
-    if not spoken:
-        raise SystemExit(f"durée illisible : {opts.voix}")
-    duration = round(spoken + TAIL, 3)
-    measures["duree_s"] = duration
+    measures: dict = {}
+    if synthetic:
+        voice_id = opts.voix_de_synthese or voices.default()
+        if not voice_id:
+            raise SystemExit("aucune voix dans le studio : importe-en une dans Réglages, onglet Voix")
+        print("0/3 voix de synthèse", flush=True)
+        t0 = time.monotonic()
+        opts.voix = directory / "voix.wav"
+        said = speech.synthesize(opts.texte.read_text(encoding="utf-8"), voice_id, opts.voix,
+                                 pieces_dir=directory / "voix", language=opts.langue,
+                                 on_piece=lambda i, n: print(f"   morceau {i + 1} sur {n}", flush=True))
+        measures["voix_de_synthese"] = {"voix": voice_id, "modele": said["model"], "mots_du_lexique": said["applied"],
+                                        "alertes": [f"{p['warning']} : {p['text']}" for p in said["pieces"] if p["warning"]]}
+        for alert in measures["voix_de_synthese"]["alertes"]:
+            print("   ATTENTION,", alert, flush=True)
+        measures["voix_s"] = round(time.monotonic() - t0, 1)
+        print(f"   {measures['voix_s']} s", flush=True)
+    measures |= {"voix": opts.voix.name, "musique": opts.musique.name if opts.musique else "nappe de synthèse",
+                         "fond": opts.fond.name if opts.fond else "dégradé de la charte"}
 
     def step(name: str, started: float) -> None:
         measures[name] = round(time.monotonic() - started, 1)
@@ -293,9 +326,30 @@ def main() -> None:
     words = transcribe(opts.voix, opts.langue)
     if not words:
         raise SystemExit("Whisper n'a trouvé aucun mot dans la voix")
+    if opts.texte:
+        script = opts.texte.read_text(encoding="utf-8")
+        aligned, missing = align(script, words)
+        # la voix de synthèse saute parfois un passage : on redit les morceaux en cause, pas tout le texte
+        for _ in range(REDO_ROUNDS if synthetic else 0):
+            moments = [float(m.group(1)) for m in (re.search(r"vers ([\d.]+) s\)$", passage) for passage in missing) if m]
+            redo = {i for i, piece in enumerate(said["pieces"])
+                    if any(piece["start"] - PAUSE_MARGIN <= t <= piece["start"] + piece["seconds"] + PAUSE_MARGIN for t in moments)}
+            if not redo:
+                break
+            print("   passage non dit, la voix redit :", ", ".join(f"morceau {i + 1}" for i in sorted(redo)), flush=True)
+            measures["voix_de_synthese"]["morceaux_redits"] = measures["voix_de_synthese"].get("morceaux_redits", 0) + len(redo)
+            said = speech.synthesize(script, voice_id, opts.voix, pieces_dir=directory / "voix", redo=redo,
+                                     language=opts.langue)
+            words = transcribe(opts.voix, opts.langue)
+            aligned, missing = align(script, words)
+    spoken = cues.probe_duration(opts.voix)
+    if not spoken:
+        raise SystemExit(f"durée illisible : {opts.voix}")
+    duration = round(spoken + TAIL, 3)
+    measures["duree_s"] = duration
     measures["mots_entendus"] = len(captions.merge_elisions(words))
     if opts.texte:
-        words, missing = align(opts.texte.read_text(encoding="utf-8"), words)
+        words = aligned
         measures["mots_du_script"] = len(words)
         measures["passages_non_dits"] = missing
         for passage in missing:

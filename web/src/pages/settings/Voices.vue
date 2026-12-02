@@ -3,10 +3,11 @@
  * Les voix de synthèse du studio : les écouter, les exporter en archive (sauvegarde, autre poste), en
  * importer depuis une archive ou depuis la prise et sa fiche (settings/voices.py).
  */
-import { onMounted, ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import ConfirmX from "../../components/ConfirmX.vue";
-import { api, del } from "../../lib/api";
+import { api, del, putJson } from "../../lib/api";
+import { say, speaking, speechActivity, stopSpeech, type SpeechStatus } from "../../lib/speech";
 import { toast } from "../../lib/toast";
 import { droppedFiles, upload } from "../../lib/upload";
 
@@ -19,13 +20,41 @@ const busy = ref(false);
 const over = ref(false);
 const input = ref<HTMLInputElement>();
 
+/** Le moteur de voix : quelle voix est prête, laquelle sert par défaut. */
+const speech = ref<SpeechStatus | null>(null);
+const prepared = (v: Voice) => !!speech.value?.voices.find((s) => s.id === v.id)?.prepared;
+onUnmounted(stopSpeech);
+
+async function refreshSpeech() {
+  try {
+    speech.value = await api<SpeechStatus>("/api/settings/speech");
+  } catch {
+    speech.value = null;
+  }
+}
+
 onMounted(async () => {
   try {
     voices.value = await api<Voice[]>("/api/settings/voices");
   } catch (e) {
     toast((e as Error).message, true);
   }
+  refreshSpeech();
 });
+
+/** Faire dire une phrase d'essai : la première fois, la voix se prépare (et le modèle se télécharge). */
+async function tryVoice(v: Voice) {
+  await say(`voice-${v.id}`, t("settings.voices.sample"), { voice: v.id });
+  refreshSpeech();
+}
+
+async function makeDefault(v: Voice) {
+  try {
+    speech.value = await putJson<SpeechStatus>("/api/settings/voices/default", { id: v.id });
+  } catch (e) {
+    toast((e as Error).message, true);
+  }
+}
 
 async function send(files: File[]) {
   if (!files.length || busy.value) return;
@@ -33,6 +62,7 @@ async function send(files: File[]) {
   try {
     const r = await upload<Imported>("/api/settings/voices/import", files);
     voices.value = r.voices;
+    refreshSpeech();
     const parts = [];
     if (r.imported.length) parts.push(t("settings.voices.imported", { names: r.imported.join(", ") }, r.imported.length));
     if (r.replaced.length) parts.push(t("settings.voices.replaced", { names: r.replaced.join(", ") }, r.replaced.length));
@@ -58,6 +88,7 @@ function dropped(e: DragEvent) {
 async function remove(v: Voice) {
   try {
     voices.value = await del<Voice[]>(`/api/settings/voices/${v.id}`);
+    refreshSpeech();
     toast(t("settings.voices.removed", { name: v.nom }));
   } catch (e) {
     toast((e as Error).message, true);
@@ -80,11 +111,21 @@ const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(locale.val
           <span class="meta muted">
             {{ [v.duree_s ? t("settings.voices.seconds", { n: Math.round(v.duree_s) }) : "", day(v.quand)].filter(Boolean).join(" · ") }}
           </span>
+          <span v-if="speech?.default === v.id" class="tag">{{ t("settings.voices.default") }}</span>
+          <button v-else-if="speech && voices.length > 1" class="btn sm" @click="makeDefault(v)">{{ t("settings.voices.makeDefault") }}</button>
           <a class="btn sm" :href="`/api/settings/voices/${v.id}/export`" download>{{ t("settings.voices.export") }}</a>
           <ConfirmX :title="t('settings.voices.remove')" @confirm="remove(v)" />
         </div>
         <span class="consent muted">{{ t("settings.voices.consent", { who: v.accord_de }) }}</span>
         <audio controls preload="none" :src="`/api/settings/voices/${v.id}/audio`" />
+        <div v-if="speech?.installed && speech.model" class="try">
+          <button class="btn sm" @click="tryVoice(v)">
+            {{ speaking === `voice-${v.id}` ? `■ ${t("common.stop")}` : `▶ ${t("settings.voices.try")}` }}
+          </button>
+          <span class="muted small">
+            {{ speaking === `voice-${v.id}` && speechActivity ? speechActivity : prepared(v) ? t("settings.voices.prepared") : t("settings.voices.notPrepared") }}
+          </span>
+        </div>
       </div>
     </div>
 
@@ -115,6 +156,9 @@ const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(locale.val
 .meta { flex: 1; font-size: 12.5px; }
 .consent { font-size: 12.5px; }
 .voice audio { width: 100%; height: 34px; margin-top: 2px; }
+.try { display: flex; align-items: center; gap: 10px; }
+.small { font-size: 12.5px; }
+.tag { font-size: 11.5px; padding: 1px 7px; border: 1px solid var(--dash); border-radius: 999px; color: var(--muted); }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .drop { display: flex; align-items: center; gap: 12px; padding: 16px; border: 1px dashed var(--dash); border-radius: 4px; font-size: 13px; }
 .drop.over { background: var(--bg-soft); border-color: var(--faint); }

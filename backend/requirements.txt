@@ -20,6 +20,8 @@ open_clip_torch
 # l'encodeur de texte multilingue du modèle (XLM-RoBERTa)
 transformers
 sentencepiece
+# voix de synthèse locale (Pocket TTS de Kyutai, sur le processeur) : settings/speech.py
+pocket-tts
 # publication YouTube (API YouTube Data v3, OAuth)
 google-api-python-client
 google-auth-oauthlib
