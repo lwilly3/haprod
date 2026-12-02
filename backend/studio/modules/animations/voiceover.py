@@ -43,15 +43,20 @@ REDO_ROUNDS = 2
 # un passage du script d'au moins tant de mots, dont Whisper n'entend pas la moitié, compte comme non dit
 UNHEARD_MIN_WORDS = 4
 PAUSE_MARGIN = 0.4
-# la musique : son niveau hors voix, puis la baisse quand la voix parle (compresseur piloté par la voix)
-MUSIC_LEVEL = "-16dB"
-DUCK = "threshold=0.02:ratio=10:attack=15:release=450"
+# la voix et la musique sont d'abord ramenées au même niveau : sans cela une voix basse passait sous la musique.
+# Puis la musique : son niveau hors voix, et la baisse quand la voix parle (compresseur piloté par la voix)
+LEVEL = "loudnorm=I=-16:TP=-1.5:LRA=11"
+MUSIC_LEVEL = -17.0
+DUCK = "threshold=0.03:ratio=8:attack=15:release=600"
 MUSIC_FADE = 0.6
 # le niveau final d'une vidéo en ligne
 LOUDNESS = "loudnorm=I=-14:TP=-1.5:LRA=11"
-# une nappe de synthèse (accord de la mineur), pour essayer la baisse sous la voix sans fichier de musique
-PAD = ("aevalsrc='0.22*sin(2*PI*110*t)+0.18*sin(2*PI*220*t)+0.14*sin(2*PI*261.63*t)+0.14*sin(2*PI*329.63*t)'"
-       ":s=48000,tremolo=f=0.4:d=0.5,lowpass=f=1400")
+# une nappe de synthèse, quand aucune musique n'est choisie : un accord grave (la mineur), des notes légèrement
+# désaccordées qui respirent chacune à son rythme, adouci et prolongé par un écho. Pas de battement régulier.
+PAD = ("aevalsrc='0.20*sin(2*PI*110*t)+0.13*sin(2*PI*164.81*t)*(0.6+0.4*sin(2*PI*0.07*t))"
+       "+0.11*sin(2*PI*220*t)+0.11*sin(2*PI*220.6*t)+0.07*sin(2*PI*261.63*t)*(0.5+0.5*sin(2*PI*0.05*t+1))"
+       "+0.05*sin(2*PI*329.63*t)*(0.5+0.5*sin(2*PI*0.09*t+2))'"
+       ":s=48000,lowpass=f=650,aecho=0.8:0.7:90|180:0.35|0.25")
 # au-delà, un passage du script n'a pas pu être dit dans le temps que la voix lui laisse (≈ 16 caractères
 # par seconde à 3 mots par seconde)
 SPOKEN_MAX_RATE = 32
@@ -177,7 +182,10 @@ def display_text(script: str, directory: Path, check_cancel=lambda: None) -> tup
     return "\n".join(shown) + "\n", kept, refused
 
 
-def build_video(voice: Path, music: Path | None, background: Path | None, duration: float, dest: Path) -> None:
+def build_video(voice: Path, music: Path | None | bool, background: Path | None, duration: float, dest: Path,
+                music_gain: float = 0.0) -> None:
+    # `music` : un fichier, None pour la nappe de synthèse, False pour la voix seule ; `music_gain` : des dB en
+    # plus ou en moins sur le niveau ordinaire de la musique
     """Le fond, la voix et la musique baissée sous la voix : la « vidéo source » que le rendu attend."""
     width, height = SIZE
     design = kit.design()
@@ -204,17 +212,22 @@ def build_video(voice: Path, music: Path | None, background: Path | None, durati
     args += ["-i", str(voice)]
     if music:
         args += ["-stream_loop", "-1", "-i", str(music)]
-    else:
+    elif music is None:
         args += ["-f", "lavfi", "-i", PAD]
     stereo = "aresample=48000,aformat=channel_layouts=stereo"
     filters = [
         f"{picture},setsar=1,format=yuv420p[v]",
-        f"[1:a]{stereo},apad=pad_dur={TAIL},asplit=2[voice][key]",
-        f"[2:a]{stereo},volume={MUSIC_LEVEL},afade=t=in:d={MUSIC_FADE},"
-        f"afade=t=out:st={max(duration - MUSIC_FADE, 0):.3f}:d={MUSIC_FADE}[music]",
-        f"[music][key]sidechaincompress={DUCK}[ducked]",
-        f"[voice][ducked]amix=inputs=2:normalize=0:duration=first,{LOUDNESS},aresample=48000[a]",
     ]
+    if music is False:
+        filters.append(f"[1:a]{LEVEL},{stereo},apad=pad_dur={TAIL},{LOUDNESS},aresample=48000[a]")
+    else:
+        filters += [
+            f"[1:a]{LEVEL},{stereo},apad=pad_dur={TAIL},asplit=2[voice][key]",
+            f"[2:a]{LEVEL},{stereo},volume={MUSIC_LEVEL + music_gain:.1f}dB,afade=t=in:d={MUSIC_FADE},"
+            f"afade=t=out:st={max(duration - MUSIC_FADE, 0):.3f}:d={MUSIC_FADE}[music]",
+            f"[music][key]sidechaincompress={DUCK}[ducked]",
+            f"[voice][ducked]amix=inputs=2:normalize=0:duration=first,{LOUDNESS},aresample=48000[a]",
+        ]
     # une image clé par seconde : le rendu HyperFrames s'y déplace sans figer
     args += ["-filter_complex", ";".join(filters), "-map", "[v]", "-map", "[a]", "-t", f"{duration:.3f}",
              *h264(20, "veryfast"), "-g", str(FPS), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
@@ -272,7 +285,7 @@ def moments(missing: list[str]) -> list[float]:
 
 
 def produce(directory: Path, voice: Path, script: str | None = None, *, title: str = "", kicker: str = "",
-            music: Path | None = None, background: Path | None = None, language: str = "fr",
+            music: Path | None | bool = None, music_gain: float = 0.0, background: Path | None = None, language: str = "fr",
             numbers: bool = False, shown: str | None = None, redo=None, engine=None,
             log=lambda message: None, on_stage=lambda stage: None, on_progress=None,
             check_cancel=lambda: None) -> dict:
@@ -283,7 +296,7 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
     un passage n'a pas été dit, et dit s'il a refait quelque chose (le fichier `voice` est alors réécrit).
     `on_stage` reçoit "transcription", "display", "video", "render" ; `on_progress` l'avancement du rendu."""
     (directory / "slides").mkdir(parents=True, exist_ok=True)
-    measures: dict = {"voix": voice.name, "musique": music.name if music else "nappe de synthèse",
+    measures: dict = {"voix": voice.name, "musique": music.name if music else "aucune" if music is False else "nappe de synthèse",
                       "fond": background.name if background else "dégradé de la charte"}
 
     def timed(name: str, started: float) -> None:
@@ -340,7 +353,7 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
 
     on_stage("video")
     t0 = time.monotonic()
-    build_video(voice, music, background, duration, directory / VIDEO_FILE)
+    build_video(voice, music, background, duration, directory / VIDEO_FILE, music_gain)
     timed("video_source_s", t0)
 
     on_stage("render")

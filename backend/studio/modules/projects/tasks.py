@@ -296,7 +296,7 @@ def render(ctx: TaskContext) -> None:
         partial.replace(dest)
 
 
-from . import asset_tasks, autoderush, beat_anim, kit_adapt, montage, montage_tasks, proxy, publish, quality, render as long_render, roast, rush_search, sound_ideas, sound_place, storyboard, storyboard_chat, thumb_tasks, thumbs, voice, voiceover  # noqa: E402
+from . import asset_tasks, autoderush, beat_anim, kit_adapt, montage, montage_tasks, proxy, publish, quality, render as long_render, roast, rush_search, sound_ideas, sound_place, storyboard, storyboard_chat, thumb_tasks, thumbs, voice, voiceover, voiceover_music  # noqa: E402
 
 TASKS = {
     # un type de job (et une file) par modèle d'image : les modèles tournent en parallèle
@@ -330,6 +330,7 @@ TASKS = {
     # l'épisode sans tournage : la voix dans la file du moteur de voix, le short dans celle de Whisper
     voiceover.VOICE_KIND: Task(queue="speech", run=voiceover.run_voice),
     voiceover.RENDER_KIND: Task(queue="gpu", run=voiceover.run_render),
+    voiceover_music.KIND: Task(queue="voiceover_music", run=voiceover_music.run),
     "project_montage_media": Task(queue="media", run=montage_tasks.media),
     # sa propre file : une copie de plusieurs Go ne retarde pas la forme d'onde et les vignettes
     voice.KIND: Task(queue="voice", run=voice.run),

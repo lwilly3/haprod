@@ -11,7 +11,8 @@ Chaque séquence a son audio, qui s'écoute et se refait seul. L'audio est daté
   voiceover/voiceover.json      les réglages et l'état de chaque séquence
   voiceover/seq/<id>.wav        l'audio d'une séquence ; seq/<id>/NNN.wav ses morceaux (pour n'en redire qu'un)
   voiceover/voix.wav            la voix entière, les séquences bout à bout
-  voiceover/music.<ext>         la musique choisie (sinon une nappe de synthèse)
+  voiceover/music.<ext>         la musique déposée (sinon celle prise dans la bibliothèque, "music_lib", sinon une
+                                nappe de synthèse) ; "music_gain" la monte ou la baisse, "music_on" la coupe
   voiceover/background.<ext>    le fond choisi, image ou vidéo (sinon un dégradé de la charte)
   voiceover/short/              le dossier de rendu ; renders/short.mp4 le fichier fini
 
@@ -35,7 +36,7 @@ from ...core.tasks import TaskContext
 from ..animations import voiceover as short
 from ..settings import pronunciation, speech, voices
 from ..settings import service as settings
-from . import publish, script, service
+from . import library, publish, script, service
 
 DIR = "voiceover"
 STATE_FILE = "voiceover.json"
@@ -60,7 +61,8 @@ def _read(pid: str) -> dict:
     except (OSError, ValueError):
         data = {}
     return {"voice": data.get("voice"), "title": data.get("title"), "kicker": data.get("kicker"),
-            "numbers": data.get("numbers", True), "sequences": data.get("sequences") or {},
+            "numbers": data.get("numbers", True), "music_on": data.get("music_on", True),
+            "music_lib": data.get("music_lib"), "music_gain": float(data.get("music_gain") or 0), "sequences": data.get("sequences") or {},
             "render": data.get("render"), "publish": data.get("publish") or {}}
 
 
@@ -136,7 +138,21 @@ def video(pid: str) -> Path:
     return path
 
 
+MUSIC_GAIN_RANGE = (-12.0, 9.0)
+
+
+def _library_music(rel: str | None) -> Path | None:
+    """Une musique de la bibliothèque commune (« musique/x.mp3 »), si elle y est encore."""
+    if not rel or not re.fullmatch(r"musique/[^/\\]+", rel) or ".." in rel:
+        return None
+    path = library.LIBRARY_DIR / rel
+    return path if path.is_file() and path.suffix.lower() in MUSIC_TYPES else None
+
+
 def music(pid: str) -> Path | None:
+    chosen = _library_music(_read(pid)["music_lib"])
+    if chosen:
+        return chosen
     found = [p for p in _dir(pid).glob("music.*") if p.suffix.lower() in MUSIC_TYPES]
     return found[0] if found else None
 
@@ -154,13 +170,25 @@ def set_music(pid: str, name: str, content: bytes) -> None:
 
 
 def remove_music(pid: str) -> None:
+    """Retire la musique, déposée ou prise dans la bibliothèque (celle-ci reste dans la bibliothèque)."""
     for path in _dir(pid).glob("music.*"):
         path.unlink()
+    data = _read(pid)
+    if data["music_lib"]:
+        data["music_lib"] = None
+        _write(pid, data)
+
+
+def _music_credit(pid: str) -> dict | None:
+    rel = _read(pid)["music_lib"]
+    return library.credit_of(f"library/{rel}") if _library_music(rel) else None
 
 
 def _music_name(pid: str) -> str | None:
     if not music(pid):
         return None
+    if _library_music(_read(pid)["music_lib"]):
+        return music(pid).name
     try:
         return (_dir(pid) / "music.txt").read_text(encoding="utf-8").strip()
     except OSError:
@@ -287,6 +315,10 @@ def start_publish(pid: str, project: dict) -> None:
     missing = [f"#{t}" for t in tags if f"#{t}".lower() not in desc.lower()]
     if missing:
         desc = f"{desc.rstrip()}\n{' '.join(missing)}"
+    # une musique libre sous licence CC BY : son auteur doit être cité
+    credit = _music_credit(pid) if _read(pid)["music_on"] else None
+    if credit and credit.get("required") and credit["line"] not in desc:
+        desc = f"{desc.rstrip()}\n\nMusic: {credit['line']}"
     if len(desc) > publish.MAX_DESC:
         raise ValueError(f"description trop longue ({len(desc)}/{publish.MAX_DESC})")
     jobs.create(service.MODULE, publish.KIND, {
@@ -325,7 +357,8 @@ def _render_print(pid: str, data: dict, project: dict, items: list[dict], voice_
     """L'empreinte de ce que le short montre : les séquences dites, le titre, la musique, le texte affiché."""
     stamp = lambda path: f"{path.name}:{path.stat().st_mtime_ns}" if path else ""  # noqa: E731
     parts = [*(_print(s["text"], voice_id) for s in items), _title(data, project), _kicker(data, project),
-             str(data["numbers"]), stamp(music(pid)), stamp(background(pid))]
+             str(data["numbers"]), stamp(music(pid)) if data["music_on"] else "sans musique", stamp(background(pid)),
+             str(short.MUSIC_LEVEL + data["music_gain"]), short.PAD if data["music_on"] and not music(pid) else ""]
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
@@ -344,10 +377,15 @@ def view(pid: str, project: dict) -> dict:
     return {
         "publish": _publish_view(pid, data, project, rendered),
         "settings": {"voice": voice_id, "title": _title(data, project), "kicker": _kicker(data, project),
-                     "numbers": data["numbers"], "music": _music_name(pid),
+                     "numbers": data["numbers"], "music": _music_name(pid), "music_on": data["music_on"],
+                     "music_lib": data["music_lib"] if _library_music(data["music_lib"]) else None,
+                     "music_gain": data["music_gain"], "music_credit": (_music_credit(pid) or {}).get("line"),
                      "background": _background_view(pid)},
         # le projet se fait sans tournage : l'interface n'en montre plus les étapes de tournage et de montage
         "no_shoot": bool(project.get("no_shoot")),
+        # les musiques de la bibliothèque commune, à prendre telles quelles
+        "library_music": [{"rel": x["rel"], "name": x["name"], "duration": x["duration"]}
+                          for x in library.library() if x["category"] == "musique" and x["kind"] == "Audio"],
         "speech": speech.status(),
         "sequences": rows,
         "seconds": round(sum(r["seconds"] or 0 for r in rows) + SEQUENCE_PAUSE * max(len(rows) - 1, 0), 1),
@@ -368,6 +406,18 @@ def set_settings(pid: str, values: dict) -> None:
             data[key] = " ".join(str(values[key] or "").split())[:120]
     if "numbers" in values:
         data["numbers"] = bool(values["numbers"])
+    if "music_on" in values:
+        data["music_on"] = bool(values["music_on"])
+    if "music_gain" in values:
+        low, high = MUSIC_GAIN_RANGE
+        data["music_gain"] = round(max(low, min(float(values["music_gain"] or 0), high)), 1)
+    if "music_lib" in values:
+        if not _library_music(values["music_lib"]):
+            raise ValueError("cette musique n'est plus dans la bibliothèque")
+        # la musique de la bibliothèque remplace celle qui avait été déposée
+        for path in _dir(pid).glob("music.*"):
+            path.unlink()
+        data["music_lib"] = values["music_lib"]
     _write(pid, data)
     if "no_shoot" in values:
         with service.editing(pid) as project:
@@ -519,7 +569,7 @@ def run_render(ctx: TaskContext) -> None:
     ctx.set_status("working")
     measures = short.produce(
         folder / "short", folder / "voix.wav", text, title=_title(data, project), kicker=_kicker(data, project),
-        music=music(pid), background=background(pid), language=settings.language(), numbers=data["numbers"], redo=redo,
+        music=music(pid) if data["music_on"] else False, music_gain=data["music_gain"], background=background(pid), language=settings.language(), numbers=data["numbers"], redo=redo,
         engine=transcript._pick_engine(), on_stage=on_stage, on_progress=on_progress, check_cancel=ctx.check_cancel)
     data = _read(pid)
     data["render"] = {"print": _render_print(pid, data, project, items, voice_id), "at": time.time(),

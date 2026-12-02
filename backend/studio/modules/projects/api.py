@@ -1715,7 +1715,9 @@ def put_montage_proxy(pid: str, values: dict):
 # --- L'épisode sans tournage : le script dit par une voix de synthèse, puis un short ------------
 
 def _voiceover(pid: str) -> dict:
-    return voiceover.view(pid, service.load(pid))
+    from . import voiceover_music as music_ideas
+
+    return {**voiceover.view(pid, service.load(pid)), "music_suggest": music_ideas.view(pid)}
 
 
 def _voiceover_do(action) -> None:
@@ -1777,6 +1779,29 @@ async def put_voiceover_music(pid: str, file: UploadFile = File(...)):
 def delete_voiceover_music(pid: str):
     _check(pid)
     voiceover.remove_music(pid)
+    return _voiceover(pid)
+
+
+class MusicWish(BaseModel):
+    wish: str = ""
+
+
+@router.post("/{pid}/voiceover/music/suggest")
+def suggest_voiceover_music(pid: str, req: MusicWish):
+    """L'assistant propose des musiques : celles de la bibliothèque qui conviennent, et d'autres qu'il cherche en ligne."""
+    _check(pid)
+    from . import voiceover_music
+
+    _voiceover_do(lambda: voiceover_music.start(pid, req.wish))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/music/suggest/cancel")
+def cancel_voiceover_music(pid: str):
+    from . import voiceover_music
+
+    _check(pid)
+    voiceover_music.cancel(pid)
     return _voiceover(pid)
 
 

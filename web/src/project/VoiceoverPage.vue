@@ -21,10 +21,13 @@ interface Publish {
   upload: { status: string; running: boolean; progress: number; error: string | null; warning: string | null } | null;
   sent: { video_id: string; at: number; current: boolean } | null;
 }
+interface Proposal { source: "library" | "free"; rel?: string; id?: string; title: string; creator?: string; license?: string; preview?: string; duration: number | null; why: string }
 interface View {
   publish: Publish;
-  settings: { voice: string | null; title: string; kicker: string; numbers: boolean; music: string | null; background: { name: string; kind: "image" | "video"; v: number } | null };
+  settings: { voice: string | null; title: string; kicker: string; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null };
   speech: { installed: boolean; model: string | null; voices: { id: string; nom: string; prepared: boolean }[] };
+  music_suggest: { status: string; running: boolean; error: string | null; wish: string; activity: string | null; proposals: Proposal[] | null } | null;
+  library_music: { rel: string; name: string; duration: number | null }[];
   no_shoot: boolean; sequences: Sequence[]; seconds: number; voice_job: Job | null; render_job: Job | null; render: Render | null;
 }
 
@@ -66,7 +69,7 @@ watch(pid, async (id) => {
 
 usePolling(async () => {
   receive(await api<View>(base.value));
-  return busy.value || view.value?.publish.upload?.running ? 1000 : 5000;
+  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running ? 1000 : 5000;
 });
 
 async function act(run: () => Promise<View>) {
@@ -108,6 +111,46 @@ function pickBackground(e: Event) {
 const removeBackground = () => act(() => del<View>(`${base.value}/background`));
 const removeMusic = () => act(() => del<View>(`${base.value}/music`));
 
+/** Les musiques libres de droits cherchées en ligne (la recherche de la bibliothèque) : écoutées, puis prises. */
+interface FreeTrack { id: string; preview: string; title: string; creator: string; license: string; duration: number | null }
+const free = ref<{ q: string; busy: boolean; items: FreeTrack[] | null; taking: string | null }>({ q: "", busy: false, items: null, taking: null });
+async function searchFree() {
+  if (!free.value.q.trim() || free.value.busy) return;
+  free.value.busy = true;
+  try {
+    const found = await api<{ items: FreeTrack[] }>(`/api/projects/library/free?category=musique&q=${encodeURIComponent(free.value.q)}`);
+    free.value.items = found.items.slice(0, 8);
+  } catch (e) {
+    toast((e as Error).message, true);
+  } finally {
+    free.value.busy = false;
+  }
+}
+/** Télécharge la musique dans la bibliothèque commune, puis la pose sur ce short. */
+async function takeFree(track: FreeTrack) {
+  stop();
+  free.value.taking = track.id;
+  try {
+    const added = await post<{ rel: string }>("/api/projects/library/free", { category: "musique", id: track.id });
+    await save({ music_lib: added.rel });
+    free.value.items = null;
+  } catch (e) {
+    toast((e as Error).message, true);
+  } finally {
+    free.value.taking = null;
+  }
+}
+/** L'assistant propose : il lit le script (et le souhait écrit ici), choisit dans la bibliothèque et cherche en ligne. */
+const wish = ref("");
+const suggest = () => act(() => post<View>(`${base.value}/music/suggest`, { wish: wish.value }));
+const cancelSuggest = () => act(() => post<View>(`${base.value}/music/suggest/cancel`));
+const libraryUrl = (rel: string) => `/api/projects/library/file/${rel.split("/").map(encodeURIComponent).join("/")}`;
+const proposalKey = (p: Proposal) => `idea:${p.rel ?? p.id}`;
+async function takeProposal(p: Proposal) {
+  if (p.source === "library") { stop(); await save({ music_lib: p.rel }); } else await takeFree({ id: p.id! } as FreeTrack);
+}
+const gainLabel = (db: number) => (db > 0 ? `+${db} dB` : db < 0 ? `−${-db} dB` : t("voiceover.musicLevelNormal"));
+
 /** L'écoute d'une séquence : une à la fois. */
 const playing = ref<string | null>(null);
 let player: HTMLAudioElement | null = null;
@@ -116,14 +159,15 @@ function stop() {
   player = null;
   playing.value = null;
 }
-function listen(s: Sequence) {
-  if (playing.value === s.id) return stop();
+function play(key: string, url: string) {
+  if (playing.value === key) return stop();
   stop();
-  player = new Audio(`${base.value}/audio/${s.id}?v=${s.at}`);
+  player = new Audio(url);
   player.onended = stop;
-  playing.value = s.id;
+  playing.value = key;
   player.play().catch(stop);
 }
+const listen = (s: Sequence) => play(s.id, `${base.value}/audio/${s.id}?v=${s.at}`);
 onUnmounted(stop);
 
 const statusLabel = (s: Sequence) => (voiceJob.value?.current === s.id ? t("voiceover.speaking")
@@ -225,12 +269,72 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           <span class="hint">{{ t("voiceover.backgroundHint") }}</span>
         </div>
         <div class="bar">
-          <span class="muted">{{ t("voiceover.music") }}</span>
-          <span>{{ view.settings.music ?? t("voiceover.musicPad") }}</span>
+          <label class="check">
+            <input type="checkbox" :checked="view.settings.music_on" :disabled="busy" @change="save({ music_on: ($event.target as HTMLInputElement).checked })">
+            <span class="muted">{{ t("voiceover.music") }}</span>
+          </label>
+          <span>{{ !view.settings.music_on ? t("voiceover.musicOff") : view.settings.music ?? t("voiceover.musicPad") }}</span>
           <input ref="musicInput" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac" hidden @change="pickMusic">
-          <button class="btn sm" :disabled="busy" @click="musicInput?.click()">{{ t("voiceover.musicChoose") }}</button>
+          <button class="btn sm" :disabled="busy || !view.settings.music_on" @click="musicInput?.click()">{{ t("voiceover.musicChoose") }}</button>
           <button v-if="view.settings.music" class="btn sm" :disabled="busy" @click="removeMusic">{{ t("common.remove") }}</button>
         </div>
+        <template v-if="view.settings.music_on">
+          <div class="bar sub">
+            <label class="inline">
+              <span class="muted">{{ t("voiceover.musicLibrary") }}</span>
+              <select class="input" :value="view.settings.music_lib ?? ''" :disabled="busy || !view.library_music.length"
+                      @change="save({ music_lib: ($event.target as HTMLSelectElement).value })">
+                <option value="" disabled>{{ view.library_music.length ? t("voiceover.musicLibraryPick") : t("voiceover.musicLibraryEmpty") }}</option>
+                <option v-for="m in view.library_music" :key="m.rel" :value="m.rel">{{ m.name }}{{ m.duration ? ` · ${fmtDuration(m.duration)}` : "" }}</option>
+              </select>
+            </label>
+            <button v-if="view.settings.music_lib" class="btn sm" @click="play('music', libraryUrl(view.settings.music_lib))">
+              {{ playing === "music" ? `■ ${t("common.stop")}` : `▶ ${t("common.play")}` }}
+            </button>
+          </div>
+          <div class="bar sub">
+            <span class="muted">{{ t("voiceover.musicIdea") }}</span>
+            <input v-model="wish" class="input free-q" maxlength="400" :placeholder="t('voiceover.musicIdeaPlaceholder')" @keyup.enter="suggest">
+            <button v-if="view.music_suggest?.running" class="btn sm" @click="cancelSuggest">{{ t("common.stop") }}</button>
+            <button v-else class="btn sm dark" @click="suggest">{{ t("voiceover.musicIdeaAsk") }}</button>
+            <span v-if="view.music_suggest?.running" class="muted small">{{ view.music_suggest.activity ?? t("voiceover.queued") }}…</span>
+          </div>
+          <p v-if="view.music_suggest?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.music_suggest.error }) }}</p>
+          <div v-if="view.music_suggest?.proposals && !view.music_suggest.running" class="free">
+            <p class="muted small">{{ view.music_suggest.proposals.length ? t("voiceover.musicIdeaRule") : t("voiceover.musicIdeaNone") }}</p>
+            <div v-for="p in view.music_suggest.proposals" :key="proposalKey(p)" class="idea">
+              <div class="free-row">
+                <button class="btn sm" @click="play(proposalKey(p), p.source === 'library' ? libraryUrl(p.rel!) : p.preview!)">{{ playing === proposalKey(p) ? "■" : "▶" }}</button>
+                <span class="free-name">{{ p.title }}
+                  <span class="muted">· {{ p.source === "library" ? t("voiceover.musicIdeaFromLibrary") : `${p.creator} · ${p.license}` }}{{ p.duration ? ` · ${fmtDuration(p.duration)}` : "" }}</span>
+                </span>
+                <button class="btn sm" :disabled="busy || free.taking != null" @click="takeProposal(p)">{{ free.taking === p.id ? t("voiceover.musicFreeTaking") : t("voiceover.musicFreeTake") }}</button>
+              </div>
+              <p class="muted small why">{{ p.why }}</p>
+            </div>
+          </div>
+          <div class="bar sub">
+            <span class="muted">{{ t("voiceover.musicFree") }}</span>
+            <input v-model="free.q" class="input free-q" :placeholder="t('voiceover.musicFreePlaceholder')" @keyup.enter="searchFree">
+            <button class="btn sm" :disabled="free.busy || !free.q.trim()" @click="searchFree">{{ free.busy ? t("voiceover.musicFreeSearching") : t("voiceover.musicFreeSearch") }}</button>
+          </div>
+          <div v-if="free.items" class="free">
+            <p v-if="!free.items.length" class="muted small">{{ t("voiceover.musicFreeNone") }}</p>
+            <div v-for="x in free.items" :key="x.id" class="free-row">
+              <button class="btn sm" @click="play(`free:${x.id}`, x.preview)">{{ playing === `free:${x.id}` ? "■" : "▶" }}</button>
+              <span class="free-name">{{ x.title }} <span class="muted">· {{ x.creator }} · {{ x.license }}{{ x.duration ? ` · ${fmtDuration(x.duration)}` : "" }}</span></span>
+              <button class="btn sm" :disabled="busy || free.taking != null" @click="takeFree(x)">{{ free.taking === x.id ? t("voiceover.musicFreeTaking") : t("voiceover.musicFreeTake") }}</button>
+            </div>
+          </div>
+          <div class="bar sub">
+            <span class="muted">{{ t("voiceover.musicLevel") }}</span>
+            <input type="range" min="-12" max="9" step="1" class="level" :value="view.settings.music_gain" :disabled="busy"
+                   @change="save({ music_gain: Number(($event.target as HTMLInputElement).value) })">
+            <span>{{ gainLabel(view.settings.music_gain) }}</span>
+            <span class="hint">{{ t("voiceover.musicLevelHint") }}</span>
+          </div>
+          <p v-if="view.settings.music_credit" class="muted small credit">{{ t("voiceover.musicCredit") }} {{ view.settings.music_credit }}</p>
+        </template>
         <div class="bar">
           <button v-if="renderJob" class="btn lg" @click="cancel">{{ t("common.stop") }}</button>
           <button v-else class="btn lg red" :disabled="busy || !!waiting.length" @click="render">
@@ -350,6 +454,15 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .fld { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); flex: 1; min-width: 200px; }
 .fld.wide { flex: 2; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.bar.sub { padding-left: 18px; }
+.free-q { width: 260px; }
+.level { width: 180px; }
+.free { display: flex; flex-direction: column; gap: 6px; padding-left: 18px; }
+.free-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.free-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.credit { padding-left: 18px; }
+.idea { display: flex; flex-direction: column; gap: 2px; }
+.why { margin: 0 0 0 38px; }
 .bg-thumb { width: 27px; height: 48px; object-fit: cover; border-radius: 3px; border: 1px solid var(--line); }
 .result { display: flex; gap: 18px; align-items: flex-start; }
 .video { width: 225px; aspect-ratio: 9 / 16; background: #000; border-radius: 4px; flex: none; }
