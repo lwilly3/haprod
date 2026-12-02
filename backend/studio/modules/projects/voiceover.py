@@ -366,16 +366,26 @@ def view(pid: str, project: dict) -> dict:
     data, items = _read(pid), sequences(pid)
     voice_id = _voice(data)
     rows = []
+    # ce que la trame attend de chaque séquence (script.py) ; un épisode d'avant la trame la reçoit ici
+    outline = ((project.get("series") or {}).get("charter") or {}).get("sections") or []
+    expected = script.attach_outline(pid, outline)
     for s in items:
         done = data["sequences"].get(s["id"])
         ready = bool(done) and _audio(pid, s["id"]).is_file()
         fresh = ready and done["print"] == _print(s["text"], voice_id)
         rows.append({**s, "words": len(s["text"].split()), "status": "ready" if fresh else "stale" if ready else "todo",
                      "seconds": done["seconds"] if ready else None, "warnings": done.get("warnings", []) if fresh else [],
-                     "at": done.get("at") if ready else None})
+                     "at": done.get("at") if ready else None,
+                     "intent": (expected.get(s["id"]) or {}).get("intent", ""),
+                     "target": (expected.get(s["id"]) or {}).get("seconds", 0),
+                     "done": (expected.get(s["id"]) or {}).get("done", "")})
+    written = {" ".join(s["title"].split()).casefold() for s in items}
     rendered = data["render"] if data["render"] and (_dir(pid) / "short" / "renders" / "short.mp4").is_file() else None
     return {
         "publish": _publish_view(pid, data, project, rendered),
+        # les séquences de la trame que le script n'a pas encore écrites, et la durée que la trame vise
+        "unwritten": [s["title"] for s in outline if " ".join(s["title"].split()).casefold() not in written],
+        "target": sum(int(s.get("seconds") or 0) for s in outline),
         "settings": {"voice": voice_id, "title": _title(data, project), "kicker": _kicker(data, project),
                      "numbers": data["numbers"], "music": _music_name(pid), "music_on": data["music_on"],
                      "music_lib": data["music_lib"] if _library_music(data["music_lib"]) else None,

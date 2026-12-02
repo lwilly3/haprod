@@ -11,7 +11,7 @@ import { toast } from "../lib/toast";
 import { close, receive } from "../project/store";
 import type { Project } from "../project/types";
 
-type Section = { title: string; hint: string };
+type Section = { title: string; hint: string; seconds: number; done: string };
 type Shot = { label: string; kind: string; framing: string };
 type Charter = { audience: string; tone: string; avoid: string; typical_duration: string; sections: Section[]; shots: Shot[] };
 type Series = { id: string; name: string; archived: boolean; no_shoot: boolean; charter: Charter; episodes: { id: string; title: string }[] };
@@ -46,6 +46,15 @@ function edit(s?: Series) {
   form.charter = s ? JSON.parse(JSON.stringify(s.charter)) : empty();
   episode.id = "";
 }
+
+/** La trame du récit : six séquences, chacune avec son intention, sa durée cible et son critère « fait ». */
+function useStory() {
+  if (form.charter.sections.length && !window.confirm(t("series.storyReplace"))) return;
+  form.charter.sections = [5, 8, 10, 15, 8, 5].map((seconds, i) => ({
+    title: t(`series.story.${i}.title`), hint: t(`series.story.${i}.hint`), seconds, done: t(`series.story.${i}.done`),
+  }));
+}
+const outlineSeconds = computed(() => form.charter.sections.reduce((n, s) => n + (Number(s.seconds) || 0), 0));
 
 function move<T>(rows: T[], i: number, by: number) {
   const j = i + by;
@@ -153,11 +162,15 @@ const summary = (s: Series) => [
           <span class="n">{{ i + 1 }}</span>
           <input v-model="s.title" class="input title" maxlength="200" :placeholder="t('series.sectionTitle')">
           <input v-model="s.hint" class="input" maxlength="1000" :placeholder="t('series.sectionHint')">
+          <input v-model.number="s.seconds" class="input secs" type="number" min="0" max="3600" :title="t('series.sectionSeconds')" :placeholder="t('series.sectionSecondsShort')">
+          <input v-model="s.done" class="input done" maxlength="500" :placeholder="t('series.sectionDone')">
           <button class="btn sm" :disabled="i === 0" :title="t('series.up')" @click="move(form.charter.sections, i, -1)">↑</button>
           <button class="btn sm" :disabled="i === form.charter.sections.length - 1" :title="t('series.down')" @click="move(form.charter.sections, i, 1)">↓</button>
           <button class="btn sm" :title="t('common.remove')" @click="form.charter.sections.splice(i, 1)">✕</button>
         </div>
-        <div><button class="btn md dashed" @click="form.charter.sections.push({ title: '', hint: '' })">+ {{ t("series.addSection") }}</button></div>
+        <div><button class="btn md dashed" @click="form.charter.sections.push({ title: '', hint: '', seconds: 0, done: '' })">+ {{ t("series.addSection") }}</button>
+          <button class="btn md" @click="useStory">{{ t("series.storyOutline") }}</button>
+          <span v-if="outlineSeconds" class="hint">{{ t("series.outlineTotal", { n: outlineSeconds }) }}</span></div>
       </div>
 
       <div class="field">
@@ -247,7 +260,9 @@ const summary = (s: Series) => [
 .textarea { min-height: 56px; font-size: 14.5px; }
 .row { display: flex; gap: 6px; align-items: center; }
 .row .input { flex: 1; min-width: 0; }
-.row .input.title { flex: 0 0 32%; }
+.row .input.title { flex: 0 0 22%; }
+.row .input.secs { flex: 0 0 64px; }
+.row .input.done { flex: 0 0 26%; }
 .row .btn { height: 38px; }
 .row .n { width: 18px; font-family: var(--mono); font-size: 12px; color: var(--faint); text-align: right; }
 .submit { display: flex; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line-soft); }

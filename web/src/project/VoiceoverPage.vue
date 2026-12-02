@@ -13,7 +13,7 @@ import { toast } from "../lib/toast";
 import { upload } from "../lib/upload";
 import { open, refresh, store } from "./store";
 
-interface Sequence { id: string; title: string; text: string; words: number; status: "todo" | "ready" | "stale"; seconds: number | null; warnings: string[]; at: number | null }
+interface Sequence { id: string; title: string; text: string; words: number; status: "todo" | "ready" | "stale"; seconds: number | null; warnings: string[]; at: number | null; intent: string; target: number; done: string }
 interface Job { id: string; status: string; running: boolean; error: string | null; progress: number; activity: string | null; current: string | null }
 interface Render { at: number; seconds: number; missing: string[]; redone: string[]; shown: string[]; shown_error: string | null; stale: boolean }
 interface Publish {
@@ -28,6 +28,7 @@ interface View {
   speech: { installed: boolean; model: string | null; voices: { id: string; nom: string; prepared: boolean }[] };
   music_suggest: { status: string; running: boolean; error: string | null; wish: string; activity: string | null; proposals: Proposal[] | null; queries: string[] } | null;
   library_music: { rel: string; name: string; duration: number | null }[];
+  unwritten: string[]; target: number;
   no_shoot: boolean; sequences: Sequence[]; seconds: number; voice_job: Job | null; render_job: Job | null; render: Render | null;
 }
 
@@ -223,10 +224,14 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
               {{ waiting.length ? t("voiceover.speakWaiting", { n: waiting.length }, waiting.length) : t("voiceover.allSpoken") }}
             </button>
           </div>
+          <p v-if="view.unwritten.length" class="warn">{{ t("voiceover.unwritten", { titles: view.unwritten.join(", ") }) }}</p>
           <div v-for="s in view.sequences" :key="s.id" class="seq" :class="s.status">
             <div class="seq-head">
               <span class="seq-title">{{ s.title || t("voiceover.untitled") }}</span>
               <span class="tag" :class="s.status">{{ statusLabel(s) }}</span>
+              <span v-if="s.target" class="tag" :class="{ over: s.seconds != null && s.seconds > s.target * 1.3 }" :title="t('voiceover.targetHint')">
+                {{ t("voiceover.target", { n: s.target }) }}
+              </span>
               <span class="spacer" />
               <button class="btn sm" :disabled="s.status === 'todo'" @click="listen(s)">
                 {{ playing === s.id ? `■ ${t("common.stop")}` : `▶ ${t("common.play")}` }}
@@ -235,6 +240,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
                 {{ s.status === "todo" ? t("voiceover.speak") : t("voiceover.speakAgain") }}
               </button>
             </div>
+            <p v-if="s.intent" class="seq-intent">{{ s.intent }}</p>
             <p class="seq-text">{{ s.text }}</p>
             <p v-for="w in s.warnings" :key="w" class="warn">{{ w }}</p>
           </div>
@@ -464,6 +470,8 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .fld { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); flex: 1; min-width: 200px; }
 .fld.wide { flex: 2; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.tag.over { background: var(--red-bg); color: var(--red-dark); }
+.seq-intent { margin: 0; font-size: 12.5px; color: var(--muted); }
 .bar.sub { padding-left: 18px; }
 .free-q { width: 260px; }
 .level { width: 180px; }

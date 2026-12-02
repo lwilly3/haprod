@@ -191,6 +191,8 @@ def series_brief(series: dict) -> str:
             parts.append(f"### {label}\n\n{charter[key]}\n")
     if charter.get("sections"):
         rows = [f"{i}. **{s['title']}**" + (f" : {s['hint']}" if s["hint"] else "")
+                + (f" (environ {s['seconds']} secondes une fois dit)" if s.get("seconds") else "")
+                + (f". C'est fait quand : {s['done']}" if s.get("done") else "")
                 for i, s in enumerate(charter["sections"], 1)]
         parts.append("### Structure de l'épisode\n\nLe script suit ces sections, dans cet ordre :\n\n" + "\n".join(rows) + "\n")
     if charter.get("shots"):

@@ -6,6 +6,9 @@ Le script d'un projet : script/script.json en est la source.
   plans     les plans rattachés aux blocs (voir new_plan) ; `block` vaut None quand le bloc a disparu
   setups    les configurations de tournage (cadre, lieu, lumière) : {id, name, note}, A, B, C… dans l'ordre
   sections  le setup de chaque section : {id du bloc titre: id du setup}
+  sequences ce que la trame attend de chaque séquence : {id du bloc titre: {intent, seconds, done}}. Une
+            séquence est un titre (##) et ce qui le suit ; rattachée à l'id du bloc, elle survit à
+            l'aller-retour par script.md tant que le titre reste (voir attach_outline)
   md_hash   l'empreinte du script.md écrit au dernier enregistrement
   draft     la version du script (V1, V2…) : {id, name, created}
 
@@ -237,7 +240,8 @@ def _read(pid: str) -> dict:
     path = _path(pid)
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     return {"blocks": data.get("blocks", []), "plans": data.get("plans", []), "setups": data.get("setups", []),
-            "sections": data.get("sections", {}), "md_hash": data.get("md_hash"),
+            "sections": data.get("sections", {}), "sequences": data.get("sequences", {}),
+            "md_hash": data.get("md_hash"),
             "shots_migrated": data.get("shots_migrated", False),
             "draft": data.get("draft") or {"id": "v1", "name": "V1",
                                            "created": path.stat().st_mtime if path.is_file() else time.time()}}
@@ -348,6 +352,37 @@ def save_plans(pid: str, plans: list[dict]) -> list[dict]:
         _detach(data)
         _write(pid, data)
         return data["plans"]
+
+
+def _sequence(raw: dict) -> dict:
+    """Ce qu'une séquence porte : son intention, sa durée cible en secondes (0 : aucune), son critère « fait »."""
+    try:
+        seconds = max(0, min(int(float(raw.get("seconds") or 0)), 3600))
+    except (TypeError, ValueError):
+        seconds = 0
+    return {"intent": str(raw.get("intent") or raw.get("hint") or "").strip()[:1000], "seconds": seconds,
+            "done": str(raw.get("done") or "").strip()[:500]}
+
+
+def attach_outline(pid: str, outline: list[dict]) -> dict[str, dict]:
+    """Rattache la trame aux titres du script, par leur intitulé, et rend {id du bloc titre: séquence}.
+
+    `outline` : les sections de la série ({title, hint, seconds, done}). Un titre déjà rattaché garde ce
+    qu'il porte ; un titre que la trame ne connaît pas reste sans séquence."""
+    by_title = {" ".join(str(s.get("title") or "").split()).casefold(): s for s in outline}
+    load(pid)
+    with _lock(pid):
+        stored = _read(pid)
+        headings = {b["id"]: _plain(re.sub(r"^#+\s+", "", b["md"])).casefold()
+                    for b in stored["blocks"] if re.match(r"^#{2,}\s", b["md"])}
+        kept = {bid: seq for bid, seq in stored["sequences"].items() if bid in headings}
+        for bid, title in headings.items():
+            if bid not in kept and " ".join(title.split()) in by_title:
+                kept[bid] = _sequence(by_title[" ".join(title.split())])
+        if kept != stored["sequences"]:
+            stored["sequences"] = kept
+            _write(pid, stored)
+        return kept
 
 
 def save_setups(pid: str, setups: list[dict], sections: dict[str, str]) -> dict:

@@ -39,7 +39,13 @@ def clean_charter(raw) -> dict:
     sections, shots = [], []
     for row in (raw.get("sections") or [])[:MAX_ROWS]:
         if isinstance(row, dict) and _text(row.get("title")):
-            sections.append({"title": _text(row.get("title"), 200), "hint": _text(row.get("hint"), 1000)})
+            # `seconds` (durée cible) et `done` (critère « fait ») : la trame, propre à haprod, hors du tronc commun
+            try:
+                seconds = max(0, min(int(float(row.get("seconds") or 0)), 3600))
+            except (TypeError, ValueError):
+                seconds = 0
+            sections.append({"title": _text(row.get("title"), 200), "hint": _text(row.get("hint"), 1000),
+                             "seconds": seconds, "done": _text(row.get("done"), 500)})
     for row in (raw.get("shots") or [])[:MAX_ROWS]:
         if isinstance(row, dict) and _text(row.get("label")):
             shots.append({"label": _text(row.get("label"), 200), "kind": _text(row.get("kind"), 100),
@@ -124,6 +130,10 @@ def new_episode(sid: str, title: str, idea: str) -> dict:
     if series["charter"]["typical_duration"]:
         brief["dur"] = series["charter"]["typical_duration"]
     project = projects.create("idea", title, brief, series=copy)
+    # la trame de la série passe dans le script : chaque titre y porte son intention et sa durée cible
+    from ..projects import script
+
+    script.attach_outline(project["id"], series["charter"]["sections"])
     if series["no_shoot"]:
         with projects.editing(project["id"]) as stored:
             stored["no_shoot"] = True
