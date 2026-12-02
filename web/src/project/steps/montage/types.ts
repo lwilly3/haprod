@@ -33,8 +33,39 @@ export function zoomAmount(z: { at: number; dur: number; style?: ZoomStyle }, t:
 /** enter / exit : la transition depuis et vers ce qui est dessous (absente : coupe franche) */
 export interface Broll { id: string; src: string; at: number; in: number; out: number; enter?: Fx | null; exit?: Fx | null }
 export interface Motion { id: string; at: number; dur: number; title: string; kind: string; idea: string; enter?: Fx | null; exit?: Fx | null }
-/** `motion` : le motion dont le son fait le sound design ; il le suit quand on le déplace */
-export interface Sound { id: string; src: string; at: number; in: number; out: number; gain_db: number; role: "sfx" | "music"; motion?: string }
+/** Un point clé : `t` dans le temps du MÉDIA (comme `in` / `out`), `v` la valeur à cet instant. */
+export interface KeyPoint { t: number; v: number }
+/**
+ * `motion` : le motion dont le son fait le sound design ; il le suit quand on le déplace. `fade_in`, `fade_out` :
+ * fondus en secondes. `keys.gain_db` : la courbe de volume, en dB AJOUTÉS à `gain_db` (backend projects/keys.py).
+ */
+export interface Sound {
+  id: string; src: string; at: number; in: number; out: number; gain_db: number; role: "sfx" | "music"; motion?: string;
+  fade_in?: number; fade_out?: number; keys?: { gain_db?: KeyPoint[] };
+}
+/** La valeur d'une courbe à l'instant `t` du média : ligne droite entre deux points, tenue avant et après (keys.value_at). */
+export function curveAt(points: KeyPoint[] | undefined, t: number): number {
+  if (!points?.length) return 0;
+  if (t <= points[0].t) return points[0].v;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i];
+    if (t < b.t) return a.v + (b.v - a.v) * (t - a.t) / (b.t - a.t);
+  }
+  return points[points.length - 1].v;
+}
+/**
+ * Le niveau d'un son à l'instant `t` de la timeline, en amplitude (1 = 0 dB) : son volume, sa courbe, ses fondus
+ * linéaires. Le rendu fait le même calcul (keys.volume_filters).
+ */
+export function soundLevel(s: Sound, t: number): number {
+  const rel = t - s.at, len = s.out - s.in;
+  const fade = Math.min(1, s.fade_in ? Math.max(0, rel) / s.fade_in : 1) * Math.min(1, s.fade_out ? Math.max(0, len - rel) / s.fade_out : 1);
+  return 10 ** ((s.gain_db + curveAt(s.keys?.gain_db, s.in + rel)) / 20) * fade;
+}
+/** Les bornes de la courbe de volume dessinée sur un son, en dB ajoutés (haut et bas du son sur la timeline). */
+export const ENV_RANGE: [number, number] = [6, -30];
+/** Le son a un fondu ou une courbe de volume. */
+export const isShaped = (s: Sound) => !!(s.fade_in || s.fade_out || s.keys?.gain_db?.length);
 /**
  * Un texte écrit à la main, à l'écran (corriger un mot mal audible) : x, y le centre du texte (fraction de l'image),
  * size la hauteur de la police (fraction de la hauteur de l'image), angle en degrés.

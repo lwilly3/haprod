@@ -27,7 +27,8 @@ timeline.json (temps de la timeline en secondes, sauf `in` / `out` : temps dans 
                                                                              # style : smooth (défaut), cut ou slow (ZOOM_STYLES)
       "broll":   [{"id", "src", "at", "in", "out", "enter"?, "exit"?, "beat"?}], # plans de coupe, au-dessus de l'A-roll (muets)
       "motion":  [{"id", "at", "dur", "title", "kind", "idea", "enter"?, "exit"?, "beat"?}],  # motion design, au-dessus du B-roll
-      "audio":   [{"id", "src", "at", "in", "out", "gain_db", "role": "sfx" | "music", "motion"?}],
+      "audio":   [{"id", "src", "at", "in", "out", "gain_db", "role": "sfx" | "music", "motion"?,
+                   "fade_in"?, "fade_out"?, "keys"?}],               # fondus et courbe de volume : voir keys.py
       "texts":   [{"id", "at", "dur", "text", "x", "y", "size", "color", "angle"}],  # texte écrit à la main, au-dessus de tout
       "markers": [{"id", "t", "text", "kind": "chapter" | "note", "by": "user" | "ai", "done"}]
     }
@@ -64,7 +65,7 @@ from pathlib import Path
 from ...core import jobs
 from ...core.system import tool
 from ..animations import kit
-from . import library, media, service, transitions
+from . import keys, library, media, service, transitions
 from . import timeline as tl
 
 MONTAGE_DIR = "montage"
@@ -355,6 +356,7 @@ def clean(pid: str, raw: dict, source_duration: float) -> dict:
                 entry["beat"] = str(item["beat"])[:20]
             if track == "audio":
                 entry["gain_db"] = max(-60.0, min(_num(item.get("gain_db")), 12.0))
+                entry.update(keys.clean(track, item, b - a))
                 entry["role"] = "music" if item.get("role") == "music" else "sfx"
                 if item.get("motion"):
                     entry["motion"] = str(item["motion"])[:20]
@@ -441,7 +443,8 @@ def insert_aroll(timeline: dict, at: float, clip: dict) -> dict:
                           {**x, "id": _new_id(timeline, PREFIX[track]), "at": at, "dur": round(end - at, 3)}]
             else:
                 cut = round(x["in"] + at - x["at"], 3)
-                items += [{**x, "out": cut}, {**x, "id": _new_id(timeline, PREFIX[track]), "at": at, "in": cut}]
+                first, second = keys.split(x)
+                items += [{**first, "out": cut}, {**second, "id": _new_id(timeline, PREFIX[track]), "at": at, "in": cut}]
         timeline[track] = items
     for track in ("zooms", "broll", "motion", "audio", "texts"):
         for x in timeline.get(track) or []:
@@ -1275,6 +1278,10 @@ def build(pid: str) -> tuple[dict, list[str]]:
     for s in timeline["audio"]:
         out["audio"].append({"asset": asset_key(base / s["src"]), "at": s["at"], "in": s["in"], "out": s["out"],
                              "gain_db": s["gain_db"], "role": s["role"]})
+    shaped = sum(1 for s in timeline["audio"] if s.get("fade_in") or s.get("fade_out") or s.get("keys"))
+    if shaped:
+        problems.append(f"{shaped} son(s) avec un fondu ou une courbe de volume : volume fixe dans Resolve "
+                        "(exacts dans le rendu du studio)")
     ends = sum(1 for x in timeline["broll"] + timeline["motion"] for k in ("enter", "exit") if x.get(k))
     if ends:
         problems.append(f"{ends} entrée(s) ou sortie(s) de B-roll / motion : coupes franches dans Resolve "
@@ -1433,6 +1440,38 @@ def media_of(pid: str, timeline: dict) -> dict[str, dict]:
             out[src] = {"name": path.name, "duration": library.duration(path) if path.is_file() else None,
                         "url": f"/api/projects/{pid}/files/{src}"}
     return out
+
+
+# --- La musique sous la voix ------------------------------------------------------------------
+
+def duck_music(pid: str, sound_id: str, depth: float) -> None:
+    """
+    Écrit la courbe de volume d'une musique pour qu'elle passe `depth` dB sous la voix : pendant les mots de la
+    timeline et les clips insérés (qui ont leur propre son), pas pendant les silences ni les pauses. La courbe
+    remplace celle du son ; ce sont des points ordinaires, que le client retouche ensuite à la main.
+    """
+    from . import storyboard  # import tardif : storyboard importe montage
+
+    project = service.load(pid)
+    timeline = load(pid)
+    sound = next((s for s in timeline["audio"] if s["id"] == sound_id), None)
+    if sound is None:
+        raise ValueError("ce son n'est plus dans le montage")
+    spans = [(w.start, w.end) for w in storyboard.timeline_words(project, timeline)]
+    if not spans:
+        raise ValueError("pas de transcription de la vidéo : impossible de repérer la voix")
+    cursor = 0.0
+    for c in timeline["aroll"]:
+        length = c["out"] - c["in"]
+        if c.get("src") and not c.get("pause"):
+            spans.append((cursor, cursor + length))
+        cursor += length
+    points = keys.duck(sound, keys.speech(spans), max(-40.0, min(depth, -1.0)))
+    if points:
+        sound["keys"] = {**(sound.get("keys") or {}), "gain_db": points}
+    else:
+        sound.pop("keys", None)
+    save(pid, timeline)
 
 
 # --- Le transcript en temps de la timeline (pour Claude et l'interface) ---------------------

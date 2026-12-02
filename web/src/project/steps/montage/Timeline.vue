@@ -9,6 +9,8 @@
  * Les beats du storyboard pas encore faits, en pointillés sur leur piste à eux (au-dessus du motion : un beat peut
  * couvrir un plan déjà fait, pour le refaire), se glissent et se tirent aussi :
  * leurs bords s'aimantent aux mots (le début un peu avant un mot, la fin un peu après).
+ * La courbe de volume d'un son se dessine dessus (0 dB ajouté vers le haut, ENV_RANGE) : Alt + clic sur le son y
+ * ajoute un point, qu'on glisse ; Alt + clic sur un point le retire. Ses fondus sont les coins assombris.
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -16,6 +18,7 @@ import { useAltWheel } from "../../../lib/composables";
 import { fxName } from "../../../lib/transitions";
 import { MEDIA_DRAG, pauseOf, setMotionDur, trimAroll } from "./ops";
 import {
+  curveAt, ENV_RANGE, isShaped, type Sound,
   clipStarts, clone, fxMax, type ArollClip, type AvailableMedia, fxSpan, prevJoined, spanOf, type Broll, type FxEnd, type Motion, type MontageView, type Selection, type Timeline,
   type Track, type ZoomStyle,
 } from "./types";
@@ -51,7 +54,7 @@ const ROWS = [
   { key: "broll", h: 34 },
   { key: "aroll", h: 52 },
   { key: "voice", h: 38 },
-  { key: "music", h: 24 },
+  { key: "music", h: 34 },
   { key: "sfx", h: 24 },
 ] as const;
 type RowKey = (typeof ROWS)[number]["key"];
@@ -355,10 +358,89 @@ function down(e: PointerEvent, track: Track, id: string, mode: Mode = "move") {
     emit("blade", track, id, snap(t, [props.t]));
     return;
   }
+  if (track === "audio" && e.altKey && mode === "move") return addKey(e, id);
   sel.value = { item: { track, id } };
   drag = { track, id, mode, t0: t, origin: clone(props.tl), pts: snapPoints(id), moved: false };
   emit("hold", true);
   (e.target as HTMLElement).setPointerCapture(e.pointerId);
+}
+
+// --- la courbe de volume d'un son : ses points, dans le temps du média, en dB ajoutés à son volume
+const envY = (v: number) => 100 * (ENV_RANGE[0] - Math.max(ENV_RANGE[1], Math.min(v, ENV_RANGE[0]))) / (ENV_RANGE[0] - ENV_RANGE[1]);
+const fadeW = (s: Sound, key: "fade_in" | "fade_out") => Math.min(100, 100 * (s[key] ?? 0) / (s.out - s.in));
+/** La courbe sur la largeur du son : sa valeur aux deux bords, et les points entre eux. */
+function curvePath(s: Sound): string {
+  const pts = s.keys?.gain_db ?? [], len = s.out - s.in;
+  return [{ t: s.in, v: curveAt(pts, s.in) }, ...pts.filter((p) => p.t > s.in && p.t < s.out), { t: s.out, v: curveAt(pts, s.out) }]
+    .map((p) => `${(100 * (p.t - s.in) / len).toFixed(3)},${envY(p.v).toFixed(2)}`).join(" ");
+}
+/** Les points visibles du son (ceux d'un passage rogné restent, hors de vue) : `k` leur rang dans la courbe. */
+const keysIn = (s: Sound) => (s.keys?.gain_db ?? []).map((p, k) => ({ k, v: p.v, x: 100 * (p.t - s.in) / (s.out - s.in), y: envY(p.v) }))
+  .filter((p) => p.x >= 0 && p.x <= 100);
+/** La valeur sous la souris, au demi-dB ; tout près de 0, c'est 0 (le volume du son). */
+function valueAt(e: PointerEvent, rect: DOMRect): number {
+  const f = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+  const v = Math.round((ENV_RANGE[0] - f * (ENV_RANGE[0] - ENV_RANGE[1])) * 2) / 2;
+  return Math.abs(v) < 1.5 ? 0 : v;
+}
+let keyDrag: { id: string; k: number; rect: DOMRect; x0: number; y0: number; moved: boolean } | null = null;
+function holdKey(e: PointerEvent, id: string, k: number, rect: DOMRect) {
+  keyDrag = { id, k, rect, x0: e.clientX, y0: e.clientY, moved: false };
+  emit("hold", true);
+  (e.target as HTMLElement).setPointerCapture(e.pointerId);
+}
+/** Alt + clic sur un son : un point de plus, posé sur la courbe (le son ne change pas tant qu'on ne le glisse pas). */
+function addKey(e: PointerEvent, id: string) {
+  const s = props.tl.audio.find((x) => x.id === id);
+  if (!s) return;
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const t = round(Math.max(s.in, Math.min(s.out, s.in + timeAt(e) - s.at)));
+  sel.value = { item: { track: "audio", id } };
+  let k = -1;
+  emit("edit", (tl) => {
+    const x = tl.audio.find((y) => y.id === id);
+    if (!x) return;
+    const pts = [...(x.keys?.gain_db ?? [])];
+    // sur un point existant : on prend celui-là
+    k = pts.findIndex((p) => Math.abs(p.t - t) < 0.02);
+    if (k < 0) {
+      k = pts.findIndex((p) => p.t > t);
+      if (k < 0) k = pts.length;
+      pts.splice(k, 0, { t, v: Math.round(curveAt(pts, t) * 2) / 2 });
+    }
+    x.keys = { ...x.keys, gain_db: pts };
+  });
+  if (k >= 0) holdKey(e, id, k, rect);
+}
+/** Un point de la courbe : on le glisse ; Alt + clic le retire. */
+function downKey(e: PointerEvent, s: Sound, k: number) {
+  if (e.button !== 0) return;
+  e.stopPropagation();
+  if (props.tool === "blade") return;
+  if (e.altKey) {
+    emit("edit", (tl) => {
+      const x = tl.audio.find((y) => y.id === s.id), pts = x?.keys?.gain_db;
+      if (!x || !pts) return;
+      pts.splice(k, 1);
+      if (!pts.length) delete x.keys;
+    });
+    emit("commit");
+    return;
+  }
+  holdKey(e, s.id, k, (e.currentTarget as HTMLElement).parentElement!.getBoundingClientRect());
+}
+function dragKey(e: PointerEvent, d: NonNullable<typeof keyDrag>) {
+  if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 3) return;
+  d.moved = true;
+  const v = valueAt(e, d.rect), at = timeAt(e);
+  emit("edit", (tl) => {
+    const x = tl.audio.find((y) => y.id === d.id), pts = x?.keys?.gain_db, p = pts?.[d.k];
+    if (!x || !pts || !p) return;
+    // entre ses deux voisins, et dans le son : l'ordre des points ne change pas
+    const lo = Math.max(x.in, (pts[d.k - 1]?.t ?? -Infinity) + 0.02), hi = Math.min(x.out, (pts[d.k + 1]?.t ?? Infinity) - 0.02);
+    p.t = round(Math.max(lo, Math.min(hi, x.in + at - x.at)));
+    p.v = v;
+  });
 }
 
 /** Une transition : clic = la sélectionner ; tirer ses bords = changer sa durée. */
@@ -473,7 +555,9 @@ function edgeScroll() {
 }
 
 function dragTo(e: PointerEvent) {
-  if (ghostDrag) {
+  if (keyDrag) {
+    dragKey(e, keyDrag);
+  } else if (ghostDrag) {
     const t = timeAt(e);
     if (!ghostDrag.moved && Math.abs(t - ghostDrag.t0) * pps.value < 3) return;
     ghostDrag.moved = true;
@@ -502,6 +586,12 @@ function up() {
     if (drag.moved) emit("commit");
   }
   drag = null;
+  if (keyDrag) {
+    // un point ajouté compte même sans avoir bougé
+    emit("hold", false);
+    emit("commit");
+  }
+  keyDrag = null;
   rangeDrag = null;
   scrub = null;
   lastMove = null;
@@ -696,6 +786,15 @@ function motionState(id: string) {
           <i class="edge l" @pointerdown="down($event, 'audio', v.it.id, 'left')" />
           <span>{{ nameOf(v.it.src) }}</span>
           <i class="edge r" @pointerdown="down($event, 'audio', v.it.id, 'right')" />
+          <svg v-if="isShaped(v.it)" class="env" viewBox="0 0 100 100" preserveAspectRatio="none">
+            <polygon v-if="v.it.fade_in" class="fade" :points="`0,0 ${fadeW(v.it, 'fade_in')},0 0,100`" />
+            <polygon v-if="v.it.fade_out" class="fade" :points="`100,0 ${100 - fadeW(v.it, 'fade_out')},0 100,100`" />
+            <polyline v-if="v.it.keys?.gain_db?.length" class="curve" :points="curvePath(v.it)" vector-effect="non-scaling-stroke" />
+          </svg>
+          <template v-if="isSel('audio', v.it.id)">
+            <i v-for="p in keysIn(v.it)" :key="p.k" class="key" :style="{ left: `${p.x}%`, top: `${p.y}%` }"
+              :title="`${p.v > 0 ? '+' : ''}${p.v} dB`" @pointerdown="downKey($event, v.it, p.k)" />
+          </template>
         </div>
         <div v-for="v in sfxV" :key="v.it.id" class="item sfx" :class="{ on: isSel('audio', v.it.id) }"
           :style="{ top: `${tops.sfx + 2 + (sfxLanes.lane.get(v.it.id) ?? 0) * SFX_SUB}px`, height: `${SFX_SUB - 2}px`, left: `${x(v.a)}px`, width: `${Math.max(4, x(v.b - v.a))}px` }"
@@ -703,6 +802,15 @@ function motionState(id: string) {
           <i class="edge l" @pointerdown="down($event, 'audio', v.it.id, 'left')" />
           <span>{{ nameOf(v.it.src) }}</span>
           <i class="edge r" @pointerdown="down($event, 'audio', v.it.id, 'right')" />
+          <svg v-if="isShaped(v.it)" class="env" viewBox="0 0 100 100" preserveAspectRatio="none">
+            <polygon v-if="v.it.fade_in" class="fade" :points="`0,0 ${fadeW(v.it, 'fade_in')},0 0,100`" />
+            <polygon v-if="v.it.fade_out" class="fade" :points="`100,0 ${100 - fadeW(v.it, 'fade_out')},0 100,100`" />
+            <polyline v-if="v.it.keys?.gain_db?.length" class="curve" :points="curvePath(v.it)" vector-effect="non-scaling-stroke" />
+          </svg>
+          <template v-if="isSel('audio', v.it.id)">
+            <i v-for="p in keysIn(v.it)" :key="p.k" class="key" :style="{ left: `${p.x}%`, top: `${p.y}%` }"
+              :title="`${p.v > 0 ? '+' : ''}${p.v} dB`" @pointerdown="downKey($event, v.it, p.k)" />
+          </template>
         </div>
 
         <!-- plage sélectionnée, tête de lecture -->
@@ -760,6 +868,13 @@ function motionState(id: string) {
 .item.zoom.slow { background: linear-gradient(90deg, #F6DFA6, #E8B02F); }
 .item.broll { background: #3B82C4; color: #fff; }
 .item.music { background: #2F9E83; color: #fff; }
+.env { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.env .fade { fill: rgba(0, 0, 0, .38); }
+.env .curve { fill: none; stroke: #fff; stroke-width: 1.5; opacity: .95; }
+.key {
+  position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; box-sizing: border-box; border-radius: 50%;
+  background: #fff; border: 1.5px solid var(--ink); cursor: grab; z-index: 3;
+}
 .item.sfx { background: #D9663B; color: #fff; }
 .clip { background: #2B2C2E; border-right: 1px solid #fff; }
 /* sélectionné, le clip passe au-dessus des vignettes : il ne garde que son contour pour ne pas les masquer */

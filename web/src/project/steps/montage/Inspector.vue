@@ -27,6 +27,8 @@ const emit = defineEmits<{
   edit: [(t: Timeline) => void]; comment: [string?]; seek: [number]; insert: [AvailableMedia]; media: []; beat: []; rerender: [];
   /** mettre l'A-roll en pause sous un motion (on), ou la retirer */
   pause: [string, boolean];
+  /** passer une musique sous la voix : son id, et de combien de dB (négatif) */
+  duck: [string, number];
 }>();
 const sel = defineModel<Selection | null>("selection", { required: true });
 const { t: tr } = useI18n();
@@ -156,6 +158,12 @@ async function rememberGain() {
   }
 }
 const fmtGain = (db?: number) => (db ? `${db > 0 ? "+" : ""}${db} dB` : "0 dB");
+/** de combien de dB la musique passe sous la voix (gardé d'une musique à l'autre) */
+const duckDepth = ref(12);
+const FADE_MAX = 5;
+function setFade(key: "fade_in" | "fade_out", v: number) {
+  set<Sound>((x) => { if (v > 0) x[key] = v; else delete x[key]; });
+}
 const SOUND_ROLES = computed(() => [["sfx", tr("editing.inspector.sound")], ["music", tr("editing.inspector.music")]] as const);
 </script>
 
@@ -268,6 +276,21 @@ const SOUND_ROLES = computed(() => [["sfx", tr("editing.inspector.sound")], ["mu
             @click="rememberGain">{{ tr("editing.inspector.rememberGain", { gain: (item.data as Sound).gain_db }) }}</button>
           <Seg :model-value="(item.data as Sound).role" :options="SOUND_ROLES" size="sm"
             @update:model-value="(v: 'sfx' | 'music') => set<Sound>((x) => { x.role = v; })" />
+          <label v-for="key in (['fade_in', 'fade_out'] as const)" :key="key" class="f">
+            {{ tr(`editing.inspector.${key === "fade_in" ? "fadeIn" : "fadeOut"}`) }}
+            <b class="mono">{{ ((item.data as Sound)[key] ?? 0).toFixed(1) }} s</b>
+            <input type="range" min="0" :max="Math.min(FADE_MAX, (item.data as Sound).out - (item.data as Sound).in)" step="0.1"
+              :value="(item.data as Sound)[key] ?? 0" @input="setFade(key, num($event))" @dblclick="setFade(key, 0)">
+          </label>
+          <div v-if="(item.data as Sound).role === 'music'" class="row">
+            <button class="btn sm" :title="tr('editing.inspector.duckTitle')" @click="emit('duck', item.data.id, -duckDepth)">
+              {{ tr("editing.inspector.duck") }}</button>
+            <label class="depth mono">− <input v-model.number="duckDepth" class="input" type="number" min="3" max="30" step="1"> dB</label>
+          </div>
+          <button v-if="(item.data as Sound).keys?.gain_db?.length" class="link-btn"
+            @click="set<Sound>((x) => { delete x.keys; })">
+            {{ tr("editing.inspector.clearCurve", (item.data as Sound).keys!.gain_db!.length) }}</button>
+          <p class="hint">{{ tr("editing.inspector.curveHint") }}</p>
         </template>
 
         <template v-else-if="item.track === 'texts'">
@@ -368,6 +391,8 @@ fieldset { border: none; margin: 0; padding: 0; display: flex; flex-direction: c
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .actions .link-btn { font-size: 12.5px; }
 .hint { margin: 0; font-size: 12px; color: var(--faint); line-height: 1.5; }
+.depth { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.depth .input { width: 56px; height: 28px; padding: 0 6px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { border: 1px solid var(--line-strong); border-radius: 3px; background: #fff; padding: 5px 9px; font-size: 12.5px; cursor: pointer; }
 .chip:hover { border-color: var(--ink); }

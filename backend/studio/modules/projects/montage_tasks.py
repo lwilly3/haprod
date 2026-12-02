@@ -115,6 +115,12 @@ touche que sur demande explicite. Une coupe = deux clips ; "transition" : la tra
 précédent (null : coupe franche). Un clip avec `src` est un autre média inséré dans l'A-roll (un extrait, \
 une archive) : il passe en plein écran AVEC SON SON, la voix du client s'arrête le temps du clip ; pas de \
 transition avec lui. `gain_db` : le volume d'un clip (−20 à +12, absent : 0) ; tu peux le changer directement.
+- audio : un son ou une musique peut porter "fade_in" et "fade_out" (fondu d'entrée et de sortie, en \
+secondes) et une courbe de volume "keys": {{"gain_db": [{{"t": 12.0, "v": 0}}, {{"t": 12.4, "v": -12}}]}} : \
+`t` est le temps DANS LE MÉDIA (comme `in` / `out`, pas l'instant de la timeline : l'instant T de la timeline \
+correspond à t = in + T − at), `v` des dB AJOUTÉS à `gain_db` (0 : le volume du son, −12 : 12 dB dessous) ; \
+ligne droite entre deux points, valeur tenue avant le premier et après le dernier. Sers-t'en pour baisser une \
+musique sous un passage ou la faire monter dans un silence ; garde les champs que tu ne changes pas.
 - Insérer un clip dans l'A-roll (« mets l'extrait X à tel moment ») : ne le fais JAMAIS à la main dans \
 ta copie (il faudrait décaler tout ce qui suit). Écris {work}/insertions.json : \
 [{{"src": "<chemin listé dans contexte.md>", "at": <instant de la timeline, de préférence dans un silence \

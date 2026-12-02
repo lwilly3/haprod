@@ -104,7 +104,12 @@ export function bladeItem(tl: Timeline, track: Track, id: string, t: number): st
     const x = list[i];
     if (!x || t <= x.at + MIN || t >= x.at + x.out - x.in - MIN) return null;
     const cut = x.in + (t - x.at), nid = newId(tl, track === "broll" ? "b" : "s");
-    list.splice(i, 1, { ...x, out: round(cut) }, { ...x, id: nid, at: round(t), in: round(cut) });
+    // le fondu d'entrée reste à la première moitié, celui de sortie à la seconde ; la courbe (dans le temps du
+    // média) aux deux
+    const first = { ...x, out: round(cut) }, second = { ...x, id: nid, at: round(t), in: round(cut) };
+    delete (first as Sound).fade_out;
+    delete (second as Sound).fade_in;
+    list.splice(i, 1, first, second);
     return nid;
   }
   if (track === "zooms" || track === "texts") {

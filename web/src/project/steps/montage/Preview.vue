@@ -18,7 +18,7 @@ import { fxFrame, layersAt } from "../../../lib/transitions";
 import LayerVideo from "./LayerVideo.vue";
 import { releaseMedia } from "../../../lib/media";
 import {
-  type ArollClip, clipStarts, isImage, slideImage, tcd, TEXT_BORDER, TEXT_FADE, TEXT_FONT, type AnimState, type Beat, type MontageView, type TextNote, type Timeline, type Visual, zoomAmount,
+  type ArollClip, clipStarts, isImage, slideImage, tcd, TEXT_BORDER, TEXT_FADE, TEXT_FONT, type AnimState, type Beat, type MontageView, type TextNote, type Timeline, type Visual, zoomAmount, soundLevel,
 } from "./types";
 
 const props = defineProps<{
@@ -240,7 +240,8 @@ watch([t, playing], () => {
         a = new Audio(url);
         players.set(s.id, a);
       }
-      setGain(a, 10 ** (s.gain_db / 20));
+      // le volume du son à cet instant : sa courbe et ses fondus compris
+      setGain(a, soundLevel(s, t.value));
       const want = s.in + (t.value - s.at);
       if (Math.abs(a.currentTime - want) > 0.3) a.currentTime = want;
       if (a.paused) a.play().catch(() => {});

@@ -33,7 +33,7 @@ from typing import Callable
 from ...core import jobs
 from ...core.system import filter_script, h264, need_drawtext, tool
 from ...core.tasks import TaskContext
-from . import media, montage, service
+from . import keys, media, montage, service
 
 RENDER_DIR = "rendu"
 KIND = "project_long_render"
@@ -130,7 +130,8 @@ def plan(pid: str, quality: str) -> dict:
     overlays += [{"path": str(motions[m["id"]]), "at": m["at"], "in": 0.0, "out": m["dur"], "alpha": True,
                   "lane": "motion", "length": 0.0, **ends(m)}
                  for m in timeline["motion"]]
-    sounds = [{"path": str(base / s["src"]), "at": s["at"], "in": s["in"], "out": s["out"], "gain_db": s["gain_db"]}
+    sounds = [{"path": str(base / s["src"]), "at": s["at"], "in": s["in"], "out": s["out"], "gain_db": s["gain_db"],
+               **{k: s[k] for k in ("fade_in", "fade_out", "keys") if s.get(k)}}
               for s in timeline["audio"]]
     return {"project": pid, "quality": quality, "width": width, "height": height,
             "fps_num": info.get("fps_num") or 25, "fps_den": info.get("fps_den") or 1,
@@ -610,7 +611,7 @@ def mix_args(p: dict, aroll: Path, dest: Path, script: Path) -> list[str]:
             label = f"[s{len(sounds)}]"
             graph.append(f"{source}atrim=start={s['in']:.6f}:duration={s['out'] - s['in']:.6f},asetpts=PTS-STARTPTS,"
                          f"aresample={AUDIO_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,"
-                         f"volume={s['gain_db']}dB,adelay=delays={round(s['at'] * 1000)}:all=1{label}")
+                         f"{','.join(keys.volume_filters(s))},adelay=delays={round(s['at'] * 1000)}:all=1{label}")
             sounds.append(label)
         index += 1
     if len(sounds) > 1:

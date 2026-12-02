@@ -1720,6 +1720,23 @@ def redo_montage(pid: str):
     return _montage_view(pid)
 
 
+class MontageDuckRequest(BaseModel):
+    # la musique à passer sous la voix, et de combien de dB (négatif)
+    id: str
+    depth: float = -12.0
+
+
+@router.post("/{pid}/montage/duck")
+def duck_montage(pid: str, req: MontageDuckRequest):
+    """Écrit la courbe de volume d'une musique pour qu'elle baisse sous la voix."""
+    _check(pid)
+    try:
+        montage.duck_music(pid, req.id, req.depth)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return _montage_view(pid)
+
+
 class MontageChatRequest(BaseModel):
     text: str
     # la sélection dans la timeline : {"range": [a, b]} ou {"item": {"track", "id"}}

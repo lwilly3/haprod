@@ -153,6 +153,17 @@ export function useMontage(pid: string) {
   const undo = () => step(true);
   const redo = () => step(false);
 
+  /** Écrit la courbe de volume d'une musique pour qu'elle passe `depth` dB sous la voix. */
+  async function duck(id: string, depth: number) {
+    if (!(await saved())) return;
+    try {
+      receive(await post<MontageView>(`${base}/duck`, { id, depth }), true);
+      toast(t("editing.ducked"));
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  }
+
   /** Relance les rendus de motions ratés. */
   async function retryRenders() {
     try {
@@ -216,7 +227,7 @@ export function useMontage(pid: string) {
     window.removeEventListener("focus", loadAvailable);
   });
 
-  return { view, tl, available, dirty, failed, holding, busy, total, edit, shiftBeats, save, flush, undo, redo, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
+  return { view, tl, available, dirty, failed, holding, busy, total, edit, shiftBeats, save, flush, undo, redo, duck, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
 }
 
 export type MontageState = ReturnType<typeof useMontage>;
