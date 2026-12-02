@@ -14,6 +14,7 @@ quelle, avec les poids en accès libre.
 """
 import importlib.util
 import re
+import threading
 from pathlib import Path
 
 from ...config import DATA_DIR
@@ -35,6 +36,8 @@ NOT_PREPARED = ("cette voix n'est pas préparée sur ce poste, et il ne peut pas
                 "Exporte la voix depuis un poste où elle a déjà servi, puis importe l'archive ici.")
 
 _engine: dict = {}  # un seul modèle en mémoire : celui de la langue de la chaîne
+# le modèle ne dit qu'un texte à la fois : une écoute et un épisode en cours passent l'un après l'autre
+_busy = threading.Lock()
 
 
 def installed() -> bool:
@@ -114,59 +117,60 @@ def synthesize(text: str, voice_id: str, out: Path, entries: list[dict] | None =
 
     `pieces_dir` garde chaque morceau à part ; avec `redo`, seuls ces morceaux (leurs rangs) sont redits,
     les autres sont repris de `pieces_dir` : pour refaire un passage raté sans toucher au reste."""
-    import numpy as np
-    import scipy.io.wavfile
+    with _busy:
+        import numpy as np
+        import scipy.io.wavfile
 
-    parts = pieces(text)
-    if not parts:
-        raise ValueError("rien à dire")
-    engine = _load(model(language))
-    tts, state = engine["tts"], _voice(engine, voice_id)
-    rate = tts.sample_rate
-    chunks, report, applied, start = [], [], [], 0.0
-    silence = np.zeros(int(PAUSE * rate), dtype=np.int16)
-    for index, part in enumerate(parts):
-        if check_cancel:
-            check_cancel()
-        if on_piece:
-            on_piece(index, len(parts))
-        said = pronunciation.speak(part, entries)
-        applied += [w for w in said["applied"] if w not in applied]
-        kept = pieces_dir / f"{index:03d}.wav" if pieces_dir else None
-        if redo is not None and index not in redo and kept and kept.is_file():
-            audio = scipy.io.wavfile.read(kept)[1]
+        parts = pieces(text)
+        if not parts:
+            raise ValueError("rien à dire")
+        engine = _load(model(language))
+        tts, state = engine["tts"], _voice(engine, voice_id)
+        rate = tts.sample_rate
+        chunks, report, applied, start = [], [], [], 0.0
+        silence = np.zeros(int(PAUSE * rate), dtype=np.int16)
+        for index, part in enumerate(parts):
+            if check_cancel:
+                check_cancel()
+            if on_piece:
+                on_piece(index, len(parts))
+            said = pronunciation.speak(part, entries)
+            applied += [w for w in said["applied"] if w not in applied]
+            kept = pieces_dir / f"{index:03d}.wav" if pieces_dir else None
+            if redo is not None and index not in redo and kept and kept.is_file():
+                audio = scipy.io.wavfile.read(kept)[1]
+                report.append({"text": part, "spoken": said["text"], "start": round(start, 2),
+                               "seconds": round(len(audio) / rate, 2), "warning": None})
+                chunks += [audio, silence]
+                start += len(audio) / rate + PAUSE
+                continue
+            best = None
+            for _ in range(1 + RETRIES):
+                audio = tts.generate_audio(state, said["text"]).numpy()
+                pace = _pace(said["text"], len(audio) / rate)
+                if best is None or (pace is not None and abs(pace - USUAL) < abs(best[1] - USUAL)):
+                    best = (audio, pace)
+                if pace is None or SLOWEST <= pace <= FASTEST:
+                    break
+            audio, pace = best
+            warning = None
+            if pace is not None and pace > FASTEST:
+                warning = "dit trop vite : du texte a peut-être sauté"
+            elif pace is not None and pace < SLOWEST:
+                warning = "dit trop lentement : la voix ne s'est peut-être pas arrêtée"
+            audio = (np.clip(audio, -1, 1) * 32767).astype(np.int16)
+            if kept:
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                scipy.io.wavfile.write(kept, rate, audio)
             report.append({"text": part, "spoken": said["text"], "start": round(start, 2),
-                           "seconds": round(len(audio) / rate, 2), "warning": None})
+                           "seconds": round(len(audio) / rate, 2), "warning": warning})
             chunks += [audio, silence]
             start += len(audio) / rate + PAUSE
-            continue
-        best = None
-        for _ in range(1 + RETRIES):
-            audio = tts.generate_audio(state, said["text"]).numpy()
-            pace = _pace(said["text"], len(audio) / rate)
-            if best is None or (pace is not None and abs(pace - USUAL) < abs(best[1] - USUAL)):
-                best = (audio, pace)
-            if pace is None or SLOWEST <= pace <= FASTEST:
-                break
-        audio, pace = best
-        warning = None
-        if pace is not None and pace > FASTEST:
-            warning = "dit trop vite : du texte a peut-être sauté"
-        elif pace is not None and pace < SLOWEST:
-            warning = "dit trop lentement : la voix ne s'est peut-être pas arrêtée"
-        audio = (np.clip(audio, -1, 1) * 32767).astype(np.int16)
-        if kept:
-            kept.parent.mkdir(parents=True, exist_ok=True)
-            scipy.io.wavfile.write(kept, rate, audio)
-        report.append({"text": part, "spoken": said["text"], "start": round(start, 2),
-                       "seconds": round(len(audio) / rate, 2), "warning": warning})
-        chunks += [audio, silence]
-        start += len(audio) / rate + PAUSE
-    samples = np.concatenate(chunks[:-1])
-    out.parent.mkdir(parents=True, exist_ok=True)
-    scipy.io.wavfile.write(out, rate, samples)
-    return {"seconds": round(len(samples) / rate, 2), "voice": voice_id, "model": engine["model"], "applied": applied,
-            "pieces": report}
+        samples = np.concatenate(chunks[:-1])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        scipy.io.wavfile.write(out, rate, samples)
+        return {"seconds": round(len(samples) / rate, 2), "voice": voice_id, "model": engine["model"], "applied": applied,
+                "pieces": report}
 
 
 # --- Écoute depuis l'interface -----------------------------------------------------------

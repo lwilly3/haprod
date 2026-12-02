@@ -1,0 +1,381 @@
+"""
+L'épisode sans tournage d'un projet : le script est dit par une voix de synthèse, séquence par séquence, puis
+devient un short vertical (fond, voix, musique baissée sous la voix, titre, sous-titres mot à mot).
+
+Une séquence est une section du script (un titre `##` et le texte qui le suit). Le texte placé avant la
+première section (titre du script, durée visée…) n'est pas dit ; un script sans section est une seule séquence.
+Chaque séquence a son audio, qui s'écoute et se refait seul. L'audio est daté par une empreinte du texte donné
+à la voix (lexique de prononciation appliqué), de la voix et du modèle : dès que l'un change, la séquence est
+« à refaire ».
+
+  voiceover/voiceover.json      les réglages et l'état de chaque séquence
+  voiceover/seq/<id>.wav        l'audio d'une séquence ; seq/<id>/NNN.wav ses morceaux (pour n'en redire qu'un)
+  voiceover/voix.wav            la voix entière, les séquences bout à bout
+  voiceover/music.<ext>         la musique choisie (sinon une nappe de synthèse)
+  voiceover/short/              le dossier de rendu ; renders/short.mp4 le fichier fini
+
+Le chemin de la voix au fichier est celui de animations/voiceover.py.
+"""
+import hashlib
+import json
+import re
+import shutil
+import time
+from pathlib import Path
+
+from ...core import jobs
+from ...core.tasks import TaskContext
+from ..animations import voiceover as short
+from ..settings import pronunciation, speech, voices
+from ..settings import service as settings
+from . import script, service
+
+DIR = "voiceover"
+STATE_FILE = "voiceover.json"
+VOICE_KIND = "project_voiceover_voice"
+RENDER_KIND = "project_voiceover_render"
+# le silence entre deux séquences, plus long que celui qui sépare deux phrases
+SEQUENCE_PAUSE = 0.7
+MUSIC_TYPES = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac")
+MAX_MUSIC_BYTES = 80 * 1024 * 1024
+INTRO = "intro"
+
+
+def _dir(pid: str) -> Path:
+    return service.project_dir(pid) / DIR
+
+
+def _read(pid: str) -> dict:
+    try:
+        data = json.loads((_dir(pid) / STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    return {"voice": data.get("voice"), "title": data.get("title"), "kicker": data.get("kicker"),
+            "numbers": data.get("numbers", True), "sequences": data.get("sequences") or {},
+            "render": data.get("render")}
+
+
+def _write(pid: str, data: dict) -> None:
+    folder = _dir(pid)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / STATE_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _plain(md: str) -> str:
+    """Le texte à dire d'un bloc du script : sans la syntaxe Markdown, une ligne par ligne du bloc."""
+    lines = []
+    for line in md.split("\n"):
+        line = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", line)
+        line = re.sub(r"\[([^\]]*)\]\([^)]*\)|[*_`>#]", lambda m: m.group(1) or "", line)
+        if line.strip():
+            lines.append(" ".join(line.split()))
+    return "\n".join(lines)
+
+
+def sequences(pid: str) -> list[dict]:
+    """Les séquences à dire, dans l'ordre du script : [{"id", "title", "text"}], sans celles qui sont vides."""
+    blocks = script.load(pid)["blocks"]
+    sectioned = any(re.match(r"^#{2,}\s", b["md"]) for b in blocks)
+    out: list[dict] = []
+    current = None if sectioned else {"id": INTRO, "title": "", "parts": []}
+    for block in blocks:
+        heading = re.match(r"^(#+)\s+(.*)", block["md"])
+        if heading:
+            if current and current["parts"]:
+                out.append(current)
+            # le titre du script (#) n'ouvre pas une séquence : ce qui le suit n'est pas dit
+            current = {"id": block["id"], "title": _plain(heading.group(2)), "parts": []} if len(heading.group(1)) > 1 \
+                else (None if sectioned else current)
+        elif current is not None:
+            text = _plain(block["md"])
+            if text:
+                current["parts"].append(text)
+    if current and current["parts"]:
+        out.append(current)
+    return [{"id": s["id"], "title": s["title"], "text": "\n".join(s["parts"])} for s in out]
+
+
+def _voice(data: dict) -> str | None:
+    known = {v["id"] for v in voices.voices()}
+    return data["voice"] if data["voice"] in known else voices.default()
+
+
+def _print(text: str, voice_id: str | None) -> str:
+    """L'empreinte de ce qui a été dit : le texte tel que la voix le reçoit, la voix, le modèle."""
+    said = pronunciation.speak(text)["text"]
+    model = speech.MODELS.get(settings.language(), "")
+    return hashlib.sha1(f"{said}|{voice_id}|{model}".encode("utf-8")).hexdigest()[:16]
+
+
+def _audio(pid: str, sid: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", sid):
+        raise ValueError("séquence inconnue")
+    return _dir(pid) / "seq" / f"{sid}.wav"
+
+
+def audio(pid: str, sid: str) -> Path:
+    path = _audio(pid, sid)
+    if not path.is_file():
+        raise ValueError("séquence sans audio")
+    return path
+
+
+def video(pid: str) -> Path:
+    path = _dir(pid) / "short" / "renders" / "short.mp4"
+    if not path.is_file():
+        raise ValueError("pas encore de short")
+    return path
+
+
+def music(pid: str) -> Path | None:
+    found = [p for p in _dir(pid).glob("music.*") if p.suffix.lower() in MUSIC_TYPES]
+    return found[0] if found else None
+
+
+def set_music(pid: str, name: str, content: bytes) -> None:
+    suffix = Path(name).suffix.lower()
+    if suffix not in MUSIC_TYPES:
+        raise ValueError("musique : un fichier audio (mp3, wav, m4a, ogg, flac)")
+    if len(content) > MAX_MUSIC_BYTES:
+        raise ValueError("musique trop lourde : 80 Mo au plus")
+    remove_music(pid)
+    _dir(pid).mkdir(parents=True, exist_ok=True)
+    (_dir(pid) / f"music{suffix}").write_bytes(content)
+    (_dir(pid) / "music.txt").write_text(Path(name).name, encoding="utf-8")
+
+
+def remove_music(pid: str) -> None:
+    for path in _dir(pid).glob("music.*"):
+        path.unlink()
+
+
+def _music_name(pid: str) -> str | None:
+    if not music(pid):
+        return None
+    try:
+        return (_dir(pid) / "music.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return music(pid).name
+
+
+def _job(pid: str, kind: str) -> jobs.Job | None:
+    found = [j for j in jobs.list_jobs(service.MODULE) if j.kind == kind and j.payload.get("project") == pid]
+    return found[-1] if found else None
+
+
+def _job_view(job: jobs.Job | None) -> dict | None:
+    if not job:
+        return None
+    return {"id": job.id, "status": job.status, "running": not job.finished, "error": job.error,
+            "progress": job.progress, "activity": job.state.get("activity"), "current": job.state.get("current")}
+
+
+def _title(data: dict, project: dict) -> str:
+    return project.get("title") or "" if data["title"] is None else data["title"]
+
+
+def _kicker(data: dict, project: dict) -> str:
+    return (project.get("series") or {}).get("name") or "" if data["kicker"] is None else data["kicker"]
+
+
+def _render_print(pid: str, data: dict, project: dict, items: list[dict], voice_id: str | None) -> str:
+    """L'empreinte de ce que le short montre : les séquences dites, le titre, la musique, le texte affiché."""
+    track = music(pid)
+    parts = [*(_print(s["text"], voice_id) for s in items), _title(data, project), _kicker(data, project),
+             str(data["numbers"]), f"{track.name}:{track.stat().st_mtime_ns}" if track else ""]
+    return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def view(pid: str, project: dict) -> dict:
+    data, items = _read(pid), sequences(pid)
+    voice_id = _voice(data)
+    rows = []
+    for s in items:
+        done = data["sequences"].get(s["id"])
+        ready = bool(done) and _audio(pid, s["id"]).is_file()
+        fresh = ready and done["print"] == _print(s["text"], voice_id)
+        rows.append({**s, "words": len(s["text"].split()), "status": "ready" if fresh else "stale" if ready else "todo",
+                     "seconds": done["seconds"] if ready else None, "warnings": done.get("warnings", []) if fresh else [],
+                     "at": done.get("at") if ready else None})
+    rendered = data["render"] if data["render"] and (_dir(pid) / "short" / "renders" / "short.mp4").is_file() else None
+    return {
+        "settings": {"voice": voice_id, "title": _title(data, project), "kicker": _kicker(data, project),
+                     "numbers": data["numbers"], "music": _music_name(pid)},
+        "speech": speech.status(),
+        "sequences": rows,
+        "seconds": round(sum(r["seconds"] or 0 for r in rows) + SEQUENCE_PAUSE * max(len(rows) - 1, 0), 1),
+        "voice_job": _job_view(_job(pid, VOICE_KIND)),
+        "render_job": _job_view(_job(pid, RENDER_KIND)),
+        "render": {**rendered, "stale": rendered["print"] != _render_print(pid, data, project, items, voice_id)}
+        if rendered else None,
+    }
+
+
+def set_settings(pid: str, values: dict) -> None:
+    data = _read(pid)
+    if "voice" in values:
+        voices.audio(str(values["voice"]))
+        data["voice"] = str(values["voice"])
+    for key in ("title", "kicker"):
+        if key in values:
+            data[key] = " ".join(str(values[key] or "").split())[:120]
+    if "numbers" in values:
+        data["numbers"] = bool(values["numbers"])
+    _write(pid, data)
+
+
+def _busy(pid: str) -> bool:
+    return any(job and not job.finished for job in (_job(pid, VOICE_KIND), _job(pid, RENDER_KIND)))
+
+
+def start_voice(pid: str, ids: list[str] | None) -> None:
+    """Dit des séquences : celles qu'on nomme, sinon toutes celles qui n'ont pas d'audio à jour."""
+    if _busy(pid):
+        raise ValueError("une génération est déjà en cours pour ce projet")
+    if not speech.installed():
+        raise ValueError("le moteur de voix n'est pas installé : mets le studio à jour")
+    speech.model()
+    data = _read(pid)
+    voice_id = _voice(data)
+    if not voice_id:
+        raise ValueError("aucune voix dans le studio : importe-en une dans Réglages, onglet Voix")
+    items = sequences(pid)
+    known = {s["id"] for s in items}
+    if ids is None:
+        ids = [s["id"] for s in items
+               if not (data["sequences"].get(s["id"]) and _audio(pid, s["id"]).is_file()
+                       and data["sequences"][s["id"]]["print"] == _print(s["text"], voice_id))]
+    ids = [i for i in ids if i in known]
+    if not ids:
+        raise ValueError("aucune séquence à dire : le script n'a pas de texte, ou tout est déjà à jour")
+    jobs.create(service.MODULE, VOICE_KIND, {"project": pid, "sequences": ids, "voice": voice_id})
+
+
+def start_render(pid: str, project: dict) -> None:
+    if _busy(pid):
+        raise ValueError("une génération est déjà en cours pour ce projet")
+    state = view(pid, project)
+    if not state["sequences"]:
+        raise ValueError("le script n'a pas de texte à dire")
+    waiting = [s["title"] or "le texte" for s in state["sequences"] if s["status"] != "ready"]
+    if waiting:
+        raise ValueError("il reste des séquences à dire : " + ", ".join(waiting))
+    jobs.create(service.MODULE, RENDER_KIND, {"project": pid})
+
+
+def cancel(pid: str) -> None:
+    for kind in (VOICE_KIND, RENDER_KIND):
+        job = _job(pid, kind)
+        if job and not job.finished:
+            jobs.cancel(job)
+
+
+# --- Côté worker ---------------------------------------------------------------------------
+
+def _say(pid: str, sequence: dict, voice_id: str, redo: set[int] | None = None, on_piece=None, check_cancel=None) -> dict:
+    """Dit une séquence (ou seulement les morceaux `redo`) et note son état."""
+    sid = sequence["id"]
+    result = speech.synthesize(sequence["text"], voice_id, _audio(pid, sid), pieces_dir=_dir(pid) / "seq" / sid,
+                               redo=redo, on_piece=on_piece, check_cancel=check_cancel)
+    data = _read(pid)
+    data["sequences"][sid] = {
+        "print": _print(sequence["text"], voice_id), "seconds": result["seconds"], "at": time.time(),
+        "pieces": [{"start": p["start"], "seconds": p["seconds"]} for p in result["pieces"]],
+        "warnings": [f"{p['warning']} : « {p['text']} »" for p in result["pieces"] if p["warning"]]}
+    _write(pid, data)
+    return data["sequences"][sid]
+
+
+def run_voice(ctx: TaskContext) -> None:
+    pid, voice_id = ctx.payload["project"], ctx.payload["voice"]
+    wanted = ctx.payload["sequences"]
+    todo = [s for s in sequences(pid) if s["id"] in wanted]
+    ctx.set_status("working")
+    for index, sequence in enumerate(todo):
+        ctx.state["current"] = sequence["id"]
+        ctx.state["activity"] = sequence["title"] or "le texte"
+
+        def on_piece(done: int, total: int, index: int = index) -> None:
+            ctx.progress = (index + done / total) / len(todo)
+            ctx.save(force=True)
+
+        # un texte changé donne d'autres morceaux : on ne garde pas ceux de l'ancien
+        shutil.rmtree(_dir(pid) / "seq" / sequence["id"], ignore_errors=True)
+        _say(pid, sequence, voice_id, on_piece=on_piece, check_cancel=ctx.check_cancel)
+    ctx.state["current"] = ctx.state["activity"] = None
+
+
+def _assemble(pid: str, items: list[dict]) -> list[dict]:
+    """Met les séquences bout à bout dans voix.wav. Rend leurs morceaux, datés dans la voix entière :
+    [{"sequence", "piece", "start", "end"}]."""
+    import numpy as np
+    import scipy.io.wavfile
+
+    data = _read(pid)
+    chunks, pieces, start, rate = [], [], 0.0, None
+    for s in items:
+        rate, samples = scipy.io.wavfile.read(_audio(pid, s["id"]))
+        for index, piece in enumerate(data["sequences"][s["id"]]["pieces"]):
+            pieces.append({"sequence": s["id"], "piece": index, "start": start + piece["start"],
+                           "end": start + piece["start"] + piece["seconds"]})
+        chunks += [samples, np.zeros(int(SEQUENCE_PAUSE * rate), dtype=samples.dtype)]
+        start += len(samples) / rate + SEQUENCE_PAUSE
+    scipy.io.wavfile.write(_dir(pid) / "voix.wav", rate, np.concatenate(chunks[:-1]))
+    return pieces
+
+
+def run_render(ctx: TaskContext) -> None:
+    from ..transcript import tasks as transcript
+
+    pid = ctx.payload["project"]
+    project = service.load(pid)
+    data, items = _read(pid), sequences(pid)
+    voice_id = _voice(data)
+    folder = _dir(pid)
+    text = "\n".join(s["text"] for s in items)
+    pieces = [_assemble(pid, items)]
+    labels = {"transcription": "cale les sous-titres sur la voix", "display": "prépare le texte affiché",
+              "video": "assemble le fond, la voix et la musique", "render": "rend la vidéo"}
+    shares = {"transcription": 0.0, "display": 0.2, "video": 0.25, "render": 0.35}
+    redone: list[str] = []
+
+    def on_stage(stage: str) -> None:
+        ctx.state["activity"] = labels[stage]
+        ctx.progress = shares[stage]
+        ctx.save(force=True)
+
+    def on_progress(value: float, _stage: str) -> None:
+        ctx.progress = shares["render"] + (1 - shares["render"]) * value
+        ctx.save()
+
+    def redo(instants: list[float]) -> bool:
+        """Redit les morceaux où Whisper n'entend pas le script, séquence par séquence."""
+        margin = short.PAUSE_MARGIN
+        again: dict[str, set[int]] = {}
+        for piece in pieces[0]:
+            if any(piece["start"] - margin <= t <= piece["end"] + margin for t in instants):
+                again.setdefault(piece["sequence"], set()).add(piece["piece"])
+        if not again:
+            return False
+        ctx.state["activity"] = "redit un passage que la voix avait sauté"
+        ctx.save(force=True)
+        for s in items:
+            if s["id"] in again:
+                _say(pid, s, voice_id, redo=again[s["id"]], check_cancel=ctx.check_cancel)
+                redone.append(s["title"] or "le texte")
+        pieces[0] = _assemble(pid, items)
+        return True
+
+    ctx.set_status("working")
+    measures = short.produce(
+        folder / "short", folder / "voix.wav", text, title=_title(data, project), kicker=_kicker(data, project),
+        music=music(pid), language=settings.language(), numbers=data["numbers"], redo=redo,
+        engine=transcript._pick_engine(), on_stage=on_stage, on_progress=on_progress, check_cancel=ctx.check_cancel)
+    data = _read(pid)
+    data["render"] = {"print": _render_print(pid, data, project, items, voice_id), "at": time.time(),
+                      "seconds": measures["duree_s"], "missing": measures.get("passages_non_dits", []),
+                      "redone": redone, "shown": (measures.get("affichage") or {}).get("gardes", []),
+                      "shown_error": (measures.get("affichage") or {}).get("erreur"),
+                      "timings": {k: measures.get(k) for k in ("transcription_s", "video_source_s", "rendu_s")}}
+    _write(pid, data)
+    ctx.state["activity"] = None

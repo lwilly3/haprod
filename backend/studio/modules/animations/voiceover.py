@@ -1,0 +1,349 @@
+"""
+D'une voix off à un short vertical fini, sans tournage (docs/cahier-des-charges-series.md, sections G et M,
+voie 1) : le rendu des animations fait le travail, sur une « vidéo source » fabriquée ici.
+
+  1. Whisper cale les mots de la voix (les sous-titres mot à mot) ;
+  2. ffmpeg fabrique video.mp4 : un fond 1080×1920, la voix, la musique baissée sous la voix ;
+  3. HyperFrames rend par-dessus une slide de titre (un modèle à emplacements) et les sous-titres.
+
+Avec le script, les sous-titres reprennent son texte (Whisper écorche les noms propres) : Whisper ne sert plus
+qu'à caler les mots, et un passage du script que la voix n'a pas dit est signalé, ou redit si l'appelant sait
+refaire la voix (`redo`). L'assistant du studio peut proposer le texte affiché : le script écrit les nombres
+en lettres pour la voix, l'écran les veut en chiffres ; seuls les changements qui posent un nombre sont gardés.
+
+Sert à l'épisode sans tournage d'un projet (projects/voiceover.py) et à l'outil tools/short_sans_tournage.py.
+"""
+import difflib
+import html
+import json
+import re
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from ...core import agent
+from ...core.system import h264, tool
+from ..settings.service import claude_model
+from ..transcript import cues, mlx_engine
+from . import captions, kit
+from . import render as montage
+
+SIZE = (1080, 1920)
+FPS = 30
+VIDEO_FILE = "video.mp4"
+# le silence gardé après le dernier mot, pour que la fin ne tombe pas sur la voix
+TAIL = 0.8
+# voix de synthèse : combien de fois redire un morceau où un passage a sauté, et la marge autour du morceau
+REDO_ROUNDS = 2
+# un passage du script d'au moins tant de mots, dont Whisper n'entend pas la moitié, compte comme non dit
+UNHEARD_MIN_WORDS = 4
+PAUSE_MARGIN = 0.4
+# la musique : son niveau hors voix, puis la baisse quand la voix parle (compresseur piloté par la voix)
+MUSIC_LEVEL = "-16dB"
+DUCK = "threshold=0.02:ratio=10:attack=15:release=450"
+MUSIC_FADE = 0.6
+# le niveau final d'une vidéo en ligne
+LOUDNESS = "loudnorm=I=-14:TP=-1.5:LRA=11"
+# une nappe de synthèse (accord de la mineur), pour essayer la baisse sous la voix sans fichier de musique
+PAD = ("aevalsrc='0.22*sin(2*PI*110*t)+0.18*sin(2*PI*220*t)+0.14*sin(2*PI*261.63*t)+0.14*sin(2*PI*329.63*t)'"
+       ":s=48000,tremolo=f=0.4:d=0.5,lowpass=f=1400")
+# au-delà, un passage du script n'a pas pu être dit dans le temps que la voix lui laisse (≈ 16 caractères
+# par seconde à 3 mots par seconde)
+SPOKEN_MAX_RATE = 32
+DISPLAY_FILE = "texte-affiche.txt"
+DISPLAY_SYSTEM = """\
+You prepare the on-screen captions of a short video from the script read by a synthetic voice. The script \
+spells numbers out in words so that the voice says them right; on screen they must be digits.
+For each line of the script, return the same line where every number written in words becomes digits: years, \
+quantities, ordinals, percentages, times, amounts ("mille quatre cent soixante-douze" -> "1472", \
+"vingt pour cent" -> "20 %"). Follow the typographic conventions of the language of the script.
+Change nothing else: same words, same order, same punctuation, same proper nouns, same number of lines. \
+A number word used as an article or pronoun ("un pays", "une ville", "l'un d'eux") stays as it is."""
+DISPLAY_SCHEMA = {"type": "object", "required": ["lines"],
+                  "properties": {"lines": {"type": "array", "items": {"type": "string"}}}}
+TITLE_ID = "s1"
+TITLE_SECONDS = 4.0
+
+
+def run(args: list[str]) -> None:
+    proc = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg a échoué : {proc.stderr.strip()[-600:]}")
+
+
+def transcribe(voice: Path, language: str, engine=None, check_cancel=lambda: None) -> list[dict]:
+    """Les mots de la voix, [{text, start, end}], par le moteur Whisper du studio (`engine` : celui du worker,
+    déjà chargé ; sinon un moteur est ouvert pour l'occasion)."""
+    if engine is None:
+        if mlx_engine.available():
+            engine = mlx_engine.MlxEngine()
+        else:
+            from ..transcript.whisper import Engine
+            engine = Engine()
+    words: list[dict] = []
+
+    def on_segment(segment: cues.Segment, _total: float) -> None:
+        words.extend({"text": w.text, "start": w.start, "end": w.end} for w in segment.words)
+
+    def on_status(status: str) -> None:
+        # le moteur repart de zéro quand il bascule du GPU au processeur
+        if status == "reset":
+            words.clear()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        wav = Path(tmp) / "voix.wav"
+        cues.extract_audio(voice, wav)
+        engine.transcribe(wav, language, on_status, on_segment, check_cancel)
+    return words
+
+
+def _norm(word: str) -> str:
+    return re.sub(r"[^\w]", "", word.lower())
+
+
+def align(script: str, words: list[dict]) -> tuple[list[dict], list[str]]:
+    """Les mots du script, calés sur ceux que Whisper a entendus. Là où les deux diffèrent (nom propre
+    écorché, nombre écrit en lettres), le passage du script se partage le temps du passage entendu.
+    Renvoie aussi les passages du script qui n'ont pas la place d'avoir été dits."""
+    heard = captions.merge_elisions(words)
+    wanted: list[str] = []
+    for token in script.split():
+        # « Cameroun ? » : la ponctuation détachée reste avec son mot, pas dans un sous-titre à elle seule
+        if wanted and not _norm(token):
+            wanted[-1] += " " + token
+        else:
+            wanted.append(token)
+    matcher = difflib.SequenceMatcher(a=[_norm(w) for w in wanted], b=[_norm(w["text"]) for w in heard],
+                                      autojunk=False)
+    out: list[dict] = []
+    missing: list[str] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            out += [{"text": " " + wanted[i], "start": heard[j]["start"], "end": heard[j]["end"]}
+                    for i, j in zip(range(i1, i2), range(j1, j2))]
+        elif i2 > i1:
+            # sans mot entendu en face : le blanc entre le mot d'avant et celui d'après
+            start = heard[j1]["start"] if j2 > j1 else (heard[j1 - 1]["end"] if j1 else 0.0)
+            end = heard[j2 - 1]["end"] if j2 > j1 else (heard[j1]["start"] if j1 < len(heard) else start)
+            texts = wanted[i1:i2]
+            total = sum(len(t) for t in texts)
+            # « 1914 » entendu pour « mille neuf cent quatorze » : Whisper donne peu de temps à un nombre, le
+            # passage est pourtant dit
+            number = any(re.search(r"\d", w["text"]) for w in heard[j1:j2])
+            # pas la place d'avoir été dit ; ou la place y est mais Whisper n'y entend presque rien : la voix a
+            # bredouillé (plusieurs mots du script pour moins de la moitié en face)
+            no_room = total > SPOKEN_MAX_RATE * max(end - start, 0.0) and total > 6
+            unheard = len(texts) >= UNHEARD_MIN_WORDS and (j2 - j1) * 2 < len(texts)
+            if (no_room or unheard) and not number:
+                missing.append(f"{' '.join(texts)} (vers {start:.1f} s)")
+            t = start
+            for text in texts:
+                d = (end - start) * len(text) / total
+                out.append({"text": " " + text, "start": t, "end": t + d})
+                t += d
+    return out, missing
+
+
+def display_text(script: str, directory: Path, check_cancel=lambda: None) -> tuple[str, list[str], list[str]]:
+    """Le texte à afficher, proposé par l'assistant du studio : (texte, changements gardés, changements refusés).
+    Un changement n'est gardé que s'il pose un nombre en chiffres ; sinon la ligne du script reste telle quelle."""
+    lines = [line.strip() for line in script.splitlines() if line.strip()]
+    prompt = "Script, one line per sentence:\n" + "\n".join(f"{i + 1}. {line}" for i, line in enumerate(lines))
+    output = None
+    for event in agent.stream(prompt, directory, DISPLAY_SYSTEM, None, claude_model("light"), check_cancel,
+                              tools="Read", json_schema=DISPLAY_SCHEMA):
+        if event.get("type") == "result":
+            if event.get("is_error"):
+                raise RuntimeError(event.get("result") or f"{agent.name()} a renvoyé une erreur")
+            output = event.get("structured_output")
+    proposed = [re.sub(r"^\d+\.\s+", "", str(line)).strip() for line in (output or {}).get("lines") or []]
+    if len(proposed) != len(lines):
+        raise RuntimeError(f"{agent.name()} a rendu {len(proposed)} lignes pour {len(lines)} : texte affiché ignoré")
+    shown, kept, refused = [], [], []
+    for line, new in zip(lines, proposed):
+        a, b = line.split(), new.split()
+        changes = [(" ".join(a[i1:i2]), " ".join(b[j1:j2]))
+                   for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes()
+                   if tag != "equal"]
+        # « 1472, » ou « 20 % » : chaque morceau ajouté porte un chiffre ou n'est que de la ponctuation
+        ok = all(after and all(re.search(r"\d", t) or not _norm(t) for t in after.split()) for _, after in changes)
+        (kept if ok else refused).extend(f"{before} -> {after}" for before, after in changes)
+        shown.append(new if ok else line)
+    return "\n".join(shown) + "\n", kept, refused
+
+
+def build_video(voice: Path, music: Path | None, background: Path | None, duration: float, dest: Path) -> None:
+    """Le fond, la voix et la musique baissée sous la voix : la « vidéo source » que le rendu attend."""
+    width, height = SIZE
+    design = kit.design()
+    args = [tool("ffmpeg"), "-y", "-v", "error"]
+    if background:
+        args += ["-loop", "1", "-framerate", str(FPS), "-i", str(background)]
+        # remplit le cadre, puis assombrit : les sous-titres et la slide doivent rester lisibles
+        picture = (f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+                   f"eq=brightness=-0.12:saturation=0.9")
+    else:
+        colors = ":".join(f"c{i}=0x{design[k].lstrip('#')}" for i, k in enumerate(("card", "card-2", "card", "line")))
+        args += ["-f", "lavfi", "-i", f"gradients=s={width}x{height}:r={FPS}:{colors}:nb_colors=4:speed=0.012"]
+        picture = "[0:v]null"
+    args += ["-i", str(voice)]
+    if music:
+        args += ["-stream_loop", "-1", "-i", str(music)]
+    else:
+        args += ["-f", "lavfi", "-i", PAD]
+    stereo = "aresample=48000,aformat=channel_layouts=stereo"
+    filters = [
+        f"{picture},setsar=1,format=yuv420p[v]",
+        f"[1:a]{stereo},apad=pad_dur={TAIL},asplit=2[voice][key]",
+        f"[2:a]{stereo},volume={MUSIC_LEVEL},afade=t=in:d={MUSIC_FADE},"
+        f"afade=t=out:st={max(duration - MUSIC_FADE, 0):.3f}:d={MUSIC_FADE}[music]",
+        f"[music][key]sidechaincompress={DUCK}[ducked]",
+        f"[voice][ducked]amix=inputs=2:normalize=0:duration=first,{LOUDNESS},aresample=48000[a]",
+    ]
+    # une image clé par seconde : le rendu HyperFrames s'y déplace sans figer
+    args += ["-filter_complex", ";".join(filters), "-map", "[v]", "-map", "[a]", "-t", f"{duration:.3f}",
+             *h264(20, "veryfast"), "-g", str(FPS), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
+             str(dest)]
+    run(args)
+
+
+def title_slide(kicker: str, title: str, seconds: float) -> str:
+    """Un modèle à emplacements : la composition est fixe, seuls le surtitre et le titre changent."""
+    out = seconds - 0.45
+    return f"""<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../style.css">
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+<style>
+  .intro {{ position: absolute; left: 90px; right: 90px; top: 300px; }}
+  .intro .kicker {{ font-size: 34px; color: var(--accent); margin-bottom: 26px; }}
+  /* la couleur du texte est posée sur #stage, qu'une sous-composition ne garde pas : on la redit */
+  .intro .title {{ font-size: 92px; color: var(--text); }}
+  .intro .rule {{ height: 8px; width: 240px; margin-top: 40px; background: var(--accent); transform-origin: left center; }}
+</style>
+</head>
+<body>
+<div id="stage" class="short" data-composition-id="{TITLE_ID}" data-duration="{seconds}">
+  <div class="card intro">
+    <div class="kicker">{html.escape(kicker)}</div>
+    <div class="title">{html.escape(title)}</div>
+    <div class="rule"></div>
+  </div>
+</div>
+<script>
+  window.__timelines = window.__timelines || {{}};
+  const tl = gsap.timeline({{ paused: true }});
+  gsap.set(".intro, .intro .kicker, .intro .title", {{ autoAlpha: 0 }});
+  gsap.set(".intro .rule", {{ scaleX: 0 }});
+  tl.fromTo(".intro", {{ y: 60 }}, {{ y: 0, duration: 0.6, ease: "power3.out" }}, 0)
+    .to(".intro", {{ autoAlpha: 1, duration: 0.3 }}, 0)
+    .to(".intro .kicker", {{ autoAlpha: 1, duration: 0.3 }}, 0.2)
+    .fromTo(".intro .title", {{ y: 24 }}, {{ y: 0, autoAlpha: 1, duration: 0.5, ease: "power3.out" }}, 0.35)
+    .to(".intro .rule", {{ scaleX: 1, duration: 0.6, ease: "power2.inOut" }}, 0.7)
+    .to(".intro", {{ y: -30, autoAlpha: 0, duration: 0.4, ease: "power2.in" }}, {out:.2f});
+  tl.set({{}}, {{}}, {seconds});
+  window.__timelines["{TITLE_ID}"] = tl;
+</script>
+</body>
+</html>
+"""
+
+
+def moments(missing: list[str]) -> list[float]:
+    """Les instants (en secondes) des passages non dits rendus par `align`."""
+    return [float(m.group(1)) for m in (re.search(r"vers ([\d.]+) s\)$", passage) for passage in missing) if m]
+
+
+def produce(directory: Path, voice: Path, script: str | None = None, *, title: str = "", kicker: str = "",
+            music: Path | None = None, background: Path | None = None, language: str = "fr",
+            numbers: bool = False, shown: str | None = None, redo=None, engine=None,
+            log=lambda message: None, on_stage=lambda stage: None, on_progress=None,
+            check_cancel=lambda: None) -> dict:
+    """De la voix au fichier `directory/renders/short.mp4`. Rend les mesures (aussi écrites dans mesures.json).
+
+    `script` : le texte dit, qui devient celui des sous-titres. `numbers` : l'assistant propose le texte
+    affiché (nombres en chiffres) ; `shown` le donne à la main. `redo(instants) -> bool` : refait la voix là où
+    un passage n'a pas été dit, et dit s'il a refait quelque chose (le fichier `voice` est alors réécrit).
+    `on_stage` reçoit "transcription", "display", "video", "render" ; `on_progress` l'avancement du rendu."""
+    (directory / "slides").mkdir(parents=True, exist_ok=True)
+    measures: dict = {"voix": voice.name, "musique": music.name if music else "nappe de synthèse",
+                      "fond": background.name if background else "dégradé de la charte"}
+
+    def timed(name: str, started: float) -> None:
+        measures[name] = round(time.monotonic() - started, 1)
+        log(f"   {measures[name]} s")
+
+    on_stage("transcription")
+    t0 = time.monotonic()
+    words = transcribe(voice, language, engine, check_cancel)
+    if not words:
+        raise RuntimeError("Whisper n'a trouvé aucun mot dans la voix")
+    missing: list[str] = []
+    if script:
+        aligned, missing = align(script, words)
+        # la voix de synthèse saute parfois un passage : on redit les morceaux en cause, pas tout le texte
+        for _ in range(REDO_ROUNDS if redo else 0):
+            check_cancel()
+            if not missing or not redo(moments(missing)):
+                break
+            measures["redites"] = measures.get("redites", 0) + 1
+            words = transcribe(voice, language, engine, check_cancel)
+            aligned, missing = align(script, words)
+    spoken = cues.probe_duration(voice)
+    if not spoken:
+        raise RuntimeError(f"durée illisible : {voice}")
+    duration = round(spoken + TAIL, 3)
+    measures["duree_s"] = duration
+    measures["mots_entendus"] = len(captions.merge_elisions(words))
+    if script:
+        words = aligned
+        measures["mots_du_script"] = len(words)
+        measures["passages_non_dits"] = missing
+        for passage in missing:
+            log(f"   ATTENTION, passage du script non dit par la voix : {passage}")
+    if script and (numbers or shown is not None):
+        on_stage("display")
+        try:
+            if shown is None:
+                shown, kept, refused = display_text(script, directory, check_cancel)
+                (directory / DISPLAY_FILE).write_text(shown, encoding="utf-8")
+                measures["affichage"] = {"assistant": agent.name(), "gardes": kept, "refuses": refused}
+                for change in kept:
+                    log(f"   affiché : {change}")
+                for change in refused:
+                    log(f"   refusé (ne pose pas un nombre) : {change}")
+            # les mots affichés prennent le temps des mots dits qu'ils remplacent
+            words, _ = align(shown, words)
+        except RuntimeError as e:
+            # sans l'assistant, le short sort quand même : les nombres restent en lettres
+            measures["affichage"] = {"erreur": str(e)}
+            log(f"   texte affiché ignoré : {e}")
+    captions.create(directory, words)
+    timed("transcription_s", t0)
+
+    on_stage("video")
+    t0 = time.monotonic()
+    build_video(voice, music, background, duration, directory / VIDEO_FILE)
+    timed("video_source_s", t0)
+
+    on_stage("render")
+    t0 = time.monotonic()
+    (directory / "style.css").write_text(kit.style_css(), encoding="utf-8")
+    slides = []
+    title_file = directory / "slides" / f"{TITLE_ID}.html"
+    if title:
+        seconds = min(TITLE_SECONDS, duration)
+        title_file.write_text(title_slide(kicker, title, seconds), encoding="utf-8")
+        slides.append({"id": TITLE_ID, "start": 0.0, "end": seconds})
+    else:
+        title_file.unlink(missing_ok=True)
+    captions.build(directory, duration, SIZE)
+    montage.write_index(directory, VIDEO_FILE, duration, SIZE, slides, True, fps=str(FPS))
+    output = directory / "renders" / "short.mp4"
+    montage.render(directory, output, on_progress or (lambda value, stage: None), check_cancel)
+    timed("rendu_s", t0)
+    (directory / "mesures.json").write_text(json.dumps(measures, ensure_ascii=False, indent=2), encoding="utf-8")
+    return measures

@@ -15,6 +15,7 @@ export const router = createRouter({
     { path: "/p/:pid", name: "project", component: () => import("./project/OverviewPage.vue") },
     { path: "/p/:pid/brief", name: "brief", component: () => import("./pages/NewProjectPage.vue"), meta: { title: "nav.brief" } },
     { path: "/p/:pid/ressources", name: "resources", component: () => import("./project/ResourcesPage.vue"), meta: { title: "nav.media" } },
+    { path: "/p/:pid/sans-tournage", name: "voiceover", component: () => import("./project/VoiceoverPage.vue"), meta: { title: "voiceover.title" } },
     { path: "/p/:pid/:step", name: "step", component: () => import("./project/ProjectPage.vue") },
     // plein écran, sans la barre du haut (bare) : pensé pour le téléphone
     { path: "/prompteur", name: "prompteur-list", component: () => import("./pages/PrompteurPage.vue"), meta: { bare: true } },

@@ -198,6 +198,11 @@ function openProject(id: string) {
               <span class="sub">{{ s.sub }}</span>
             </RouterLink>
             <!-- le prompteur n'est pas une étape (pas de statut) : un outil du tournage, ouvert à part (téléphone) -->
+            <!-- l'épisode sans tournage : la voix de synthèse à la place du tournage, hors des étapes -->
+            <RouterLink v-if="g.g === 'tour'" :to="`/p/${project.id}/sans-tournage`" class="step tool" :class="{ on: route.name === 'voiceover' }" @click="menu = null">
+              <span class="dot" />
+              <span class="label">{{ t("voiceover.nav") }}</span>
+            </RouterLink>
             <RouterLink v-if="g.g === 'tour'" :to="`/prompteur/${project.id}`" target="_blank" class="step tool" @click="menu = null">
               <span class="dot" />
               <span class="label">{{ t("shoot.teleprompter") }}</span>

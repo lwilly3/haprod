@@ -17,7 +17,7 @@ from ...core import jobs, system
 from ..animations import kit
 from ..youtube import service as youtube
 from . import (angle, asset_tasks, assets, autoderush, retime, cleanup, derush, free_audio, kit_adapt, library, migrate, montage, publish, quality, render, roast, runtime, script, rush_search, sound_ideas, sound_place,
-               proxy, service, storyboard, storyboard_chat, thumbs, timeline, transitions, voice)
+               proxy, service, storyboard, storyboard_chat, thumbs, timeline, transitions, voice, voiceover)
 from . import beat_anim
 
 router = APIRouter()
@@ -1710,6 +1710,92 @@ def put_montage_proxy(pid: str, values: dict):
     proxy.set_enabled(pid, bool(values.get("on")))
     proxy.ensure(pid, service.load(pid), montage.load(pid), force=True)
     return _montage_view(pid)
+
+
+# --- L'épisode sans tournage : le script dit par une voix de synthèse, puis un short ------------
+
+def _voiceover(pid: str) -> dict:
+    return voiceover.view(pid, service.load(pid))
+
+
+def _voiceover_do(action) -> None:
+    try:
+        action()
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.get("/{pid}/voiceover")
+def get_voiceover(pid: str):
+    _check(pid)
+    return _voiceover(pid)
+
+
+@router.put("/{pid}/voiceover")
+def put_voiceover(pid: str, values: dict):
+    """La voix, le titre, le surtitre, les nombres en chiffres à l'écran."""
+    _check(pid)
+    _voiceover_do(lambda: voiceover.set_settings(pid, values))
+    return _voiceover(pid)
+
+
+class VoiceoverVoice(BaseModel):
+    # les séquences à dire ; sans la liste, toutes celles qui n'ont pas d'audio à jour
+    sequences: list[str] | None = None
+
+
+@router.post("/{pid}/voiceover/voice")
+def start_voiceover_voice(pid: str, body: VoiceoverVoice):
+    _check(pid)
+    _voiceover_do(lambda: voiceover.start_voice(pid, body.sequences))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/render")
+def start_voiceover_render(pid: str):
+    _check(pid)
+    _voiceover_do(lambda: voiceover.start_render(pid, service.load(pid)))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/cancel")
+def cancel_voiceover(pid: str):
+    _check(pid)
+    voiceover.cancel(pid)
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/music")
+async def put_voiceover_music(pid: str, file: UploadFile = File(...)):
+    _check(pid)
+    content = await file.read()
+    _voiceover_do(lambda: voiceover.set_music(pid, file.filename or "", content))
+    return _voiceover(pid)
+
+
+@router.delete("/{pid}/voiceover/music")
+def delete_voiceover_music(pid: str):
+    _check(pid)
+    voiceover.remove_music(pid)
+    return _voiceover(pid)
+
+
+@router.get("/{pid}/voiceover/audio/{sid}")
+def voiceover_audio(pid: str, sid: str):
+    _check(pid)
+    try:
+        return FileResponse(voiceover.audio(pid, sid), media_type="audio/wav")
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.get("/{pid}/voiceover/video")
+def voiceover_video(pid: str):
+    _check(pid)
+    try:
+        return FileResponse(voiceover.video(pid), media_type="video/mp4")
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
 
 
 @router.put("/{pid}/montage/voice")
