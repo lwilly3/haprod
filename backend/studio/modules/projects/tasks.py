@@ -283,7 +283,7 @@ def render(ctx: TaskContext) -> None:
         partial.replace(dest)
 
 
-from . import asset_tasks, autoderush, beat_anim, kit_adapt, montage, montage_tasks, publish, quality, render as long_render, roast, rush_search, sound_ideas, sound_place, storyboard, storyboard_chat, thumb_tasks, thumbs  # noqa: E402
+from . import asset_tasks, autoderush, beat_anim, kit_adapt, montage, montage_tasks, publish, quality, render as long_render, roast, rush_search, sound_ideas, sound_place, storyboard, storyboard_chat, thumb_tasks, thumbs, voice  # noqa: E402
 
 TASKS = {
     # un type de job (et une file) par modèle d'image : les modèles tournent en parallèle
@@ -315,5 +315,7 @@ TASKS = {
     long_render.KIND: Task(queue="long_render", run=long_render.run),
     publish.KIND: Task(queue="upload", run=publish.upload),
     "project_montage_media": Task(queue="media", run=montage_tasks.media),
+    # sa propre file : une copie de plusieurs Go ne retarde pas la forme d'onde et les vignettes
+    voice.KIND: Task(queue="voice", run=voice.run),
     "project_titles": Task(queue="titles", run=titles),
 }

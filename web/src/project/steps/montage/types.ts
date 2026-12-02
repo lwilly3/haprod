@@ -109,6 +109,17 @@ export type FxEnd = "transition" | "enter" | "exit";
  */
 export type Selection = { item: { track: Track; id: string; fx?: FxEnd } } | { range: [number, number] };
 
+/** Les réglages de la voix traitée (backend projects/voice.py) : denoise, deess, compress de 0 (coupé) à 100. */
+export interface VoiceSettings { on: boolean; denoise: number; deess: number; compress: number; eq: boolean; level: boolean }
+/**
+ * Où en est la voix traitée. `urls` : la copie au son traité de chaque média de l'A-roll, par `src` ("" : la vidéo
+ * source) ; vide tant que tout n'est pas prêt, ou si le traitement est coupé : l'aperçu lit alors les médias d'origine.
+ */
+export interface VoiceState {
+  settings: VoiceSettings; status: "off" | "pending" | "ready" | "error"; progress: number; error: string | null;
+  urls: Record<string, string>;
+}
+
 export interface MontageView {
   timeline: Timeline;
   /** l'empreinte de cette version, renvoyée avec une retouche */
@@ -118,6 +129,7 @@ export interface MontageView {
     peaks: string | null; peaks_rate: number; pending: boolean;
     filmstrip: { url: string; step: number; cols: number; height: number; width: number } | null;
   };
+  voice: VoiceState;
   media: Record<string, { name: string; duration: number | null; url: string }>;
   motions: Record<string, MotionState>;
   can_undo: boolean;

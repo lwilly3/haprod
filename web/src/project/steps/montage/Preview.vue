@@ -173,7 +173,8 @@ const videoStyle = computed(() => ({
 // --- transitions de l'A-roll : un second lecteur joue l'autre côté de la coupe (avant la coupe, le clip qui
 // arrive ; après, la fin prolongée de celui qui part). Mêmes bornes qu'au rendu (render.segments) : centrée sur
 // la coupe ; un côté sans assez de marge (un clip inséré utilisé en entier) tient son image de bord.
-const clipUrl = (c: ArollClip) => (c.src ? props.view.media[c.src]?.url : props.view.source?.url) ?? "";
+// la voix traitée : la copie du média (même image, son traité) quand elle est prête
+const clipUrl = (c: ArollClip) => props.view.voice?.urls[c.src ?? ""] ?? (c.src ? props.view.media[c.src]?.url : props.view.source?.url) ?? "";
 const clipLength = (c: ArollClip) => (c.src ? props.view.media[c.src]?.duration ?? c.out : props.view.source?.duration ?? Infinity);
 const cuts = computed(() => {
   const starts = clipStarts(props.tl);

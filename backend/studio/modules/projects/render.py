@@ -33,7 +33,7 @@ from typing import Callable
 from ...core import jobs
 from ...core.system import filter_script, h264, need_drawtext, tool
 from ...core.tasks import TaskContext
-from . import keys, media, montage, service
+from . import keys, media, montage, service, voice
 
 RENDER_DIR = "rendu"
 KIND = "project_long_render"
@@ -88,7 +88,10 @@ def signature(pid: str, quality: str) -> str:
     timeline = montage.load(pid)
     motions, _ = _motion_files(pid, timeline)
     body = {k: timeline[k] for k in ("aroll", "zooms", "broll", "motion", "audio", "texts")}
-    return hashlib.sha1(json.dumps([body, sorted(p.name for p in motions.values()), quality],
+    # la voix traitée change le son sans toucher à la timeline (absente de la signature quand elle est coupée :
+    # celle des rendus faits avant elle reste valable)
+    extra = [mark] if (mark := voice.stamp(pid)) else []
+    return hashlib.sha1(json.dumps([body, sorted(p.name for p in motions.values()), quality, *extra],
                                    sort_keys=True).encode()).hexdigest()[:12]
 
 
@@ -115,15 +118,18 @@ def plan(pid: str, quality: str) -> dict:
     base = service.project_dir(pid)
     width, height = QUALITIES[quality]
     source_length = info.get("duration") or source.get("duration") or 0.0
+    # la voix traitée : chaque média de l'A-roll est lu dans sa copie (même image, son traité)
+    voiced = voice.render_files(pid, project, timeline)
+    source_path = voiced.get("", source["path"])
 
     def clip_media(c: dict) -> dict:
         """Le fichier d'un clip de l'A-roll : la vidéo source, ou le média inséré."""
         if not c.get("src"):
-            return {"path": source["path"], "length": source_length, "audio": info.get("audio", True),
+            return {"path": source_path, "length": source_length, "audio": info.get("audio", True),
                     "colorspace": info.get("colorspace")}
         found = media.probe(base / c["src"])
-        return {"path": str(base / c["src"]), "length": found.get("duration") or c["out"], "audio": found.get("audio", True),
-                "colorspace": found.get("colorspace")}
+        return {"path": voiced.get(c["src"], str(base / c["src"])), "length": found.get("duration") or c["out"],
+                "audio": found.get("audio", True), "colorspace": found.get("colorspace")}
 
     aroll = [{**c, **clip_media(c)} for c in timeline["aroll"]]
     ends = lambda x: {"enter": x.get("enter"), "exit": x.get("exit")}
@@ -139,7 +145,7 @@ def plan(pid: str, quality: str) -> dict:
               for s in timeline["audio"]]
     return {"project": pid, "quality": quality, "width": width, "height": height,
             "fps_num": info.get("fps_num") or 25, "fps_den": info.get("fps_den") or 1,
-            "source": {"path": source["path"], "duration": source_length, "audio": info.get("audio", True),
+            "source": {"path": source_path, "duration": source_length, "audio": info.get("audio", True),
                        "colorspace": info.get("colorspace")},
             "aroll": aroll, "zooms": timeline["zooms"], "overlays": overlays, "sounds": sounds,
             "texts": [x for x in timeline["texts"] if x["text"].strip()], "font": str(TEXT_FONT),

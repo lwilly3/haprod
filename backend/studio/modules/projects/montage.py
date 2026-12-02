@@ -1286,6 +1286,10 @@ def build(pid: str) -> tuple[dict, list[str]]:
     if ends:
         problems.append(f"{ends} entrée(s) ou sortie(s) de B-roll / motion : coupes franches dans Resolve "
                         "(exactes dans le rendu du studio)")
+    from . import voice  # voice lit ce module : import à l'usage
+    if voice.stamp(pid):
+        problems.append("voix traitée : Resolve reçoit la vidéo d'origine, sans le traitement de la voix "
+                        "(appliqué dans le rendu du studio)")
     out["markers"] = [{"t": k["t"], "text": k["text"], "kind": k["kind"]} for k in timeline["markers"]]
     # les textes ne passent pas dans le FCPXML : un marqueur à leur place, pour les refaire dans Resolve
     out["markers"] += [{"t": x["at"], "text": f"Texte : {x['text']}", "kind": "note"} for x in timeline["texts"]]

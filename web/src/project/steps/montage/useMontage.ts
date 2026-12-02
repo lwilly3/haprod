@@ -7,7 +7,7 @@ import { computed, onUnmounted, ref } from "vue";
 import { t } from "../../../i18n";
 import { api, ApiError, del, post, putJson } from "../../../lib/api";
 import { toast } from "../../../lib/toast";
-import { clone, totalOf, type AvailableMedia, type MontageView, type Selection, type Shot, type Timeline } from "./types";
+import { clone, totalOf, type AvailableMedia, type MontageView, type Selection, type Shot, type Timeline, type VoiceSettings } from "./types";
 
 export function useMontage(pid: string) {
   const base = `/api/projects/${pid}/montage`;
@@ -54,7 +54,7 @@ export function useMontage(pid: string) {
     if (stopped) return;
     const v = view.value;
     const rendering = v ? Object.values(v.motions).some((m) => !["ready", "none", "error"].includes(m.render)) : false;
-    timer = setTimeout(poll, busy.value ? 1200 : rendering || v?.analysis.pending ? 2500 : 6000);
+    timer = setTimeout(poll, busy.value ? 1200 : rendering || v?.analysis.pending || v?.voice.status === "pending" ? 2500 : 6000);
   }
   poll();
   onUnmounted(() => { stopped = true; clearTimeout(timer); clearTimeout(saveTimer); });
@@ -164,6 +164,15 @@ export function useMontage(pid: string) {
     }
   }
 
+  /** Change les réglages de la voix traitée : le serveur refait les copies des médias de l'A-roll. */
+  async function setVoice(settings: VoiceSettings) {
+    try {
+      receive(await putJson<MontageView>(`${base}/voice`, settings));
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  }
+
   /** Relance les rendus de motions ratés. */
   async function retryRenders() {
     try {
@@ -227,7 +236,7 @@ export function useMontage(pid: string) {
     window.removeEventListener("focus", loadAvailable);
   });
 
-  return { view, tl, available, dirty, failed, holding, busy, total, edit, shiftBeats, save, flush, undo, redo, duck, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
+  return { view, tl, available, dirty, failed, holding, busy, total, edit, shiftBeats, save, flush, undo, redo, duck, setVoice, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
 }
 
 export type MontageState = ReturnType<typeof useMontage>;

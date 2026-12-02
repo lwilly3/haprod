@@ -17,7 +17,7 @@ from ...core import jobs, system
 from ..animations import kit
 from ..youtube import service as youtube
 from . import (asset_tasks, assets, autoderush, cleanup, derush, free_audio, kit_adapt, library, migrate, montage, publish, quality, render, roast, runtime, script, rush_search, sound_ideas, sound_place,
-               service, storyboard, storyboard_chat, thumbs, timeline, transitions)
+               service, storyboard, storyboard_chat, thumbs, timeline, transitions, voice)
 from . import beat_anim
 
 router = APIRouter()
@@ -1616,6 +1616,7 @@ def _montage_view(pid: str) -> dict:
     source = montage._source(project)
     timeline = montage.load(pid)
     montage.ensure_media(pid, project)
+    voice.ensure(pid, project, timeline)
     tasks = _montage_tasks(pid)
     # l'utilisation de l'abonnement : la dernière connue
     last = max((j for j in tasks if j.state.get("usage")), key=lambda j: j.started_at or 0, default=None)
@@ -1629,6 +1630,8 @@ def _montage_view(pid: str) -> dict:
                    "width": source.get("width") or 1920, "height": source.get("height") or 1080,
                    "fps": montage.source_fps(source)} if source else None,
         "analysis": montage.media_state(pid, project),
+        # la voix traitée : ses réglages, où en sont les copies, et leur adresse quand elles sont prêtes
+        "voice": voice.state(pid, project, timeline),
         "media": montage.media_of(pid, timeline),
         "motions": montage.motion_states(pid, timeline),
         "can_undo": bool(montage.history_steps(pid)),
@@ -1686,6 +1689,15 @@ def put_montage_style(pid: str, values: dict):
     _check(pid)
     montage.set_style(pid, values)
     return get_montage_style(pid)
+
+
+@router.put("/{pid}/montage/voice")
+def put_montage_voice(pid: str, values: dict):
+    """Les réglages de la voix traitée ; les copies qui manquent sont mises en route (un traitement raté repart)."""
+    _check(pid)
+    voice.set_settings(pid, values)
+    voice.ensure(pid, service.load(pid), montage.load(pid), force=True)
+    return _montage_view(pid)
 
 
 @router.put("/{pid}/montage")
