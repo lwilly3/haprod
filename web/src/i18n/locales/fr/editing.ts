@@ -101,6 +101,7 @@ export default {
   proxy: { label: "Aperçu léger", title: "Fabrique des copies en petite taille des vidéos lourdes (4K…) pour un aperçu fluide. Le rendu et l’export partent toujours des médias d’origine. Clic : activer ou couper", off: "coupé", pending: "{pct} %", ready: "prêt", error: "échec" },
   angle: { sync: "Caler sur la voix", title: "Multicaméra : si ce plan a été tourné en même temps que l’A-roll (un second angle), son image est calée sur la voix en comparant les deux sons. Le plan garde sa place ; c’est le passage lu dans son média qui change", done: "Plan calé sur la voix ({shift} s dans son média)" },
   trackPrefs: { addLane: "Ajouter une piste de B-roll : un plan d’une piste plus haute passe par-dessus (une vignette sur un plan plein écran). Glisse un plan vers le haut ou le bas pour le changer de piste", removeLane: "Retirer la piste du haut (si elle est vide)", lock: "Verrouiller la piste : ses éléments ne peuvent plus être sélectionnés, déplacés ni supprimés", unlock: "Déverrouiller la piste", renameTitle: "Double-clic : renommer la piste" },
+  retime: { hint: "Ralentit ou accélère ce clip : le passage est refait une fois dans un fichier à part (le son garde sa hauteur). Il n’a plus les mots de la transcription. × 1 : retour au passage d’origine", running: "Le passage est refait à sa nouvelle vitesse…", done: "Clip à × {speed} : {length} s" },
   lanes: {
     beats: "Beats",
     chapters: "Chapitres",

@@ -158,6 +158,9 @@ La musique de la pause se fait plus tard, à l'habillage musical : n'en mets pas
 (une vignette dans un coin, la voix restant à l'image) : "scale" (1 : plein écran, 0.35 : une vignette), \
 "x" et "y" (décalage du centre en fraction de l'image, positif vers la droite et vers le bas : 0.3, 0.3 = en bas \
 à droite), "opacity" (0 à 1) ; absents : plein écran, opaque.
+- vitesse d'un clip de l'A-roll : tu ne peux pas la changer toi-même (le passage est refait dans un fichier à \
+part, depuis la fiche du clip) ; un clip qui porte "retime" est un passage ralenti ou accéléré : garde ce champ \
+tel quel, ainsi que son `src`.
 - pistes de B-roll : "lane" (0 à 3, absent : 0, la piste du bas). Un plan d'une piste plus haute passe par-dessus \
 ceux des pistes plus basses : une vignette (scale 0.35) en "lane": 1 sur un plan plein écran en piste 0.
 - vitesse d'un B-roll : "speed" (0.5 = ralenti deux fois, 2 = accéléré deux fois ; absent : normale). `out` − `in` \

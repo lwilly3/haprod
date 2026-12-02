@@ -25,6 +25,8 @@ timeline.json (temps de la timeline en secondes, sauf `in` / `out` : temps dans 
       "aroll":   [{"id", "src"?, "in", "out", "transition", "gain_db"?, "pause"?, "audio_shift"?}], # la vidéo source, bout à bout ; transition avec le précédent
       "zooms":   [{"id", "at", "dur", "scale", "x", "y", "style"?, "beat"?}], # zoom sur l'A-roll ; x, y : décalage du centre (fraction) ;
                                                                              # style : smooth (défaut), cut ou slow (ZOOM_STYLES)
+      # un clip de l'A-roll peut porter "retime": {src, in, out, speed} : il lit un passage refait à une autre vitesse
+      # (retime.py), et se comporte comme un clip inséré
       "broll":   [{"id", "src", "at", "in", "out", "enter"?, "exit"?, "beat"?,   # plans de coupe, au-dessus de l'A-roll (muets)
                    "scale"?, "x"?, "y"?, "opacity"?,     # taille, place et opacité (absents : plein écran) : keys.TRANSFORM
                    "lane"?,                              # sa piste (absent : 0, celle du bas ; plus haut : par-dessus) : keys.LANES
@@ -358,6 +360,8 @@ def clean(pid: str, raw: dict, source_duration: float) -> dict:
         seen.add(value)
         return value
 
+    from . import retime  # import tardif : retime importe montage
+
     durations: dict[str, float] = {}
 
     def length(src: str) -> float:
@@ -378,6 +382,8 @@ def clean(pid: str, raw: dict, source_duration: float) -> dict:
             out["aroll"].append({"id": ident("aroll", c.get("id")), **({"src": src} if src else {}), "in": a, "out": b,
                                  "transition": transitions.clean(c.get("transition")), **({"gain_db": gain} if gain else {}),
                                  **({"pause": str(c["pause"])[:20]} if pause and c.get("pause") else {}),
+                                 # d'où vient un clip refait à une autre vitesse (retime.py)
+                                 **({"retime": origin} if src and not pause and (origin := retime.clean_origin(c.get("retime"))) else {}),
                                  # sa correction de couleur (pas sur une pause : elle est noire)
                                  **({"color": color} if not pause and (color := keys.clean_color(c.get("color"))) else {})})
     # le son décalé aux raccords (coupes en J et L), dans l'ordre : chaque borne tient compte du raccord d'avant

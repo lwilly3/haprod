@@ -14,6 +14,8 @@ export interface ArollClip {
   id: string; src?: string; in: number; out: number; transition: Fx | null; gain_db?: number; pause?: string; audio_shift?: number;
   /** sa correction de couleur */
   color?: Color;
+  /** un passage refait à une autre vitesse (backend retime.py) : d'où il vient (src "" : la vidéo source) */
+  retime?: { src: string; in: number; out: number; speed: number };
 }
 /**
  * La correction de couleur d'un plan (backend keys.COLOR) : seulement les champs réglés. exposure en diaphragmes,

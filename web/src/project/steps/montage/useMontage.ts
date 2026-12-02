@@ -164,6 +164,23 @@ export function useMontage(pid: string) {
     }
   }
 
+  /** Met un clip de l'A-roll à une autre vitesse : le serveur refait le passage (quelques secondes à une minute). */
+  const retiming = ref(false);
+  async function retime(id: string, speed: number) {
+    if (retiming.value || !(await saved())) return;
+    retiming.value = true;
+    toast(t("editing.retime.running"));
+    try {
+      const got = await post<MontageView & { retime: { speed: number; length: number } }>(`${base}/retime`, { id, speed });
+      receive(got, true);
+      toast(t("editing.retime.done", { speed: got.retime.speed, length: got.retime.length.toFixed(1) }));
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      retiming.value = false;
+    }
+  }
+
   /** Cale un B-roll tourné en même temps que l'A-roll (un second angle) sur lui, par le son. */
   async function syncAngle(id: string) {
     if (!(await saved())) return;
@@ -269,7 +286,7 @@ export function useMontage(pid: string) {
     window.removeEventListener("focus", loadAvailable);
   });
 
-  return { view, tl, available, dirty, failed, holding, busy, total, edit, shiftBeats, save, flush, undo, redo, duck, syncAngle, setVoice, setProxy, setTracks, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
+  return { view, tl, available, dirty, failed, holding, busy, total, edit, shiftBeats, save, flush, undo, redo, duck, syncAngle, retime, retiming, setVoice, setProxy, setTracks, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
 }
 
 export type MontageState = ReturnType<typeof useMontage>;

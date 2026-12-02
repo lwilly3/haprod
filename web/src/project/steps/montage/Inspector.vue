@@ -25,6 +25,8 @@ const props = defineProps<{
   tl: Timeline; view: MontageView; available: AvailableMedia[]; t: number; total: number;
   /** tous les éléments sélectionnés (plusieurs : l'inspecteur propose de les dupliquer ou de les supprimer) */
   picked?: ItemRef[];
+  /** un clip de l'A-roll est en train d'être refait à une autre vitesse */
+  retiming?: boolean;
 }>();
 const emit = defineEmits<{
   edit: [(t: Timeline) => void]; comment: [string?]; seek: [number]; insert: [AvailableMedia]; media: []; beat: []; rerender: [];
@@ -34,6 +36,8 @@ const emit = defineEmits<{
   duck: [string, number];
   /** caler ce B-roll sur le son de l'A-roll (second angle) */
   sync: [string];
+  /** mettre ce clip de l'A-roll à une autre vitesse */
+  retime: [string, number];
   /** dupliquer ou supprimer la sélection ; la vider ; retirer la plage de la timeline */
   duplicate: []; removePicked: []; clear: []; extract: [];
 }>();
@@ -279,6 +283,12 @@ const SOUND_ROLES = computed(() => [["sfx", tr("editing.inspector.sound")], ["mu
                 :title="tr('editing.jl.hint')"
                 @input="set<ArollClip>((x) => { const v = num($event); if (v) x.audio_shift = v; else delete x.audio_shift; })"
                 @dblclick="set<ArollClip>((x) => { delete x.audio_shift; })">
+            </label>
+            <label class="f">{{ tr("editing.speed.label") }} <b class="mono">× {{ ((item.data as ArollClip).retime?.speed ?? 1).toFixed(2) }}</b>
+              <span class="chips">
+                <button v-for="s in [0.5, 1, 1.5, 2, 4, 8]" :key="s" class="chip" :class="{ on: ((item.data as ArollClip).retime?.speed ?? 1) === s }"
+                  :disabled="retiming" :title="tr('editing.retime.hint')" @click="emit('retime', item.data.id, s)">× {{ s }}</button>
+              </span>
             </label>
             <ColorPanel :color="(item.data as ArollClip).color" @update="setColor">
               <button v-if="(item.data as ArollClip).color" class="link-btn" :title="tr('editing.color.allTitle')" @click="colorAll">{{ tr("editing.color.all") }}</button>

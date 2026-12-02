@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from ...core import jobs, system
 from ..animations import kit
 from ..youtube import service as youtube
-from . import (angle, asset_tasks, assets, autoderush, cleanup, derush, free_audio, kit_adapt, library, migrate, montage, publish, quality, render, roast, runtime, script, rush_search, sound_ideas, sound_place,
+from . import (angle, asset_tasks, assets, autoderush, retime, cleanup, derush, free_audio, kit_adapt, library, migrate, montage, publish, quality, render, roast, runtime, script, rush_search, sound_ideas, sound_place,
                proxy, service, storyboard, storyboard_chat, thumbs, timeline, transitions, voice)
 from . import beat_anim
 
@@ -1778,6 +1778,23 @@ def duck_montage(pid: str, req: MontageDuckRequest):
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     return _montage_view(pid)
+
+
+class MontageRetimeRequest(BaseModel):
+    # le clip de l'A-roll à ralentir ou accélérer, et sa vitesse (1 : il redevient le passage d'origine)
+    id: str
+    speed: float = 1.0
+
+
+@router.post("/{pid}/montage/retime")
+def retime_montage(pid: str, req: MontageRetimeRequest):
+    """Met un clip de l'A-roll à une autre vitesse : le passage est refait dans un fichier à part."""
+    _check(pid)
+    try:
+        found = retime.retime_clip(pid, req.id, req.speed)
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(400, str(e)) from e
+    return {**_montage_view(pid), "retime": found}
 
 
 class MontageSyncRequest(BaseModel):
