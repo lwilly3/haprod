@@ -66,10 +66,15 @@ def _spawn(args: list[str] | str, cwd: Path, shell: bool = False) -> subprocess.
     # chacun dans son groupe de process : à l'arrêt, on retrouve par le groupe ce qu'il a lancé, même
     # s'il est mort avant (voir core/system.py, descendants)
     group = {} if os.name == "nt" else {"process_group": 0}
-    if update.windowless():
-        # lancé sans fenêtre (pythonw) : une console cachée, que ffmpeg et les autres héritent, et le journal
-        group = {"creationflags": update.NO_WINDOW, "stdin": subprocess.DEVNULL, "stdout": sys.stdout, "stderr": subprocess.STDOUT}
-    return subprocess.Popen(args, cwd=cwd, env=env, shell=shell, **group)
+    return subprocess.Popen(args, cwd=cwd, env=env, shell=shell, **group, **_quiet())
+
+
+def _quiet() -> dict:
+    """Lancé sans fenêtre (pythonw) : ce qu'on lance a une console cachée, que ffmpeg et les autres héritent, et
+    écrit dans le journal. Sans cela un process n'aurait aucune sortie, ou ouvrirait sa propre fenêtre."""
+    if not update.windowless():
+        return {}
+    return {"creationflags": update.NO_WINDOW, "stdin": subprocess.DEVNULL, "stdout": sys.stdout, "stderr": subprocess.STDOUT}
 
 
 def _package_manager() -> str:
@@ -172,8 +177,8 @@ def start() -> None:
         pm = _package_manager()
         print("Interface pas encore buildee : build en cours…")
         if not (WEB_DIR / "node_modules").is_dir():
-            subprocess.run(f"{pm} install", cwd=WEB_DIR, shell=True, check=True)
-        subprocess.run(f"{pm} run build", cwd=WEB_DIR, shell=True, check=True)
+            subprocess.run(f"{pm} install", cwd=WEB_DIR, shell=True, check=True, **_quiet())
+        subprocess.run(f"{pm} run build", cwd=WEB_DIR, shell=True, check=True, **_quiet())
     py = update.python()
     _supervise([
         # 0.0.0.0 : joignable depuis le reseau local (en dev c'est Vite qui s'en charge)
