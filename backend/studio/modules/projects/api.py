@@ -17,7 +17,7 @@ from ...core import jobs, system
 from ..animations import kit
 from ..youtube import service as youtube
 from . import (asset_tasks, assets, autoderush, cleanup, derush, free_audio, kit_adapt, library, migrate, montage, publish, quality, render, roast, runtime, script, rush_search, sound_ideas, sound_place,
-               service, storyboard, storyboard_chat, thumbs, timeline, transitions, voice)
+               proxy, service, storyboard, storyboard_chat, thumbs, timeline, transitions, voice)
 from . import beat_anim
 
 router = APIRouter()
@@ -1617,6 +1617,7 @@ def _montage_view(pid: str) -> dict:
     timeline = montage.load(pid)
     montage.ensure_media(pid, project)
     voice.ensure(pid, project, timeline)
+    proxy.ensure(pid, project, timeline)
     tasks = _montage_tasks(pid)
     # l'utilisation de l'abonnement : la dernière connue
     last = max((j for j in tasks if j.state.get("usage")), key=lambda j: j.started_at or 0, default=None)
@@ -1632,6 +1633,8 @@ def _montage_view(pid: str) -> dict:
         "analysis": montage.media_state(pid, project),
         # la voix traitée : ses réglages, où en sont les copies, et leur adresse quand elles sont prêtes
         "voice": voice.state(pid, project, timeline),
+        # l'aperçu léger : les copies en petite taille des vidéos lourdes, lues par l'aperçu seulement
+        "proxy": proxy.state(pid, project, timeline),
         "media": montage.media_of(pid, timeline),
         "motions": montage.motion_states(pid, timeline),
         "can_undo": bool(montage.history_steps(pid)),
@@ -1689,6 +1692,15 @@ def put_montage_style(pid: str, values: dict):
     _check(pid)
     montage.set_style(pid, values)
     return get_montage_style(pid)
+
+
+@router.put("/{pid}/montage/proxy")
+def put_montage_proxy(pid: str, values: dict):
+    """L'aperçu léger, activé ou coupé ; les copies qui manquent sont mises en route (un traitement raté repart)."""
+    _check(pid)
+    proxy.set_enabled(pid, bool(values.get("on")))
+    proxy.ensure(pid, service.load(pid), montage.load(pid), force=True)
+    return _montage_view(pid)
 
 
 @router.put("/{pid}/montage/voice")

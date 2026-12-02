@@ -175,6 +175,16 @@ export interface VoiceState {
   urls: Record<string, string>;
 }
 
+/**
+ * L'aperçu léger (backend projects/proxy.py) : des copies en petite taille des vidéos lourdes, lues par l'aperçu
+ * seulement. `urls` : chaque copie prête, par clé (« a:<src> » un média de l'A-roll, « a: » la vidéo source,
+ * « m:<src> » un B-roll) ; l'aperçu lit le média d'origine pour les autres.
+ */
+export interface ProxyState {
+  on: boolean; status: "off" | "pending" | "ready" | "error"; progress: number; error: string | null;
+  urls: Record<string, string>;
+}
+
 export interface MontageView {
   timeline: Timeline;
   /** l'empreinte de cette version, renvoyée avec une retouche */
@@ -185,6 +195,7 @@ export interface MontageView {
     filmstrip: { url: string; step: number; cols: number; height: number; width: number } | null;
   };
   voice: VoiceState;
+  proxy: ProxyState;
   media: Record<string, { name: string; duration: number | null; url: string }>;
   motions: Record<string, MotionState>;
   can_undo: boolean;

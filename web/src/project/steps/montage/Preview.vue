@@ -148,7 +148,7 @@ const arollGain = computed(() => {
 });
 // --- coupes en J et L : autour d'un raccord décalé (`audio_shift`), le son vient du clip voisin de celui de l'image.
 // Le lecteur principal se tait et un second lecteur, sans image, joue le son du voisin dans la marge de son média
-const mediaOf = (c: ArollClip) => props.view.voice?.urls[c.src ?? ""] ?? (c.src ? props.view.media[c.src]?.url : props.view.source?.url) ?? "";
+const mediaOf = (c: ArollClip) => clipUrl(c);
 const voiceOver = computed(() => {
   const starts = clipStarts(props.tl), sounds = soundStarts(props.tl);
   const v = starts.findLastIndex((s) => s <= t.value), k = sounds.findLastIndex((s) => s <= t.value);
@@ -203,7 +203,7 @@ const beatAt = (type: Beat["type"]) => props.beats?.find((b) => b.type === type 
   && (type !== "broll" || (!!b.src && !isImage(b.src))));
 const zoomBeat = computed(() => beatAt("zoom") ?? null);
 const brollBeat = computed(() => beatAt("broll") ?? null);
-const mediaUrl = (src: string) => props.view.media[src]?.url ?? props.visuals?.find((v) => v.src === src)?.url ?? "";
+const mediaUrl = (src: string) => props.view.proxy?.urls[`m:${src}`] ?? props.view.media[src]?.url ?? props.visuals?.find((v) => v.src === src)?.url ?? "";
 
 const zoom = computed(() => {
   const zb = zoomBeat.value;
@@ -221,7 +221,11 @@ const videoStyle = computed(() => ({
 // arrive ; après, la fin prolongée de celui qui part). Mêmes bornes qu'au rendu (render.segments) : centrée sur
 // la coupe ; un côté sans assez de marge (un clip inséré utilisé en entier) tient son image de bord.
 // la voix traitée : la copie du média (même image, son traité) quand elle est prête
-const clipUrl = (c: ArollClip) => props.view.voice?.urls[c.src ?? ""] ?? (c.src ? props.view.media[c.src]?.url : props.view.source?.url) ?? "";
+// l'aperçu léger : sa copie en petite taille quand elle est prête (faite à partir de la voix traitée s'il y en a une)
+function clipUrl(c: ArollClip) {
+  return props.view.proxy?.urls[`a:${c.src ?? ""}`] ?? props.view.voice?.urls[c.src ?? ""]
+    ?? (c.src ? props.view.media[c.src]?.url : props.view.source?.url) ?? "";
+}
 const clipLength = (c: ArollClip) => (c.src ? props.view.media[c.src]?.duration ?? c.out : props.view.source?.duration ?? Infinity);
 const cuts = computed(() => {
   const starts = clipStarts(props.tl);

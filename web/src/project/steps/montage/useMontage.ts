@@ -173,6 +173,15 @@ export function useMontage(pid: string) {
     }
   }
 
+  /** Active ou coupe l'aperçu léger : le serveur fabrique les copies en petite taille des vidéos lourdes. */
+  async function setProxy(on: boolean) {
+    try {
+      receive(await putJson<MontageView>(`${base}/proxy`, { on }));
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  }
+
   /** Relance les rendus de motions ratés. */
   async function retryRenders() {
     try {
@@ -236,7 +245,7 @@ export function useMontage(pid: string) {
     window.removeEventListener("focus", loadAvailable);
   });
 
-  return { view, tl, available, dirty, failed, holding, busy, total, edit, shiftBeats, save, flush, undo, redo, duck, setVoice, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
+  return { view, tl, available, dirty, failed, holding, busy, total, edit, shiftBeats, save, flush, undo, redo, duck, setVoice, setProxy, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
 }
 
 export type MontageState = ReturnType<typeof useMontage>;

@@ -42,7 +42,7 @@ const tl = M.tl;
 // --- lecture : les clips de l'A-roll bout à bout, dans la vidéo source ou le média inséré
 // la voix traitée : chaque clip est lu dans la copie de son média (même image, son traité) quand elle est prête
 const pieces = computed<Piece[]>(() => (view.value?.source && tl.value
-  ? tl.value.aroll.map((c) => ({ src: view.value!.voice.urls[c.src ?? ""] ?? (c.src ? mediaUrl(c.src) : view.value!.source!.url), start: c.in, end: c.out, on: true }))
+  ? tl.value.aroll.map((c) => ({ src: view.value!.proxy.urls[`a:${c.src ?? ""}`] ?? view.value!.voice.urls[c.src ?? ""] ?? (c.src ? mediaUrl(c.src) : view.value!.source!.url), start: c.in, end: c.out, on: true }))
   : []));
 // un clip tout juste inséré : son adresse dans la liste des médias, le temps que le serveur la renvoie
 const mediaUrl = (src: string) => view.value?.media[src]?.url ?? M.available.value.find((m) => m.src === src)?.url ?? "";
@@ -565,6 +565,9 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <span v-else-if="M.dirty.value" class="saving mono">{{ tr("common.saving") }}</span>
           <span v-else-if="M.busy.value" class="busy mono">{{ tr("editing.toolbar.busy") }}</span>
           <span class="spacer" />
+          <button class="btn sm proxy" :class="view.proxy.status" :title="view.proxy.error ?? tr('editing.proxy.title')" @click="M.setProxy(!view.proxy.on)">
+            {{ tr("editing.proxy.label") }} · {{ view.proxy.status === "pending" ? tr("editing.proxy.pending", { pct: Math.round(view.proxy.progress * 100) }) : tr(`editing.proxy.${view.proxy.status}`) }}
+          </button>
           <VoicePanel :voice="view.voice" @change="M.setVoice" />
           <StylePicker :pid="project.id" />
           <button class="link-btn" :disabled="!view.can_undo" title="Ctrl+Z" @click="M.undo()">{{ tr("editing.toolbar.undo") }}</button>
