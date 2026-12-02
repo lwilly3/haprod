@@ -3,7 +3,7 @@
  * L'A-roll est la piste principale : couper ou raccourcir un clip décale tout ce qui suit
  * (ripple), et les éléments posés au-dessus suivent leur passage, comme dans Resolve.
  */
-import { clipStarts, newId, PAUSE_SRC, totalOf, type AvailableMedia, type Broll, type Sound, type Timeline, type Track } from "./types";
+import { clipStarts, clone, newId, PAUSE_SRC, spanOf, totalOf, type ArollClip, type AvailableMedia, type Broll, type ItemRef, type Marker, type Sound, type Timeline, type Track } from "./types";
 
 const MIN = 0.1;
 
@@ -40,7 +40,7 @@ export function bladeAroll(tl: Timeline, t: number): string | null {
  * (ou sur la coupe toute proche), puis décale tout ce qui suit de la durée du clip. Un B-roll, un son ou un zoom à
  * cheval sur t est coupé en deux : sa suite reprend après le clip. Rend l'id du clip et l'endroit où il commence.
  */
-export function insertAroll(tl: Timeline, t: number, clip: { src: string; in: number; out: number }): { id: string; at: number } {
+export function insertAroll(tl: Timeline, t: number, clip: { src?: string; in: number; out: number; gain_db?: number }): { id: string; at: number } {
   let starts = clipStarts(tl);
   const total = totalOf(tl);
   let i = starts.findIndex((s) => Math.abs(s - t) <= MIN);
@@ -61,7 +61,8 @@ export function insertAroll(tl: Timeline, t: number, clip: { src: string; in: nu
   // la transition éventuelle était avec l'ancien voisin : le clip inséré arrive et repart en coupe franche
   if (tl.aroll[i]) tl.aroll[i].transition = null;
   const id = newId(tl, "a");
-  tl.aroll.splice(i, 0, { id, src: clip.src, in: round(clip.in), out: round(clip.out), transition: null });
+  tl.aroll.splice(i, 0, { id, ...(clip.src ? { src: clip.src } : {}), in: round(clip.in), out: round(clip.out), transition: null,
+    ...(clip.gain_db ? { gain_db: clip.gain_db } : {}) });
   return { id, at };
 }
 
@@ -146,8 +147,11 @@ export function remove(tl: Timeline, track: Track, id: string): void {
   if (track === "motion") tl.audio = tl.audio.filter((s) => s.motion !== id);
 }
 
-/** Un décalage de la timeline, que les beats du storyboard suivent (useMontage.shiftBeats). */
-export interface Shift { at: number; length: number }
+/**
+ * Un décalage de la timeline, que les beats du storyboard suivent (useMontage.shiftBeats) : ceux qui commencent à
+ * partir de `at` (et avant `until`, s'il est donné).
+ */
+export interface Shift { at: number; length: number; until?: number }
 
 /** La pause qui porte le motion `id`, s'il en a une. */
 export const pauseOf = (tl: Timeline, id: string) => tl.aroll.find((c) => c.pause === id) ?? null;
@@ -224,6 +228,153 @@ export function trimAroll(tl: Timeline, id: string, edge: "in" | "out", value: n
 }
 
 export const round = (n: number) => Math.round(n * 1000) / 1000;
+
+// --- Sélection multiple, presse-papiers, plage, ordre de l'A-roll ---------------------------------
+
+const PREFIX: Record<Track, string> = { aroll: "a", zooms: "z", broll: "b", motion: "m", audio: "s", texts: "t", markers: "k" };
+/** Les pistes dont les éléments se posent au-dessus de l'A-roll, à un instant `at`. */
+const OVER = ["zooms", "broll", "motion", "audio", "texts"] as const;
+
+/** Supprime plusieurs éléments : ceux posés au-dessus d'abord, puis les clips de l'A-roll (avec raccord). */
+export function removeItems(tl: Timeline, refs: ItemRef[]): void {
+  for (const r of refs) if (r.track !== "aroll") remove(tl, r.track, r.id);
+  for (const r of refs) if (r.track === "aroll") remove(tl, "aroll", r.id);
+}
+
+/**
+ * Ce qu'on a copié : les éléments, et où chacun commençait par rapport au premier (`offset`). Les clips de l'A-roll
+ * sont dans l'ordre de la timeline. Un motion ne se copie pas (sa composition est un fichier écrit par Daryl), ni
+ * la pause qui le porte.
+ */
+export interface Copied { items: { track: Track; offset: number; data: Record<string, unknown> }[]; span: number; skipped: number }
+
+export function copyItems(tl: Timeline, refs: ItemRef[]): Copied | null {
+  const found: { track: Track; start: number; end: number; data: Record<string, unknown> }[] = [];
+  let skipped = 0;
+  for (const r of refs) {
+    const data = (tl[r.track] as { id: string }[]).find((x) => x.id === r.id) as Record<string, unknown> | undefined;
+    const span = spanOf(tl, r.track, r.id);
+    if (!data || !span) continue;
+    if (r.track === "motion" || (r.track === "aroll" && (data as unknown as ArollClip).pause)) { skipped++; continue; }
+    const copy = JSON.parse(JSON.stringify(data)) as Record<string, unknown>;
+    // les liens vers ce dont l'original vient ne valent pas pour la copie
+    delete copy.motion;
+    delete copy.beat;
+    if (r.track === "aroll") copy.transition = null;
+    found.push({ track: r.track, start: span[0], end: span[1], data: copy });
+  }
+  if (!found.length) return skipped ? { items: [], span: 0, skipped } : null;
+  found.sort((a, b) => a.start - b.start);
+  const origin = found[0].start;
+  return { items: found.map((f) => ({ track: f.track, offset: round(f.start - origin), data: f.data })),
+           span: round(Math.max(...found.map((f) => f.end)) - origin), skipped };
+}
+
+/**
+ * Colle à l'instant `at` : les clips de l'A-roll y sont insérés à la suite (la suite de la timeline est décalée),
+ * les autres éléments posés en gardant leurs écarts. Rend les éléments collés et les décalages de l'A-roll.
+ */
+export function pasteItems(tl: Timeline, copied: Copied, at: number): { refs: ItemRef[]; shifts: Shift[] } {
+  const refs: ItemRef[] = [], shifts: Shift[] = [];
+  const clips = copied.items.filter((x) => x.track === "aroll");
+  let base = at;
+  if (clips.length) {
+    let cursor: number | null = null;
+    for (const x of clips) {
+      const c = x.data as unknown as ArollClip;
+      const done = insertAroll(tl, cursor ?? at, { src: c.src, in: c.in, out: c.out, gain_db: c.gain_db });
+      if (cursor == null) base = round(done.at - x.offset);
+      cursor = round(done.at + c.out - c.in);
+      shifts.push({ at: done.at, length: round(c.out - c.in) });
+      refs.push({ track: "aroll", id: done.id });
+    }
+  }
+  const total = totalOf(tl);
+  for (const x of copied.items) {
+    if (x.track === "aroll") continue;
+    const start = round(Math.max(0, base + x.offset));
+    // hors de la timeline, l'élément serait retiré à l'enregistrement
+    if (start >= total - 0.05) continue;
+    const id = newId(tl, PREFIX[x.track]);
+    const data = { ...JSON.parse(JSON.stringify(x.data)), id, ...(x.track === "markers" ? { t: start } : { at: start }) };
+    (tl[x.track] as unknown[]).push(data);
+    refs.push({ track: x.track, id });
+  }
+  return { refs, shifts };
+}
+
+/** Où finit le dernier des éléments : c'est là que se pose leur double. */
+export function endOf(tl: Timeline, refs: ItemRef[]): number {
+  return Math.max(0, ...refs.map((r) => spanOf(tl, r.track, r.id)?.[1] ?? 0));
+}
+
+/**
+ * Retire le passage [a, b[ de la timeline et referme le trou (comme « extraire » dans Premiere) : l'A-roll est coupé
+ * aux deux bouts, ce qui est posé au-dessus aussi (un motion ne se coupe pas : il part s'il commence dans le passage).
+ * Rend le décalage, ou null si rien n'a pu être retiré (toute la timeline, ou un bout qui tombe dans une pause).
+ */
+export function removeRange(tl: Timeline, a: number, b: number): Shift | null {
+  const before = clone(tl);
+  const cutAt = (t: number): number | null => {
+    const starts = [...clipStarts(tl), totalOf(tl)];
+    const near = starts.find((s) => Math.abs(s - t) <= MIN);
+    if (near != null) return near;
+    return bladeAroll(tl, t) ? clipStarts(tl).find((s) => Math.abs(s - t) <= 0.002) ?? null : null;
+  };
+  const from = cutAt(Math.max(0, a));
+  const to = from == null ? null : cutAt(Math.min(totalOf(tl), b));
+  const starts = clipStarts(tl);
+  const gone = from == null || to == null ? [] : tl.aroll.filter((c, i) => starts[i] >= from - 0.002 && starts[i] + c.out - c.in <= to + 0.002);
+  if (from == null || to == null || !gone.length || gone.length === tl.aroll.length) {
+    Object.assign(tl, before);
+    return null;
+  }
+  for (const track of ["zooms", "broll", "audio", "texts"] as const) {
+    for (const id of (tl[track] as { id: string }[]).map((x) => x.id)) {
+      bladeItem(tl, track, id, from);
+    }
+    // les secondes moitiés viennent d'être créées : on recoupe tout ce qui traverse la fin
+    for (const id of (tl[track] as { id: string }[]).map((x) => x.id)) bladeItem(tl, track, id, to);
+  }
+  const i = tl.aroll.indexOf(gone[0]);
+  tl.aroll.splice(i, gone.length);
+  // le raccord est neuf : coupe franche
+  if (tl.aroll[i]) tl.aroll[i].transition = null;
+  ripple(tl, to, from - to);
+  return { at: round(to), length: round(from - to) };
+}
+
+/**
+ * Déplace un clip de l'A-roll au rang `to`. Chaque élément posé au-dessus suit le clip sur lequel il commence ;
+ * les transitions des raccords défaits redeviennent des coupes franches. Rend les décalages à reporter sur le
+ * storyboard (null : rien n'a bougé).
+ */
+export function moveAroll(tl: Timeline, id: string, to: number): Shift[] | null {
+  const from = tl.aroll.findIndex((c) => c.id === id);
+  to = Math.max(0, Math.min(to, tl.aroll.length - 1));
+  if (from < 0 || to === from) return null;
+  const old = clipStarts(tl), total = totalOf(tl), ids = tl.aroll.map((c) => c.id);
+  const lens = tl.aroll.map((c) => c.out - c.in);
+  const prevOf = new Map(tl.aroll.map((c, i) => [c.id, tl.aroll[i - 1]?.id]));
+  const [clip] = tl.aroll.splice(from, 1);
+  tl.aroll.splice(to, 0, clip);
+  tl.aroll.forEach((c, i) => { if (prevOf.get(c.id) !== tl.aroll[i - 1]?.id) c.transition = null; });
+  const now = clipStarts(tl), startOf = new Map(tl.aroll.map((c, i) => [c.id, now[i]]));
+  const map = (t: number) => {
+    if (t >= total - 1e-4) return t;
+    let i = 0;
+    while (i < old.length - 1 && old[i + 1] <= t + 1e-4) i++;
+    return round(startOf.get(ids[i])! + t - old[i]);
+  };
+  for (const track of OVER) for (const x of tl[track] as { at: number }[]) x.at = map(x.at);
+  for (const m of tl.markers as Marker[]) m.t = map(m.t);
+  // deux blocs voisins échangent leur place : [x0, x1[ puis [x1, x2[
+  const lo = Math.min(from, to), hi = Math.max(from, to);
+  const x0 = old[lo], x2 = old[hi] + lens[hi], x1 = from < to ? old[from] + lens[from] : old[from];
+  const FAR = 1e6;
+  return [{ at: round(x0), until: round(x1), length: FAR }, { at: round(x1), until: round(x2), length: round(x0 - x1) },
+          { at: round(x0 + FAR), until: round(x1 + FAR), length: round(x2 - x1 - FAR) }];
+}
 
 /** L'instant `n` images plus loin (ou plus tôt) que `t`, calé sur une image de la source. */
 export const frameStep = (t: number, n: number, fps: number) => round((Math.round(t * fps) + n) / fps);

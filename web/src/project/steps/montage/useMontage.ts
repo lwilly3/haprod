@@ -71,10 +71,10 @@ export function useMontage(pid: string) {
 
   // les insertions dans l'A-roll pas encore envoyées : le serveur y décale les beats du storyboard (et l'annulation
   // les remet en place)
-  let shifts: { at: number; length: number }[] = [];
+  let shifts: { at: number; length: number; until?: number }[] = [];
   /** Une insertion de `length` s à `at` dans l'A-roll : envoyée avec le prochain enregistrement. */
-  function shiftBeats(at: number, length: number) {
-    shifts.push({ at, length });
+  function shiftBeats(at: number, length: number, until?: number) {
+    shifts.push(until == null ? { at, length } : { at, length, until });
   }
 
   /** l'enregistrement en cours : le suivant part après, de la version qu'il a écrite */

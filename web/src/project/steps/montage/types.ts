@@ -108,6 +108,8 @@ export type FxEnd = "transition" | "enter" | "exit";
  * de temps.
  */
 export type Selection = { item: { track: Track; id: string; fx?: FxEnd } } | { range: [number, number] };
+/** Un élément de la timeline, dans une sélection de plusieurs. */
+export interface ItemRef { track: Track; id: string }
 
 /** Les réglages de la voix traitée (backend projects/voice.py) : denoise, deess, compress de 0 (coupé) à 100. */
 export interface VoiceSettings { on: boolean; denoise: number; deess: number; compress: number; eq: boolean; level: boolean }

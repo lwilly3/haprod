@@ -43,7 +43,7 @@ export default {
     kit: "My design system (library)",
     custom: "Custom",
   },
-  keys: "Ctrl+scroll move playhead · Alt+scroll zoom · Shift+Z fit · Space play · J K L · ←→ frame · ↑↓ cuts · A/B select/blade · Ctrl+B cut · Del · M beat · I/O range · Ctrl+Z undo · Ctrl+Shift+Z redo · drag on empty space = range",
+  keys: "Ctrl+scroll move playhead · Alt+scroll zoom · Shift+Z fit · Space play · J K L · ←→ frame · ↑↓ cuts · A/B select/blade · Ctrl+B cut · Del · M beat · I/O range · Ctrl+Z undo · Ctrl+Shift+Z redo · drag on empty space = range · Shift+click multi-select · Ctrl+C/X/V/D copy, cut, paste, duplicate · Del on a range removes it · drag a clip or Ctrl+Shift+←→ to reorder",
   tracks: {
     aroll: "Video",
     zooms: "Zoom",
@@ -73,6 +73,19 @@ export default {
     level: "Bring the voice to −16 LUFS (12 dB of correction at most)",
     apply: "Apply",
     retry: "Retry",
+  },
+  multi: {
+    selected: "{n} item selected | {n} items selected",
+    hint: "Drag one of them to move them all. Shift + click adds or removes one. Ctrl+C copy, Ctrl+X cut, Ctrl+V paste at the playhead.",
+    clear: "Clear the selection",
+    duplicate: "Duplicate",
+    copied: "{n} item copied · Ctrl+V to paste | {n} items copied · Ctrl+V to paste",
+    motionSkipped: "A motion can’t be copied: left out. | {n} motions can’t be copied: left out.",
+    nothingPasted: "Nothing could be pasted here: the playhead is too close to the end.",
+    extract: "Delete the range",
+    extractTitle: "Removes this passage from the video and closes the gap: everything after it moves up (Del).",
+    rangeRemoved: "{dur} range removed · Ctrl+Z to go back",
+    rangeKept: "This range can’t be removed: it covers the whole video, or one of its ends falls inside a motion’s pause.",
   },
   mix: { mute: "Mute (monitoring only: the render keeps the track)", solo: "Solo (monitoring only)" },
   lanes: {

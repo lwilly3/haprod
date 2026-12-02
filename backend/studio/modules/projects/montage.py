@@ -544,8 +544,9 @@ def pause_motion(timeline: dict, motion_id: str, src: str) -> dict | None:
     return shifts + [{"at": round(done["at"] + 0.01, 3), "length": done["length"]}]
 
 
-def _shift_beats(pid: str, at: float, length: float) -> None:
-    """Décale de `length` les beats du storyboard qui commencent à partir de `at`."""
+def _shift_beats(pid: str, at: float, length: float, until: float | None = None) -> None:
+    """Décale de `length` les beats du storyboard qui commencent à partir de `at` (et avant `until`, s'il est donné :
+    un clip de l'A-roll déplacé n'emmène que les siens)."""
     from . import storyboard
 
     board = storyboard.load(pid)
@@ -553,24 +554,25 @@ def _shift_beats(pid: str, at: float, length: float) -> None:
         return
     moved = False
     for b in board.get("beats", []):
-        if b.get("at", 0) >= at - 1e-3:
+        if b.get("at", 0) >= at - 1e-3 and (until is None or b.get("at", 0) < until - 1e-3):
             b["at"] = round(b["at"] + length, 3)
             moved = True
     if moved:
         storyboard.save(pid, board)
 
 
-def shift_beats(pid: str, at: float, length: float) -> None:
+def shift_beats(pid: str, at: float, length: float, until: float | None = None) -> None:
     """
     Les beats du storyboard suivent une insertion dans l'A-roll. Le décalage est noté dans le dernier état de
     l'historique (celui d'avant la modification) : l'annuler le défait aussi.
     """
-    _shift_beats(pid, at, length)
+    _shift_beats(pid, at, length, until)
     steps = history_steps(pid)
     if steps:
         file = steps[-1] / SHIFTS_FILE
         done = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else []
-        file.write_text(json.dumps(done + [{"at": at, "length": length}]), encoding="utf-8")
+        file.write_text(json.dumps(done + [{"at": at, "length": length, **({} if until is None else {"until": until})}]),
+                        encoding="utf-8")
 
 
 def apply_insertions(pid: str, task: str) -> list[str]:
@@ -766,7 +768,9 @@ def undo(pid: str, motions: bool = True) -> None:
             raise ValueError("rien à annuler")
         # les beats du storyboard décalés par une insertion reviennent à leur place (le reste du storyboard est gardé)
         for shift in reversed(_swap(pid, steps[-1], root(pid) / REDO_DIR, motions)):
-            _shift_beats(pid, shift["at"] + shift["length"], -shift["length"])
+            until = shift.get("until")
+            _shift_beats(pid, shift["at"] + shift["length"], -shift["length"],
+                         None if until is None else until + shift["length"])
 
 
 def redo(pid: str, motions: bool = True) -> None:
@@ -776,7 +780,7 @@ def redo(pid: str, motions: bool = True) -> None:
         if not steps:
             raise ValueError("rien à rétablir")
         for shift in _swap(pid, steps[-1], root(pid) / HISTORY_DIR, motions):
-            _shift_beats(pid, shift["at"], shift["length"])
+            _shift_beats(pid, shift["at"], shift["length"], shift.get("until"))
 
 
 def save(pid: str, raw: dict, keep_history: bool = True, shifts: list[dict] | None = None, base: str | None = None) -> dict:
@@ -814,7 +818,8 @@ def _save(pid: str, raw: dict, keep_history: bool, shifts: list[dict] | None, ba
         _write(pid, cleaned)
         for shift in shifts or []:
             # sans historique, rien à défaire : on décale seulement
-            (shift_beats if keep_history else _shift_beats)(pid, _num(shift.get("at")), _num(shift.get("length")))
+            (shift_beats if keep_history else _shift_beats)(pid, _num(shift.get("at")), _num(shift.get("length")),
+                                                            None if shift.get("until") is None else _num(shift["until"]))
         mine = mine or rev(pid)
     after_change(pid)
     return cleaned, mine

@@ -43,7 +43,7 @@ export default {
     kit: "Mon design system (bibliothèque)",
     custom: "Personnalisé",
   },
-  keys: "Ctrl+molette déplacer la tête · Alt+molette zoom · Maj+Z ajuster · Espace lecture · J K L · ←→ image · ↑↓ coupes · A/B sélection/lame · Ctrl+B couper · Suppr · M beat · I/O plage · Ctrl+Z annuler · Ctrl+Maj+Z rétablir · glisser sur une zone vide = plage",
+  keys: "Ctrl+molette déplacer la tête · Alt+molette zoom · Maj+Z ajuster · Espace lecture · J K L · ←→ image · ↑↓ coupes · A/B sélection/lame · Ctrl+B couper · Suppr · M beat · I/O plage · Ctrl+Z annuler · Ctrl+Maj+Z rétablir · glisser sur une zone vide = plage · Maj+clic sélection multiple · Ctrl+C/X/V/D copier, couper, coller, dupliquer · Suppr sur une plage la retire · glisser un clip ou Ctrl+Maj+←→ le change de place",
   tracks: {
     aroll: "Vidéo",
     zooms: "Zoom",
@@ -73,6 +73,19 @@ export default {
     level: "Mettre la voix à −16 LUFS (au plus 12 dB de correction)",
     apply: "Appliquer",
     retry: "Réessayer",
+  },
+  multi: {
+    selected: "{n} élément sélectionné | {n} éléments sélectionnés",
+    hint: "Glisse l’un d’eux pour les déplacer tous. Maj + clic en ajoute ou en retire un. Ctrl+C copier, Ctrl+X couper, Ctrl+V coller à la tête de lecture.",
+    clear: "Vider la sélection",
+    duplicate: "Dupliquer",
+    copied: "{n} élément copié · Ctrl+V pour coller | {n} éléments copiés · Ctrl+V pour coller",
+    motionSkipped: "Un motion ne se copie pas : laissé de côté. | {n} motions ne se copient pas : laissés de côté.",
+    nothingPasted: "Rien n’a pu être collé ici : la tête de lecture est trop près de la fin.",
+    extract: "Supprimer la plage",
+    extractTitle: "Retire ce passage de la vidéo et referme le trou : tout ce qui suit remonte (Suppr).",
+    rangeRemoved: "Plage de {dur} retirée · Ctrl+Z pour revenir en arrière",
+    rangeKept: "Cette plage ne peut pas être retirée : elle couvre toute la vidéo, ou l’un de ses bouts tombe dans la pause d’un motion.",
   },
   mix: { mute: "Muet (à l’écoute seulement : le rendu garde la piste)", solo: "Solo (à l’écoute seulement)" },
   lanes: {

@@ -11,6 +11,8 @@
  * leurs bords s'aimantent aux mots (le début un peu avant un mot, la fin un peu après).
  * La courbe de volume d'un son se dessine dessus (0 dB ajouté vers le haut, ENV_RANGE) : Alt + clic sur le son y
  * ajoute un point, qu'on glisse ; Alt + clic sur un point le retire. Ses fondus sont les coins assombris.
+ * Maj + clic (ou Cmd / Ctrl + clic) ajoute un élément à la sélection ou l'en retire ; glisser l'un des éléments
+ * sélectionnés les déplace tous. Glisser un clip de l'A-roll le change de place : un trait montre où il arrive.
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -19,7 +21,7 @@ import { fxName } from "../../../lib/transitions";
 import { MEDIA_DRAG, pauseOf, setMotionDur, trimAroll } from "./ops";
 import {
   curveAt, ENV_RANGE, isShaped, type Sound, soundLevel, type Bus, type MixState,
-  clipStarts, clone, fxMax, type ArollClip, type AvailableMedia, fxSpan, prevJoined, spanOf, type Broll, type FxEnd, type Motion, type MontageView, type Selection, type Timeline,
+  clipStarts, clone, fxMax, type ArollClip, type AvailableMedia, fxSpan, prevJoined, spanOf, type Broll, type FxEnd, type ItemRef, type Motion, type MontageView, type Selection, type Timeline,
   type Track, type ZoomStyle,
 } from "./types";
 
@@ -44,8 +46,13 @@ const emit = defineEmits<{
   drop: [AvailableMedia, number, boolean];
   /** muet ou solo d'une tranche, basculé */
   mix: [Bus, "mute" | "solo"];
+  /** un clip de l'A-roll glissé à un autre rang */
+  reorder: [string, number];
 }>();
 const sel = defineModel<Selection | null>("selection", { required: true });
+/** tous les éléments sélectionnés (un seul : c'est aussi `selection`) */
+const picked = defineModel<ItemRef[]>("picked", { default: () => [] });
+const inPicked = (track: Track, id: string) => picked.value.some((p) => p.track === track && p.id === id);
 const { t: tr } = useI18n();
 
 const LABEL_W = 92;
@@ -169,8 +176,8 @@ function label(t: number, step: number) {
 
 // --- éléments affichés
 const starts = computed(() => clipStarts(props.tl));
-const isSel = (track: Track, id: string) => !!sel.value && "item" in sel.value && sel.value.item.track === track
-  && sel.value.item.id === id && !sel.value.item.fx;
+const isSel = (track: Track, id: string) => (!!sel.value && "item" in sel.value && sel.value.item.track === track
+  && sel.value.item.id === id && !sel.value.item.fx) || (picked.value.length > 1 && inPicked(track, id));
 const range = computed(() => (sel.value && "range" in sel.value ? sel.value.range : null));
 
 const arollV = computed(() => props.tl.aroll.map((c, i) => ({ c, a: starts.value[i], b: starts.value[i] + c.out - c.in }))
@@ -336,16 +343,17 @@ const timeAt = (e: PointerEvent | MouseEvent) => {
 };
 
 /** Les points d'accroche : tête de lecture, coupes, bords des autres éléments, marqueurs. */
-function snapPoints(except: string): number[] {
+const snapPoints = (except: string) => snapPointsBut(new Set([except]));
+function snapPointsBut(except: Set<string>): number[] {
   const pts = [0, props.total, props.t, ...starts.value];
   for (const track of ["zooms", "broll", "motion", "audio", "texts"] as const) {
     for (const it of props.tl[track] as { id: string }[]) {
-      if (it.id === except) continue;
+      if (except.has(it.id)) continue;
       const span = spanOf(props.tl, track, it.id);
       if (span) pts.push(span[0], span[1]);
     }
   }
-  for (const m of props.tl.markers) if (m.id !== except) pts.push(m.t);
+  for (const m of props.tl.markers) if (!except.has(m.id)) pts.push(m.t);
   return pts;
 }
 function snap(value: number, pts: number[]): number {
@@ -390,7 +398,9 @@ function applyGhost(d: NonNullable<typeof ghostDrag>, t: number) {
   emit("beat", d.id, round(at), round(end - at));
 }
 
-let drag: { track: Track; id: string; mode: Mode; t0: number; origin: Timeline; pts: number[]; moved: boolean; fx?: FxEnd } | null = null;
+let drag: { track: Track; id: string; mode: Mode; t0: number; origin: Timeline; pts: number[]; moved: boolean; fx?: FxEnd;
+  /** les éléments déplacés ensemble */
+  group?: ItemRef[]; /** A-roll : le rang où le clip arriverait */ to?: number } | null = null;
 let rangeDrag: { a: number } | null = null;
 // la tête de lecture tirée sur la règle s'aimante aux coupes et aux bords des éléments (Alt : sans aimant)
 let scrub: number[] | null = null;
@@ -405,8 +415,23 @@ function down(e: PointerEvent, track: Track, id: string, mode: Mode = "move") {
     return;
   }
   if (track === "audio" && e.altKey && mode === "move") return addKey(e, id);
-  sel.value = { item: { track, id } };
-  drag = { track, id, mode, t0: t, origin: clone(props.tl), pts: snapPoints(id), moved: false };
+  if (e.shiftKey || e.metaKey || e.ctrlKey) {
+    // ajouté à la sélection, ou retiré (sur un bord aussi : un élément étroit n'est fait que de ses bords)
+    const rest = picked.value.filter((p) => !(p.track === track && p.id === id));
+    // (la valeur du modèle ne change qu'au prochain rendu : on part de la liste calculée ici)
+    const next = rest.length === picked.value.length ? [...picked.value, { track, id }] : rest;
+    picked.value = next;
+    sel.value = next.length === 1 ? { item: next[0] } : null;
+    return;
+  }
+  // l'un des éléments sélectionnés : on les glisse tous (un simple clic ne garde que lui, au lâcher)
+  const group = mode === "move" && picked.value.length > 1 && inPicked(track, id) ? [...picked.value] : undefined;
+  if (!group) {
+    picked.value = [{ track, id }];
+    sel.value = { item: { track, id } };
+  }
+  const except = new Set(group ? group.map((p) => p.id) : [id]);
+  drag = { track, id, mode, t0: t, origin: clone(props.tl), pts: snapPointsBut(except), moved: false, group };
   emit("hold", true);
   (e.target as HTMLElement).setPointerCapture(e.pointerId);
 }
@@ -534,6 +559,7 @@ function apply(tl: Timeline, d: NonNullable<typeof drag>, t: number) {
   if (d.track === "markers") {
     const m = tl.markers.find((k) => k.id === d.id)!, o = d.origin.markers.find((k) => k.id === d.id)!;
     m.t = round(Math.max(0, Math.min(props.total, snap(o.t + dt, d.pts))));
+    if (d.group) shiftGroup(tl, d, m.t - o.t);
     return;
   }
   const list = tl[d.track] as { id: string; at: number; dur?: number; in?: number; out?: number }[];
@@ -551,6 +577,7 @@ function apply(tl: Timeline, d: NonNullable<typeof drag>, t: number) {
     const snapA = snap(at, d.pts), snapB = snap(at + len, d.pts) - len;
     at = Math.abs(snapA - at) <= Math.abs(snapB - at) ? snapA : snapB;
     it.at = round(Math.max(0, Math.min(props.total - 0.1, at)));
+    if (d.group) return shiftGroup(tl, d, it.at - o.at);
   } else if (d.mode === "left") {
     let at = snap(o.at + dt, d.pts);
     at = Math.min(at, o.at + len - 0.1);
@@ -571,6 +598,35 @@ function apply(tl: Timeline, d: NonNullable<typeof drag>, t: number) {
     for (const s of tl.audio) {
       const so = s.motion === d.id ? d.origin.audio.find((x) => x.id === s.id) : undefined;
       if (so) s.at = round(Math.max(0, so.at + it.at - o.at));
+    }
+  }
+}
+
+/** Le début de chaque élément du groupe, à l'origine du geste (un marqueur : son instant). */
+const groupStarts = (d: NonNullable<typeof drag>) => (d.group ?? []).flatMap((p) => {
+  if (p.track === "aroll" || (p.track === "motion" && pauseOf(d.origin, p.id))) return [];
+  const o = (d.origin[p.track] as { id: string; at?: number; t?: number }[]).find((k) => k.id === p.id);
+  return o ? [{ ...p, start: o.at ?? o.t ?? 0 }] : [];
+});
+/**
+ * Déplace de `delta` tous les éléments sélectionnés, depuis leur place d'origine (les clips de l'A-roll et les
+ * motions en pause ne bougent pas). Le groupe s'arrête quand son premier élément touche le début.
+ */
+function shiftGroup(tl: Timeline, d: NonNullable<typeof drag>, delta: number) {
+  const items = groupStarts(d);
+  delta = Math.max(delta, -Math.min(...items.map((x) => x.start)));
+  const moved = new Set(items.map((x) => x.id));
+  for (const x of items) {
+    const it = (tl[x.track] as { id: string; at?: number; t?: number }[]).find((k) => k.id === x.id);
+    if (!it) continue;
+    const at = round(Math.max(0, Math.min(props.total - (x.track === "markers" ? 0 : 0.1), x.start + delta)));
+    if (x.track === "markers") it.t = at;
+    else it.at = at;
+    // un motion emmène ses sons, sauf ceux qui sont déjà du voyage
+    if (x.track !== "motion") continue;
+    for (const s of tl.audio) {
+      const so = s.motion === x.id && !moved.has(s.id) ? d.origin.audio.find((k) => k.id === s.id) : undefined;
+      if (so) s.at = round(Math.max(0, so.at + at - x.start));
     }
   }
 }
@@ -613,6 +669,14 @@ function dragTo(e: PointerEvent) {
     if (!drag.moved && Math.abs(t - drag.t0) * pps.value < 3) return;
     drag.moved = true;
     const d = drag;
+    if (d.track === "aroll" && d.mode === "move" && !d.fx) {
+      // le clip change de place au lâcher : le trait montre le raccord où il arrive
+      const cuts = [...starts.value, props.total], from = props.tl.aroll.findIndex((c) => c.id === d.id);
+      const k = cuts.reduce((best, c, i) => (Math.abs(c - t) < Math.abs(cuts[best] - t) ? i : best), 0);
+      d.to = k > from ? k - 1 : k;
+      dropAt.value = d.to === from ? null : { t: cuts[k], aroll: true };
+      return;
+    }
     emit("edit", (tl) => { Object.assign(tl, clone(d.origin)); apply(tl, d, t); });
   } else if (rangeDrag) {
     const t = timeAt(e);
@@ -629,7 +693,16 @@ function up() {
   ghostDrag = null;
   if (drag) {
     emit("hold", false);
-    if (drag.moved) emit("commit");
+    if (drag.track === "aroll" && drag.mode === "move" && !drag.fx) {
+      const from = props.tl.aroll.findIndex((c) => c.id === drag!.id);
+      dropAt.value = null;
+      if (drag.moved && drag.to != null && drag.to !== from) emit("reorder", drag.id, drag.to);
+    } else if (drag.moved) emit("commit");
+    // un clic sans glisser sur l'un des éléments sélectionnés : il reste seul
+    else if (drag.group) {
+      picked.value = [{ track: drag.track, id: drag.id }];
+      sel.value = { item: { track: drag.track, id: drag.id } };
+    }
   }
   drag = null;
   if (keyDrag) {
@@ -654,6 +727,7 @@ function downEmpty(e: PointerEvent) {
     return;
   }
   sel.value = null;
+  picked.value = [];
   emit("seek", t);
   rangeDrag = { a: t };
   (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);

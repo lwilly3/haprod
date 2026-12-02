@@ -23,12 +23,12 @@ import Inspector from "./montage/Inspector.vue";
 import MediaPicker from "./montage/MediaPicker.vue";
 import MonteurChat from "./montage/MonteurChat.vue";
 import TaskQueue from "./montage/TaskQueue.vue";
-import { addMedia, bladeAroll, bladeItem, frameStep, insertAroll, isVideo, pauseMotion, remove, unpauseMotion, type Shift } from "./montage/ops";
+import { addMedia, bladeAroll, bladeItem, copyItems, endOf, frameStep, insertAroll, isVideo, moveAroll, pasteItems, pauseMotion, remove, removeItems, removeRange, unpauseMotion, type Copied, type Shift } from "./montage/ops";
 import Preview from "./montage/Preview.vue";
 import QualityCheck from "./montage/QualityCheck.vue";
 import StylePicker from "./montage/StylePicker.vue";
 import Timeline from "./montage/Timeline.vue";
-import { clipStarts, fxSpan, isImage, needsAnim, spanOf, tcd, trackLabel, TYPE_COLOR, type AnimState, type Beat, type AvailableMedia, type Broll, type Bus, type MixState, type MediaTab, type MontageTask, type Motion, type Selection, type Shot, type Timeline as TL, type Track } from "./montage/types";
+import { clipStarts, fxSpan, isImage, needsAnim, spanOf, tcd, trackLabel, TYPE_COLOR, type AnimState, type Beat, type AvailableMedia, type Broll, type Bus, type ItemRef, type MixState, type MediaTab, type MontageTask, type Motion, type Selection, type Shot, type Timeline as TL, type Track } from "./montage/types";
 import { useMontage } from "./montage/useMontage";
 import VoicePanel from "./montage/VoicePanel.vue";
 import { useStoryboard } from "./montage/useStoryboard";
@@ -71,6 +71,19 @@ watch(() => view.value?.analysis.peaks, async (url) => {
 }, { immediate: true });
 
 const selection = ref<Selection | null>(null);
+/** tous les éléments sélectionnés : un seul quand `selection` est un élément, plusieurs avec Maj + clic */
+const picked = ref<ItemRef[]>([]);
+watch(selection, (s) => {
+  if (s && "item" in s) {
+    if (!(picked.value.length === 1 && picked.value[0].track === s.item.track && picked.value[0].id === s.item.id)) picked.value = [{ track: s.item.track, id: s.item.id }];
+  } else if (s) picked.value = [];
+});
+// un élément disparu (supprimé, annulé, retiré par Daryl) sort de la sélection
+watch(tl, (x) => {
+  if (!x || !picked.value.length) return;
+  const kept = picked.value.filter((p) => (x[p.track] as { id: string }[]).some((k) => k.id === p.id));
+  if (kept.length !== picked.value.length) picked.value = kept;
+}, { deep: true });
 const tool = ref<"select" | "blade">("select");
 const timeline = ref<InstanceType<typeof Timeline>>();
 const chat = ref<InstanceType<typeof MonteurChat>>();
@@ -112,6 +125,90 @@ async function insertClip(m: AvailableMedia, at: number) {
   toast(tr("editing.inserted", { name: m.name, tc: tcd(from) }));
   await M.flush();
   await SB.load();
+}
+
+/** Les décalages de l'A-roll reportés sur les beats du storyboard, puis le storyboard relu. */
+async function afterShifts(shifts: Shift[]) {
+  if (!shifts.length) return;
+  for (const s of shifts) M.shiftBeats(s.at, s.length, s.until);
+  await M.flush();
+  await SB.load();
+}
+
+// --- plusieurs éléments : supprimer, copier, coller, dupliquer
+/** le presse-papiers du montage (il reste le temps de la page) */
+const copied = ref<Copied | null>(null);
+function selectOnly(refs: ItemRef[]) {
+  picked.value = refs;
+  selection.value = refs.length === 1 ? { item: refs[0] } : null;
+}
+function removePicked() {
+  const refs = picked.value;
+  if (!refs.length) return;
+  M.edit((x) => removeItems(x, refs));
+  selectOnly([]);
+}
+function copyPicked(): boolean {
+  if (!tl.value || !picked.value.length) return false;
+  const c = copyItems(tl.value, picked.value);
+  if (c?.skipped) toast(tr("editing.multi.motionSkipped", c.skipped));
+  if (!c?.items.length) return false;
+  copied.value = c;
+  toast(tr("editing.multi.copied", c.items.length));
+  return true;
+}
+/** Colle `c` à l'instant `at` ; ce qui est collé devient la sélection. */
+async function paste(c: Copied | null, at: number) {
+  if (!c?.items.length) return;
+  let done = null as ReturnType<typeof pasteItems> | null;
+  M.edit((x) => { done = pasteItems(x, c, at); }, 0);
+  if (!done) return;
+  selectOnly(done.refs);
+  if (!done.refs.length) toast(tr("editing.multi.nothingPasted"), true);
+  await afterShifts(done.shifts);
+}
+/** Le double de la sélection, posé juste après elle. */
+function duplicatePicked() {
+  if (!tl.value || !picked.value.length) return;
+  const c = copyItems(tl.value, picked.value);
+  if (c?.skipped) toast(tr("editing.multi.motionSkipped", c.skipped));
+  return paste(c, endOf(tl.value, picked.value));
+}
+/** Retire la plage sélectionnée de la timeline : le trou se referme. */
+async function extractRange() {
+  const r = selection.value && "range" in selection.value ? selection.value.range : null;
+  if (!r) return;
+  let shift = null as Shift | null;
+  M.edit((x) => { shift = removeRange(x, r[0], r[1]); }, 0);
+  if (!shift) {
+    toast(tr("editing.multi.rangeKept"), true);
+    return;
+  }
+  selection.value = null;
+  seek(r[0]);
+  toast(tr("editing.multi.rangeRemoved", { dur: `${(r[1] - r[0]).toFixed(1)} s` }));
+  await afterShifts([shift]);
+}
+/** Déplace un clip de l'A-roll au rang `to` : ce qui est posé dessus le suit. */
+async function reorder(id: string, to: number) {
+  let shifts = null as Shift[] | null;
+  M.edit((x) => { shifts = moveAroll(x, id, to); }, 0);
+  if (!shifts) return;
+  const span = tl.value ? spanOf(tl.value, "aroll", id) : null;
+  if (span) seek(span[0]);
+  await afterShifts(shifts);
+}
+/** Le clip de l'A-roll sélectionné, d'un rang vers la gauche (-1) ou la droite (+1). */
+function nudgeClip(by: number) {
+  const s = selection.value;
+  if (!tl.value || !s || !("item" in s) || s.item.track !== "aroll") return;
+  const i = tl.value.aroll.findIndex((c) => c.id === s.item.id);
+  if (i >= 0) reorder(s.item.id, i + by);
+}
+function selectAll() {
+  if (!tl.value) return;
+  const x = tl.value;
+  selectOnly((["zooms", "broll", "motion", "audio", "texts"] as const).flatMap((track) => x[track].map((k) => ({ track, id: k.id }))));
 }
 
 // --- intro / outro : une vidéo choisie dans les médias, insérée tout au début ou tout à la fin de l'A-roll
@@ -363,6 +460,12 @@ function onKey(e: KeyboardEvent) {
   const fps = view.value?.source?.fps || 25;
   let handled = true;
   if (ctrl && k === "z") { if (e.shiftKey) M.redo(); else M.undo(); }
+  else if (ctrl && k === "c") handled = copyPicked();
+  else if (ctrl && k === "x") { if (copyPicked()) removePicked(); else handled = false; }
+  else if (ctrl && k === "v") { if (copied.value) paste(copied.value, t.value); else handled = false; }
+  else if (ctrl && k === "d") duplicatePicked();
+  else if (ctrl && k === "a") selectAll();
+  else if (ctrl && e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) nudgeClip(e.key === "ArrowLeft" ? -1 : 1);
   else if (ctrl && k === "y") M.redo();
   else if (ctrl && k === "b") blade("aroll", "", t.value);
   else if (k === "b" && !ctrl) tool.value = "blade";
@@ -376,6 +479,8 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === "ArrowDown") seek(edges().find((x) => x > t.value + 0.01) ?? M.total.value);
   else if (e.key === "Home") seek(0);
   else if (e.key === "End") seek(M.total.value);
+  else if ((e.key === "Delete" || e.key === "Backspace") && selection.value && "range" in selection.value) extractRange();
+  else if ((e.key === "Delete" || e.key === "Backspace") && picked.value.length > 1) removePicked();
   else if ((e.key === "Delete" || e.key === "Backspace") && selection.value && "item" in selection.value) {
     const { track, id, fx } = selection.value.item;
     // une transition sélectionnée : on ne retire qu'elle
@@ -391,7 +496,7 @@ function onKey(e: KeyboardEvent) {
     const a = selection.value && "range" in selection.value ? Math.min(selection.value.range[0], t.value - 0.1) : Math.max(0, t.value - 5);
     selection.value = { range: [a, t.value] };
   } else if (k === "x" && e.altKey) selection.value = null;
-  else if (e.key === "Escape") { selection.value = null; beatSel.value = null; tool.value = "select"; }
+  else if (e.key === "Escape") { selection.value = null; picked.value = []; beatSel.value = null; tool.value = "select"; }
   else if (k === "z" && e.shiftKey) timeline.value?.fit();
   else if (e.key === "+" || e.key === "=") timeline.value?.zoomBy(1.5);
   else if (e.key === "-") timeline.value?.zoomBy(1 / 1.5);
@@ -426,7 +531,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <Inspector v-else v-model:selection="selection" class="insp" :tl="tl" :view="view" :available="M.available.value"
             :t="t" :total="M.total.value" @edit="edit" @comment="comment" @seek="seek" @beat="addBeat"
             @insert="(m: AvailableMedia) => insertClip(m, t)" @media="M.loadAvailable()" @rerender="M.retryRenders()"
-            @pause="setPause" @duck="(id: string, depth: number) => M.duck(id, depth)" />
+            @pause="setPause" @duck="(id: string, depth: number) => M.duck(id, depth)"
+            :picked="picked" @duplicate="duplicatePicked" @remove-picked="removePicked" @extract="extractRange" @clear="selectOnly([])" />
         </div>
 
         <div class="toolbar">
@@ -479,13 +585,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           </span>
         </div>
 
-        <Timeline ref="timeline" v-model:selection="selection" :tl="tl" :total="M.total.value" :t="t" :tool="tool"
+        <Timeline ref="timeline" v-model:selection="selection" v-model:picked="picked" :tl="tl" :total="M.total.value" :t="t" :tool="tool"
           :source-duration="view.source.duration" :analysis="view.analysis" :peaks="peaks"
           :media="view.media" :motions="view.motions" :playing="player.playing.value" :ghosts="ghosts" :beat-sel="beatSel"
           :words="SB.view.value?.words" :lead="SB.view.value?.lead" :tail="SB.view.value?.tail" :mix="mix" :sound-peaks="soundPeaks"
           @mix="(bus: Bus, what: 'mute' | 'solo') => (mix[what][bus] = !mix[what][bus])"
           @seek="seek" @edit="edit" @commit="M.save(150)" @hold="(h: boolean) => (M.holding.value = h)" @blade="blade"
-          @ghost="openBeat" @beat="moveBeat" @beat-commit="SB.flush()" @drop="dropMedia" />
+          @reorder="reorder" @ghost="openBeat" @beat="moveBeat" @beat-commit="SB.flush()" @drop="dropMedia" />
         <p class="keys mono">
           {{ tr("editing.keys") }}
         </p>

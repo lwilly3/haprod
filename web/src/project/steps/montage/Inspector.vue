@@ -16,12 +16,14 @@ import MediaPicker from "./MediaPicker.vue";
 import { addMedia as addMediaTo, addText as addTextTo, pauseOf, remove } from "./ops";
 import {
   fxSpan, newId, prevJoined, spanOf, tcd, trackLabel, ZOOM_STYLES,
-  type AvailableMedia, type ArollClip, type Broll, type MediaTab, type Marker, type MontageView, type Motion, type Selection, type Sound, type TextNote, type Timeline, type Zoom,
+  type AvailableMedia, type ArollClip, type Broll, type ItemRef, type MediaTab, type Marker, type MontageView, type Motion, type Selection, type Sound, type TextNote, type Timeline, type Zoom,
   type ZoomStyle,
 } from "./types";
 
 const props = defineProps<{
   tl: Timeline; view: MontageView; available: AvailableMedia[]; t: number; total: number;
+  /** tous les éléments sélectionnés (plusieurs : l'inspecteur propose de les dupliquer ou de les supprimer) */
+  picked?: ItemRef[];
 }>();
 const emit = defineEmits<{
   edit: [(t: Timeline) => void]; comment: [string?]; seek: [number]; insert: [AvailableMedia]; media: []; beat: []; rerender: [];
@@ -29,6 +31,8 @@ const emit = defineEmits<{
   pause: [string, boolean];
   /** passer une musique sous la voix : son id, et de combien de dB (négatif) */
   duck: [string, number];
+  /** dupliquer ou supprimer la sélection ; la vider ; retirer la plage de la timeline */
+  duplicate: []; removePicked: []; clear: []; extract: [];
 }>();
 const sel = defineModel<Selection | null>("selection", { required: true });
 const { t: tr } = useI18n();
@@ -322,7 +326,22 @@ const SOUND_ROLES = computed(() => [["sfx", tr("editing.inspector.sound")], ["mu
       </fieldset>
       <div class="row actions">
         <button class="btn" @click="emit('comment')">{{ tr("common.comment") }}</button>
+        <button v-if="item.track !== 'motion' && !(item.data as ArollClip).pause" class="link-btn" title="Ctrl+D" @click="emit('duplicate')">{{ tr("editing.multi.duplicate") }}</button>
         <button class="link-btn" :disabled="item.track === 'aroll' && tl.aroll.length < 2" @click="del">{{ tr("common.delete") }}</button>
+      </div>
+    </template>
+
+    <!-- plusieurs éléments -->
+    <template v-else-if="!range && (picked?.length ?? 0) > 1">
+      <div class="head">
+        <span class="eyebrow">{{ tr("editing.multi.selected", picked!.length) }}</span>
+        <span class="spacer" />
+        <button class="x-btn" :title="tr('editing.multi.clear')" @click="emit('clear')">×</button>
+      </div>
+      <p class="hint">{{ tr("editing.multi.hint") }}</p>
+      <div class="row actions">
+        <button class="btn sm" title="Ctrl+D" @click="emit('duplicate')">{{ tr("editing.multi.duplicate") }}</button>
+        <button class="link-btn" @click="emit('removePicked')">{{ tr("common.delete") }}</button>
       </div>
     </template>
 
@@ -341,6 +360,9 @@ const SOUND_ROLES = computed(() => [["sfx", tr("editing.inspector.sound")], ["mu
         <button class="chip" @click="emit('comment', tr('editing.inspector.askZooms'))">{{ tr("editing.inspector.zooms") }}</button>
         <button class="chip" @click="emit('comment', tr('editing.inspector.askSound'))">{{ tr("editing.inspector.soundDesign") }}</button>
         <button class="chip" @click="emit('comment')">{{ tr("editing.inspector.otherRequest") }}</button>
+      </div>
+      <div class="row actions">
+        <button class="btn sm" :title="tr('editing.multi.extractTitle')" @click="emit('extract')">{{ tr("editing.multi.extract") }}</button>
       </div>
     </template>
 
