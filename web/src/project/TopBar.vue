@@ -3,7 +3,7 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
-import { api } from "../lib/api";
+import { api, post } from "../lib/api";
 import { usePolling } from "../lib/composables";
 import { bytes } from "../lib/format";
 import { stepGroups } from "./nav";
@@ -54,6 +54,70 @@ usePolling(async () => {
   }
   return 5000;
 });
+
+// --- le programme lui-même : sa version, la mise à jour qui l'attend, son arrêt (pour qui n'a pas de terminal)
+interface AppState {
+  version: string | null; date: string | null; behind: number | null; changes: string[];
+  ready: boolean; managed: boolean; running: number;
+}
+const app = ref<AppState | null>(null);
+/** "updating" : la mise à jour tourne, on attend le retour du studio ; "stopped" : il a été arrêté d'ici */
+const away = ref<"updating" | "stopped" | "stuck" | null>(null);
+const appError = ref("");
+const checking = ref(false);
+async function loadApp(check = false) {
+  app.value = await api<AppState>(`/api/settings/app${check ? "?check=true" : ""}`);
+}
+usePolling(async () => {
+  if (!away.value) await loadApp().catch(() => {});
+  // la première lecture lance la vérification en fond : on relit peu après, puis de loin en loin
+  return app.value?.behind == null || !polled++ ? 20_000 : 10 * 60_000;
+});
+let polled = 0;
+async function checkApp() {
+  checking.value = true;
+  appError.value = "";
+  try {
+    await loadApp(true);
+  } catch (e) {
+    appError.value = (e as Error).message;
+  }
+  checking.value = false;
+}
+async function updateApp() {
+  const before = app.value?.version;
+  appError.value = "";
+  try {
+    await post("/api/settings/app/update");
+  } catch (e) {
+    appError.value = (e as Error).message;
+    return;
+  }
+  menu.value = null;
+  away.value = "updating";
+  // le studio s'arrête, se met à jour, revient : on recharge la page quand il répond avec une autre version
+  const started = Date.now();
+  const wait = async () => {
+    try {
+      const now = await api<AppState>("/api/settings/app");
+      if (now.version && now.version !== before) return location.reload();
+    } catch { /* arrêté : c'est attendu */ }
+    if (Date.now() - started > 15 * 60_000) away.value = "stuck";
+    else setTimeout(wait, 3000);
+  };
+  setTimeout(wait, 4000);
+}
+async function quitApp() {
+  appError.value = "";
+  try {
+    await post("/api/settings/app/quit");
+  } catch (e) {
+    appError.value = (e as Error).message;
+    return;
+  }
+  menu.value = null;
+  away.value = "stopped";
+}
 
 const globalNav = computed(() => [
   { label: t("nav.home"), to: "/", on: route.name === "home" },
@@ -146,6 +210,39 @@ function openProject(id: string) {
     </template>
 
     <RouterLink to="/settings" class="nav-item" :class="{ on: route.name === 'settings' }">{{ t("nav.settings") }}</RouterLink>
+    <div v-if="app?.managed || app?.ready" class="app-menu">
+      <button v-if="app.ready" class="update-pill" @click="toggle('app')">{{ t("nav.app.available") }}</button>
+      <button v-else class="power" :title="t('nav.app.menu')" @click="toggle('app')">⏻</button>
+      <div v-if="menu === 'app'" class="menu wide right">
+        <template v-if="app.ready">
+          <div class="app-title">{{ t("nav.app.news", app.behind ?? 0) }}</div>
+          <ul class="changes"><li v-for="c in app.changes" :key="c">{{ c }}</li></ul>
+          <div v-if="app.running" class="app-warn">{{ t("nav.app.busy", app.running) }}</div>
+          <div class="app-note">{{ t("nav.app.updateNote") }}</div>
+          <div class="menu-actions"><button class="btn dark" :disabled="!app.managed" @click="updateApp">{{ t("nav.app.update") }}</button></div>
+          <div class="sep" />
+        </template>
+        <div class="app-version">
+          <span>{{ t("nav.app.version", { v: app.version ?? "?" }) }}</span>
+          <button class="link" :disabled="checking" @click="checkApp">{{ checking ? t("nav.app.checking") : t("nav.app.check") }}</button>
+        </div>
+        <div v-if="!app.ready && app.behind === 0" class="app-note">{{ t("nav.app.upToDate") }}</div>
+        <div v-if="appError" class="app-warn">{{ appError }}</div>
+        <template v-if="app.managed">
+          <div class="sep" />
+          <div v-if="app.running && !app.ready" class="app-warn">{{ t("nav.app.busy", app.running) }}</div>
+          <div class="menu-actions"><button class="btn" @click="quitApp">{{ t("nav.app.quit") }}</button></div>
+        </template>
+      </div>
+    </div>
+    <Teleport to="body">
+      <div v-if="away" class="away">
+        <div class="away-box">
+          <div class="away-title">{{ t(`nav.app.away.${away}.title`) }}</div>
+          <div class="away-text">{{ t(`nav.app.away.${away}.text`) }}</div>
+        </div>
+      </div>
+    </Teleport>
     <div
       class="worker"
       :class="workerAlive === null ? 'unknown' : workerAlive ? 'ok' : 'down'"
@@ -244,6 +341,22 @@ header {
 .step.todo .label { color: var(--muted-2); }
 .step.tool .dot { border: 1px dashed var(--dash); }
 .step .sub { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+
+.app-menu { position: relative; z-index: 20; display: flex; align-items: center; }
+.power { width: 30px; height: 30px; border: none; border-radius: 4px; background: transparent; color: var(--muted-2); cursor: pointer; font-size: 15px; }
+.power:hover { background: var(--hover); color: var(--ink); }
+.update-pill { height: 28px; padding: 0 10px; border: none; border-radius: 14px; background: var(--red); color: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.menu.right { left: auto; right: 0; }
+.app-title { padding: 8px 10px 2px; font-size: 13.5px; font-weight: 600; }
+.changes { margin: 0; padding: 2px 10px 6px 26px; font-size: 12px; color: var(--ink-2); line-height: 1.5; }
+.app-note { padding: 2px 10px 6px; font-size: 12px; color: var(--faint); line-height: 1.45; }
+.app-warn { padding: 2px 10px 6px; font-size: 12px; color: var(--red-dark); line-height: 1.45; }
+.app-version { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 6px 10px; font-size: 12px; color: var(--faint); }
+.app-version .link { border: none; background: none; padding: 0; font-size: 12px; color: var(--ink); text-decoration: underline; cursor: pointer; }
+.away { position: fixed; inset: 0; z-index: 1000; background: rgba(255, 255, 255, .94); display: flex; align-items: center; justify-content: center; }
+.away-box { max-width: 460px; text-align: center; white-space: normal; }
+.away-title { font-size: 20px; font-weight: 600; margin-bottom: 10px; }
+.away-text { font-size: 14px; color: var(--ink-2); line-height: 1.55; }
 
 .worker { display: flex; align-items: center; gap: 6px; padding: 0 4px; font-family: var(--mono); font-size: 10.5px; color: var(--faint); cursor: default; }
 .wdot { width: 7px; height: 7px; border-radius: 50%; background: var(--dash); }

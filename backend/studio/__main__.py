@@ -5,6 +5,12 @@ Lanceur du studio (depuis studio/backend, avec le .venv du repo) :
   python -m studio          interface buildee servie par l'API + worker       -> http://localhost:4400
   python -m studio api      l'API seule (--reload pour le rechargement)
   python -m studio worker   le worker seul (--reload pour le relancer quand ses fichiers changent)
+  python -m studio stop     arrete le studio qui tourne
+  python -m studio update   prend la derniere version (git), reinstalle ce qui a change, relance (--restart)
+  python -m studio shortcuts  (Windows) pose sur le bureau les icones Studio / Arreter / Mettre a jour
+
+Lance une seconde fois, `python -m studio` ouvre seulement la page du studio qui tourne deja. Lance par
+pythonw (les icones du bureau), il n'a pas de fenetre et ecrit dans data/logs/studio.log (voir core/update.py).
 
 L'interface ecoute aussi sur le reseau local (http://<ip-du-pc>:4400, affichee au lancement).
 STUDIO_NO_BROWSER=1 evite d'ouvrir le navigateur.
@@ -20,7 +26,7 @@ import webbrowser
 from pathlib import Path
 
 from .config import API_PORT, PACKAGE_DIR, STUDIO_DIR, UI_PORT, WEB_DIST
-from .core import datalock
+from .core import datalock, update
 from .core.system import stop_tree
 
 BACKEND_DIR = PACKAGE_DIR.parent
@@ -54,10 +60,15 @@ def run_worker(reload: bool) -> None:
 
 def _spawn(args: list[str] | str, cwd: Path, shell: bool = False) -> subprocess.Popen:
     # PYTHONUNBUFFERED : sinon les logs du worker n'arrivent qu'a la fermeture
-    env = {**os.environ, "PYTHONPATH": str(BACKEND_DIR), "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
+    env = {**os.environ, "PYTHONPATH": str(BACKEND_DIR), "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1",
+           # l'API arrête le studio en arrêtant son lanceur (bouton Quitter, mise à jour)
+           update.SUPERVISOR_ENV: str(os.getpid())}
     # chacun dans son groupe de process : à l'arrêt, on retrouve par le groupe ce qu'il a lancé, même
     # s'il est mort avant (voir core/system.py, descendants)
     group = {} if os.name == "nt" else {"process_group": 0}
+    if update.windowless():
+        # lancé sans fenêtre (pythonw) : une console cachée, que ffmpeg et les autres héritent, et le journal
+        group = {"creationflags": update.NO_WINDOW, "stdin": subprocess.DEVNULL, "stdout": sys.stdout, "stderr": subprocess.STDOUT}
     return subprocess.Popen(args, cwd=cwd, env=env, shell=shell, **group)
 
 
@@ -87,6 +98,17 @@ def _open_browser(https: bool = False) -> None:
         webbrowser.open(f"{scheme}://localhost:{UI_PORT}")
 
 
+def _wait_port(procs: list[subprocess.Popen], seconds: float = 30) -> None:
+    """Attend que l'interface réponde avant d'ouvrir le navigateur (un poste lent met plus que le délai prévu)."""
+    end = time.time() + seconds
+    while time.time() < end and all(p.poll() is None for p in procs):
+        with socket.socket() as s:
+            s.settimeout(0.5)
+            if s.connect_ex(("127.0.0.1", UI_PORT)) == 0:
+                return
+        time.sleep(0.3)
+
+
 def _supervise(commands: list[tuple], settle: float, https: bool = False) -> None:
     """Lance les process (arguments de _spawn), ouvre le navigateur, attend Ctrl+C (ou la mort de l'un
     d'eux) puis arrete tout le monde."""
@@ -104,6 +126,7 @@ def _supervise(commands: list[tuple], settle: float, https: bool = False) -> Non
         for command in commands:
             procs.append(_spawn(*command))
         time.sleep(settle)
+        _wait_port(procs)
         _open_browser(https)
         while all(p.poll() is None for p in procs):
             time.sleep(0.5)
@@ -139,14 +162,19 @@ def dev() -> None:
 
 
 def start() -> None:
-    _single()
+    if datalock.busy():
+        # déjà lancé (second double-clic sur l'icône) : on montre sa page
+        print(datalock.message())
+        if not os.environ.get("STUDIO_NO_BROWSER"):
+            webbrowser.open(f"http://localhost:{UI_PORT}")
+        sys.exit(datalock.BUSY_EXIT)
     if not WEB_DIST.is_dir():
         pm = _package_manager()
         print("Interface pas encore buildee : build en cours…")
         if not (WEB_DIR / "node_modules").is_dir():
             subprocess.run(f"{pm} install", cwd=WEB_DIR, shell=True, check=True)
         subprocess.run(f"{pm} run build", cwd=WEB_DIR, shell=True, check=True)
-    py = sys.executable
+    py = update.python()
     _supervise([
         # 0.0.0.0 : joignable depuis le reseau local (en dev c'est Vite qui s'en charge)
         ([py, "-m", "studio", "api", "--port", str(UI_PORT), "--host", "0.0.0.0"], BACKEND_DIR),
@@ -157,6 +185,9 @@ def start() -> None:
 def main(argv: list[str]) -> None:
     command = argv[0] if argv else "start"
     reload = "--reload" in argv
+    if sys.stdout is None or sys.stderr is None:
+        # pythonw : pas de sortie, tout va dans le journal
+        sys.stdout = sys.stderr = update.open_log()
     if command == "dev":
         dev()
     elif command == "start":
@@ -167,6 +198,12 @@ def main(argv: list[str]) -> None:
         run_api(port, reload, host)
     elif command == "worker":
         run_worker(reload)
+    elif command == "stop":
+        sys.exit(update.main_stop())
+    elif command == "update":
+        sys.exit(update.main_update(argv))
+    elif command == "shortcuts":
+        sys.exit(update.main_shortcuts())
     else:
         print(__doc__)
         sys.exit(1)

@@ -171,6 +171,29 @@ Then open http://localhost:4400.
 Only one studio runs on a data folder at a time: a second launch on the same `STUDIO_DATA_DIR` stops with
 "the studio is already running" (two workers would restart each other's jobs).
 
+### Without a terminal (Windows)
+
+For a PC used by people who do not program. Once the studio is installed, run this once from `backend/`:
+
+```powershell
+..\.venv\Scripts\python -m studio shortcuts
+```
+
+It puts three icons on the desktop:
+
+- **Studio** opens the studio with no console window (its output goes to `data/logs/studio.log`). If it is
+  already running, the icon just opens its page.
+- **Arrêter le Studio** stops it. Closing the browser tab does not: the studio keeps running behind.
+- **Mettre à jour le Studio** stops it, pulls the latest version of the branch it follows, reinstalls what
+  changed (`uv pip sync`, `pnpm install`, `pnpm build`) and starts it again. If the install fails, the
+  program goes back to the version it had.
+
+The same things are in the studio itself, at the right of the top bar: a red "Update available" button when
+the remote branch is ahead (checked every half hour), and "Quit the studio". A PC only receives what was
+pushed to the branch it follows, and an update never touches `data/`. It is refused when program files were
+modified on that PC. The commands also work by hand, on any platform: `python -m studio stop`,
+`python -m studio update`.
+
 ### Desktop window (prototype, macOS)
 
 The same studio in an Electron window instead of a browser tab. It uses the repo's `.venv` and data folder,

@@ -1,4 +1,22 @@
 export default {
+  app: {
+    available: "Mise à jour disponible",
+    menu: "Version, mise à jour, quitter",
+    news: "{n} nouveauté à installer | {n} nouveautés à installer",
+    busy: "{n} traitement est en cours : il sera interrompu et repartira de zéro. | {n} traitements sont en cours : ils seront interrompus et repartiront de zéro.",
+    updateNote: "Le studio se ferme, se met à jour et se rouvre tout seul. Vos projets ne sont pas touchés.",
+    update: "Mettre à jour maintenant",
+    version: "Version {v}",
+    check: "Vérifier",
+    checking: "Vérification…",
+    upToDate: "Le studio est à jour.",
+    quit: "Quitter le studio",
+    away: {
+      updating: { title: "Mise à jour en cours…", text: "Le studio se met à jour et se rouvre tout seul : cette page se rechargera quand il sera prêt. Cela prend une à quelques minutes ; ne fermez pas la fenêtre de mise à jour." },
+      stuck: { title: "La mise à jour tarde", text: "Regardez la fenêtre de mise à jour : elle dit où elle en est, ou ce qui a échoué. Vous pouvez ensuite rouvrir le studio avec son icône." },
+      stopped: { title: "Le studio est arrêté", text: "Vous pouvez fermer cet onglet. Pour le rouvrir, utilisez l’icône « Studio » du bureau." },
+    },
+  },
   home: "Accueil",
   projects: "Projets",
   newProject: "Nouveau projet",

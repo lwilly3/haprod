@@ -8,7 +8,7 @@ import os
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
-from ...core import agent, claude, codex, system, youtube_api
+from ...core import agent, claude, codex, jobs, system, update, youtube_api
 from . import service
 
 router = APIRouter()
@@ -99,6 +99,39 @@ def put_encoder(values: dict):
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     return _encoder()
+
+
+# --- Le programme lui-même : sa version, sa mise à jour, son arrêt (voir core/update.py) ----
+
+def _app(force: bool = False) -> dict:
+    return {**update.known(force), "running": jobs.running()}
+
+
+@router.get("/app")
+def get_app(check: bool = False):
+    """La version installée et ce qui l'attend en ligne ; `check` interroge le dépôt distant tout de suite."""
+    return _app(check)
+
+
+@router.post("/app/update")
+def update_app():
+    """Lance la mise à jour : le studio s'arrête, se met à jour et se relance."""
+    found = update.known(True)
+    if not found["managed"]:
+        raise HTTPException(400, "le studio n'a pas été lancé par son lanceur : mettez-le à jour à la main")
+    if not found["ready"]:
+        raise HTTPException(400, "aucune mise à jour à faire" if not found["behind"]
+                            else "des fichiers du programme ont été modifiés sur ce poste")
+    update.start_from_app()
+    return {"started": True}
+
+
+@router.post("/app/quit")
+def quit_app():
+    """Arrête le studio (l'API, le worker et ce qu'ils ont lancé)."""
+    if not update.quit_soon():
+        raise HTTPException(400, "le studio n'a pas été lancé par son lanceur : arrêtez-le depuis son terminal")
+    return {"stopping": True}
 
 
 # --- L'assistant du studio : Claude ou ChatGPT (Codex), et les modèles de Codex ----------

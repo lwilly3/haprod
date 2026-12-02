@@ -1,4 +1,22 @@
 export default {
+  app: {
+    available: "Update available",
+    menu: "Version, update, quit",
+    news: "{n} change to install | {n} changes to install",
+    busy: "{n} job is running: it will be interrupted and start over. | {n} jobs are running: they will be interrupted and start over.",
+    updateNote: "The studio closes, updates and reopens by itself. Your projects are not touched.",
+    update: "Update now",
+    version: "Version {v}",
+    check: "Check",
+    checking: "Checking…",
+    upToDate: "The studio is up to date.",
+    quit: "Quit the studio",
+    away: {
+      updating: { title: "Updating…", text: "The studio is updating and will reopen by itself: this page reloads when it is ready. It takes one to a few minutes; do not close the update window." },
+      stuck: { title: "The update is taking long", text: "Look at the update window: it says where it is, or what failed. You can then reopen the studio with its icon." },
+      stopped: { title: "The studio is stopped", text: "You can close this tab. To reopen it, use the “Studio” icon on the desktop." },
+    },
+  },
   home: "Home",
   projects: "Projects",
   newProject: "New project",
