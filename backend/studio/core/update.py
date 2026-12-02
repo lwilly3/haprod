@@ -249,20 +249,31 @@ def _run(args: list[str], cwd: Path, env: dict | None = None) -> None:
         raise Failed(f"« {' '.join(args)} » a échoué (code {done.returncode}).")
 
 
-def _install(changed: set[str] | None) -> None:
-    """Remet le .venv et l'interface d'accord avec le code (`changed` : les fichiers qui ont bougé ; None : tout)."""
+def _plan(changed: set[str]) -> list[tuple[str, list[str], Path, dict | None]]:
+    """Ce qu'il faut refaire quand ces fichiers ont bougé : (ce qu'on annonce, la commande, son dossier, son
+    environnement)."""
     def touched(prefix: str) -> bool:
-        return changed is None or any(name.startswith(prefix) for name in changed)
+        return any(name.startswith(prefix) for name in changed)
 
+    steps: list[tuple[str, list[str], Path, dict | None]] = []
     if touched("backend/requirements.lock"):
-        _step("Installation des composants Python…")
-        _run(["uv", "pip", "sync", "backend/requirements.lock"], STUDIO_DIR, {"VIRTUAL_ENV": str(STUDIO_DIR / ".venv")})
+        steps.append(("Installation des composants Python…", ["uv", "pip", "sync", "backend/requirements.lock"],
+                      STUDIO_DIR, {"VIRTUAL_ENV": str(STUDIO_DIR / ".venv")}))
     if touched("web/") or not WEB_DIST.is_dir():
-        if touched("web/pnpm-lock.yaml") or not (WEB_DIR / "node_modules").is_dir():
-            _step("Installation des composants de l'interface…")
-            _run(["pnpm", "install", "--frozen-lockfile"], WEB_DIR)
-        _step("Construction de l'interface…")
-        _run(["pnpm", "run", "build"], WEB_DIR)
+        # pnpm, sinon npm : comme le lanceur
+        pm = "pnpm" if shutil.which("pnpm") or not shutil.which("npm") else "npm"
+        if touched("web/pnpm-lock.yaml") or touched("web/package.json") or not (WEB_DIR / "node_modules").exists():
+            steps.append(("Installation des composants de l'interface…",
+                          [pm, "install", *(["--frozen-lockfile"] if pm == "pnpm" else [])], WEB_DIR, None))
+        steps.append(("Construction de l'interface…", [pm, "run", "build"], WEB_DIR, None))
+    return steps
+
+
+def _install(changed: set[str]) -> None:
+    """Remet le .venv et l'interface d'accord avec le code."""
+    for text, args, cwd, env in _plan(changed):
+        _step(text)
+        _run(args, cwd, env)
 
 
 def update(restart: bool = False) -> bool:
@@ -285,6 +296,11 @@ def update(restart: bool = False) -> bool:
         print(f"{found['behind']} nouveauté(s) :")
         for title in found["changes"]:
             print(f"   · {title}")
+        changed = set((_git("diff", "--name-only", "HEAD", "@{u}") or "").splitlines())
+        # avant de rien arrêter ni changer : a-t-on de quoi installer ce qui arrive ?
+        missing = sorted({args[0] for _, args, _, _ in _plan(changed) if not shutil.which(args[0])})
+        if missing:
+            raise Failed(f"Il manque sur ce poste : {', '.join(missing)}. Rien n'a été changé.")
         if was_running:
             _step("Arrêt du studio…")
             if not stop():
@@ -293,7 +309,6 @@ def update(restart: bool = False) -> bool:
         _step("Téléchargement…")
         if _git("merge", "--ff-only", "@{u}", timeout=300) is None:
             raise Failed("La nouvelle version n'a pas pu être appliquée.")
-        changed = set((_git("diff", "--name-only", before, "HEAD") or "").splitlines())
         try:
             _install(changed)
         except Failed as error:
