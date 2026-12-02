@@ -133,7 +133,10 @@ def align(script: str, words: list[dict]) -> tuple[list[dict], list[str]]:
             end = heard[j2 - 1]["end"] if j2 > j1 else (heard[j1]["start"] if j1 < len(heard) else start)
             texts = wanted[i1:i2]
             total = sum(len(t) for t in texts)
-            if total > SPOKEN_MAX_RATE * max(end - start, 0.0) and total > 6:
+            # « 1914 » entendu pour « mille neuf cent quatorze » : Whisper donne peu de temps à un nombre, le
+            # passage est pourtant dit
+            number = any(re.search(r"\d", w["text"]) for w in heard[j1:j2])
+            if total > SPOKEN_MAX_RATE * max(end - start, 0.0) and total > 6 and not number:
                 missing.append(f"{' '.join(texts)} (vers {start:.1f} s)")
             t = start
             for text in texts:
