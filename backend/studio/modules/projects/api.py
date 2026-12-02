@@ -1632,6 +1632,7 @@ def _montage_view(pid: str) -> dict:
         "media": montage.media_of(pid, timeline),
         "motions": montage.motion_states(pid, timeline),
         "can_undo": bool(montage.history_steps(pid)),
+        "can_redo": bool(montage.redo_steps(pid)),
         "export": {"rel": path.relative_to(service.project_dir(pid)).as_posix(), "name": path.name,
                    "exists": path.is_file()},
         "tasks": [{"id": j.id, "status": _task_status(j), "messages": j.state.get("messages", []),
@@ -1702,6 +1703,17 @@ def undo_montage(pid: str):
     try:
         # pendant un tour de Daryl, ses compositions en cours d'écriture restent telles quelles
         montage.undo(pid, motions=not _montage_busy(pid))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    montage.after_change(pid)
+    return _montage_view(pid)
+
+
+@router.post("/{pid}/montage/redo")
+def redo_montage(pid: str):
+    _check(pid)
+    try:
+        montage.redo(pid, motions=not _montage_busy(pid))
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     montage.after_change(pid)

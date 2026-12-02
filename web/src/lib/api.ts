@@ -3,9 +3,16 @@ export async function api<T = unknown>(path: string, opts: RequestInit = {}): Pr
   if (!res.ok) {
     let msg = res.statusText;
     try { msg = (await res.json()).detail || msg; } catch { /* corps non JSON */ }
-    throw new Error(msg);
+    throw new ApiError(msg, res.status);
   }
   return res.json();
+}
+
+/** Une réponse d'erreur du serveur, avec son code HTTP (une panne de réseau reste une erreur sans code). */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
 }
 
 export function postJson<T = unknown>(path: string, body: unknown): Promise<T> {

@@ -56,31 +56,40 @@ const t = computed(() => props.player.t.value);
 const playing = computed(() => props.player.playing.value);
 const step = (s: number) => props.player.seek(Math.max(0, Math.min(t.value + s, props.player.total.value)));
 
-// --- volume de l'A-roll : celui du clip sous la tête de lecture. Par Web Audio, pour pouvoir monter au-dessus de
-// 0 dB ; branché à la première lecture (le navigateur n'accepte le son qu'après un geste)
-let audio: { ctx: AudioContext; gain: GainNode } | null = null;
+// --- le son passe par Web Audio, un gain par lecteur (l'A-roll, chaque son) : le volume d'un lecteur plafonne à
+// 0 dB, alors que le rendu applique aussi les gains positifs. Branché à la première lecture (le navigateur
+// n'accepte le son qu'après un geste)
+let ctx: AudioContext | null = null;
+const wires = new WeakMap<HTMLMediaElement, GainNode>();
+function setGain(m: HTMLMediaElement, linear: number) {
+  let gain = wires.get(m);
+  if (!gain && playing.value) {
+    try {
+      ctx ??= new AudioContext();
+      gain = ctx.createGain();
+      ctx.createMediaElementSource(m).connect(gain).connect(ctx.destination);
+      wires.set(m, gain);
+    } catch { gain = undefined; /* sans Web Audio : le volume reste plafonné à 0 dB */ }
+  }
+  if (gain && ctx) {
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    gain.gain.value = linear;
+  } else m.volume = Math.min(1, linear);
+}
+/** Un lecteur qu'on abandonne : débranché du mixage, puis libéré. */
+function unwire(m: HTMLMediaElement | null | undefined) {
+  if (m) wires.get(m)?.disconnect();
+  releaseMedia(m);
+}
+
+// le volume de l'A-roll : celui du clip sous la tête de lecture
 const arollGain = computed(() => {
   const starts = clipStarts(props.tl);
   const i = starts.findLastIndex((s) => s <= t.value);
   return props.tl.aroll[i]?.gain_db ?? 0;
 });
-watch([arollGain, playing], () => {
-  const v = el.value;
-  if (!v) return;
-  const linear = 10 ** (arollGain.value / 20);
-  if (!audio && playing.value) {
-    try {
-      const ctx = new AudioContext(), gain = ctx.createGain();
-      ctx.createMediaElementSource(v).connect(gain).connect(ctx.destination);
-      audio = { ctx, gain };
-    } catch { /* sans Web Audio : le volume reste plafonné à 0 dB */ }
-  }
-  if (audio) {
-    if (audio.ctx.state === "suspended") audio.ctx.resume().catch(() => {});
-    audio.gain.gain.value = linear;
-  } else v.volume = Math.min(1, linear);
-}, { immediate: true });
-onUnmounted(() => { audio?.ctx.close().catch(() => {}); });
+watch([arollGain, playing], () => { if (el.value) setGain(el.value, 10 ** (arollGain.value / 20)); }, { immediate: true });
+onUnmounted(() => { ctx?.close().catch(() => {}); });
 
 // --- zoom de l'A-roll (sa courbe selon son style, comme à l'export)
 // les beats du storyboard qui sont faits sans animation : vus tels qu'ils seront posés
@@ -227,19 +236,19 @@ watch([t, playing], () => {
       let a = players.get(s.id);
       // a.src est absolue et encodée (espaces → %20) : on compare avec l'adresse résolue de la même façon
       if (!a || a.src !== new URL(url, location.href).href) {
-        releaseMedia(a);
+        unwire(a);
         a = new Audio(url);
         players.set(s.id, a);
       }
-      a.volume = Math.min(1, Math.pow(10, s.gain_db / 20));
+      setGain(a, 10 ** (s.gain_db / 20));
       const want = s.in + (t.value - s.at);
       if (Math.abs(a.currentTime - want) > 0.3) a.currentTime = want;
       if (a.paused) a.play().catch(() => {});
     }
   }
-  for (const [id, a] of players) if (!active.has(id)) { releaseMedia(a); players.delete(id); }
+  for (const [id, a] of players) if (!active.has(id)) { unwire(a); players.delete(id); }
 });
-onUnmounted(() => { for (const a of players.values()) releaseMedia(a); players.clear(); });
+onUnmounted(() => { for (const a of players.values()) unwire(a); players.clear(); });
 
 // un beat posé dont l'animation n'est pas écrite reste une slide, qu'on peut relancer ; un zoom ou un B-roll
 // vidéo se voit déjà, une étiquette dit qu'il reste à poser

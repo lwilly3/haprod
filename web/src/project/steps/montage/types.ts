@@ -81,6 +81,7 @@ export interface MontageView {
   media: Record<string, { name: string; duration: number | null; url: string }>;
   motions: Record<string, MotionState>;
   can_undo: boolean;
+  can_redo: boolean;
   export: { rel: string; name: string; exists: boolean };
   /** les demandes faites à Daryl, dans l'ordre : chacune a sa conversation ; plusieurs sont traitées à la fois */
   tasks: MontageTask[];

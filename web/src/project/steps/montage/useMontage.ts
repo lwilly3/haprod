@@ -4,7 +4,8 @@
  * pendant ce temps, ses changements sont fusionnés à la fin de son tour (les nôtres l'emportent).
  */
 import { computed, onUnmounted, ref } from "vue";
-import { api, del, post, putJson } from "../../../lib/api";
+import { t } from "../../../i18n";
+import { api, ApiError, del, post, putJson } from "../../../lib/api";
 import { toast } from "../../../lib/toast";
 import { clone, totalOf, type AvailableMedia, type MontageView, type Selection, type Shot, type Timeline } from "./types";
 
@@ -17,6 +18,8 @@ export function useMontage(pid: string) {
   const dirty = ref(false);
   /** un glisser en cours : on n'écrase rien */
   const holding = ref(false);
+  /** le dernier enregistrement a échoué : les retouches restent à l'écran et repartent au prochain essai */
+  const failed = ref(false);
 
   const busy = computed(() => !!view.value?.busy);
   const total = computed(() => (tl.value ? totalOf(tl.value) : 0));
@@ -77,17 +80,22 @@ export function useMontage(pid: string) {
   /** l'enregistrement en cours : le suivant part après, de la version qu'il a écrite */
   let saving: Promise<void> | null = null;
 
-  async function flush() {
+  /** Enregistre tout de suite ce qui ne l'est pas ; faux si le serveur n'a pas pu le prendre. */
+  async function flush(): Promise<boolean> {
     clearTimeout(saveTimer);
     while (saving) await saving;
-    if (!dirty.value || !tl.value) return;
+    if (!dirty.value || !tl.value) return true;
     saving = put();
     try {
       await saving;
     } finally {
       saving = null;
     }
+    return !failed.value;
   }
+
+  /** les essais ratés d'affilée : le suivant attend chaque fois plus (1 s, 2 s, 4 s… 15 s au plus) */
+  let retries = 0;
 
   async function put() {
     if (!tl.value) return;
@@ -103,11 +111,26 @@ export function useMontage(pid: string) {
       // retouché pendant l'envoi : la suite part de ce qui a été envoyé (sinon un élément ajouté depuis l'ancienne
       // base semblerait ajouté des deux côtés, et serait doublé)
       if (!same) rev = v.base;
+      failed.value = false;
+      retries = 0;
     } catch (e) {
-      toast((e as Error).message, true);
-      dirty.value = false;
-      await load(true);
+      // rien n'est rechargé du serveur : les retouches restent à l'écran, et repartent avec leurs décalages de beats
+      shifts = [...beats_shift, ...shifts];
+      if (!failed.value) toast(t("editing.saveFailed", { reason: (e as Error).message }), true);
+      failed.value = true;
+      // le serveur a répondu non : le même envoi serait refusé pareil, la retouche suivante réessaiera
+      const status = e instanceof ApiError ? e.status : 0;
+      if (stopped || (status >= 400 && status < 500)) return;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => { if (!holding.value) flush(); }, Math.min(15000, 1000 * 2 ** retries++));
     }
+  }
+
+  /** Avant une action du serveur sur la timeline : tout doit y être, sinon elle écraserait les retouches en attente. */
+  async function saved(): Promise<boolean> {
+    if (await flush()) return true;
+    toast(t("editing.notSaved"), true);
+    return false;
   }
 
   /** Applique une modification à la timeline. */
@@ -118,14 +141,17 @@ export function useMontage(pid: string) {
     return true;
   }
 
-  async function undo() {
-    await flush();
+  /** Annule la dernière modification (`back`), ou rétablit la dernière annulée. */
+  async function step(back: boolean) {
+    if (!(await saved())) return;
     try {
-      receive(await post<MontageView>(`${base}/undo`), true);
+      receive(await post<MontageView>(`${base}/${back ? "undo" : "redo"}`), true);
     } catch (e) {
       toast((e as Error).message, true);
     }
   }
+  const undo = () => step(true);
+  const redo = () => step(false);
 
   /** Relance les rendus de motions ratés. */
   async function retryRenders() {
@@ -139,7 +165,7 @@ export function useMontage(pid: string) {
   /** Une demande à Daryl : la suite de la conversation `task`, sinon une nouvelle demande mise en file. `shot` :
    * l'image en pause dont on parle. Rend la demande (null si elle n'est pas partie). */
   async function send(text: string, selection: Selection | null, shot: Shot | null, task: string | null): Promise<string | null> {
-    await flush();
+    if (!(await saved())) return null;
     try {
       const v = await post<MontageView & { task: string }>(`${base}/chat`,
         { text, selection, frame: shot?.t ?? null, image: shot?.image ?? null, task });
@@ -166,7 +192,7 @@ export function useMontage(pid: string) {
   }
 
   async function exportResolve(): Promise<{ rel: string; name: string; problems: string[] } | null> {
-    await flush();
+    if (!(await saved())) return null;
     try {
       return await post(`${base}/export`);
     } catch (e) {
@@ -190,7 +216,7 @@ export function useMontage(pid: string) {
     window.removeEventListener("focus", loadAvailable);
   });
 
-  return { view, tl, available, dirty, holding, busy, total, edit, shiftBeats, save, flush, undo, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
+  return { view, tl, available, dirty, failed, holding, busy, total, edit, shiftBeats, save, flush, undo, redo, retryRenders, send, stop, close, exportResolve, load, loadAvailable };
 }
 
 export type MontageState = ReturnType<typeof useMontage>;

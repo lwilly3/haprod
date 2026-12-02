@@ -73,15 +73,16 @@ def _references(pid: str) -> tuple[str, str, set[str]]:
     compris)."""
     directory = service.project_dir(pid)
     work = montage.root(pid) / montage.WORK_DIR
-    history = montage.root(pid) / montage.HISTORY_DIR
+    # les états annulés comptent comme l'historique : les rétablir doit retrouver leurs médias
+    kept = [montage.root(pid) / montage.HISTORY_DIR, montage.root(pid) / montage.REDO_DIR]
     current = [directory / service.PROJECT_FILE, montage.root(pid) / montage.TIMELINE_FILE,
                montage.root(pid) / "storyboard.json", *work.rglob("*.json")]
     current_text = _texts(current, _state_text)
-    text = current_text + "\n" + _texts(history.glob(f"*/{montage.TIMELINE_FILE}"), _state_text)
+    text = current_text + "\n" + _texts((f for d in kept for f in d.glob(f"*/{montage.TIMELINE_FILE}")), _state_text)
     pages = [*montage.motion_dir(pid).glob("*.html"), *work.rglob("*.html")]
     keep_assets = current_text + "\n" + _texts(pages, _page_text)
     media: set[str] = set()
-    for path in [*pages, *history.glob(f"*/{montage.MOTION_DIR}/*.html")]:
+    for path in [*pages, *(f for d in kept for f in d.glob(f"*/{montage.MOTION_DIR}/*.html"))]:
         media |= _cached(path, _media_names) or set()
     return text, keep_assets, media
 

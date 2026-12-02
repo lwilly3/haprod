@@ -10,6 +10,10 @@ export default {
   range: "Plage {from} → {to}",
   exportedWithIssues: "Exporté avec {n} réserve : {list} | Exporté avec {n} réserves : {list}",
   exported: "{name} exporté dans le dossier du projet",
+  saveFailed: "Enregistrement impossible ({reason}). Tes retouches restent à l’écran.",
+  notSaved: "Le montage n’est pas enregistré : réessaie dans un instant.",
+  unsaved: "Non enregistré",
+  unsavedTitle: "Le dernier enregistrement a échoué. Tes retouches restent à l’écran ; un nouvel essai part tout seul, ou à ta prochaine retouche.",
   toolbar: {
     intro: "⇤ Intro",
     introTitle: "Insérer une vidéo d’intro tout au début (la suite est décalée d’autant)",
@@ -25,6 +29,8 @@ export default {
     zoomIn: "Zoomer (+) · Alt+molette",
     busy: "Daryl travaille sur sa copie : ses changements arrivent à la fin de son tour",
     undo: "Annuler",
+    redo: "Rétablir",
+    redoTitle: "Ctrl+Maj+Z ou Ctrl+Y",
     export: "Exporter pour Resolve",
     exportTitle: "Écrit le .fcpxml dans le dossier du projet",
     revealTitle: "Ouvrir le dossier du montage",
@@ -36,7 +42,7 @@ export default {
     kit: "Mon design system (bibliothèque)",
     custom: "Personnalisé",
   },
-  keys: "Ctrl+molette déplacer la tête · Alt+molette zoom · Maj+Z ajuster · Espace lecture · J K L · ←→ image · ↑↓ coupes · A/B sélection/lame · Ctrl+B couper · Suppr · M beat · I/O plage · Ctrl+Z annuler · glisser sur une zone vide = plage",
+  keys: "Ctrl+molette déplacer la tête · Alt+molette zoom · Maj+Z ajuster · Espace lecture · J K L · ←→ image · ↑↓ coupes · A/B sélection/lame · Ctrl+B couper · Suppr · M beat · I/O plage · Ctrl+Z annuler · Ctrl+Maj+Z rétablir · glisser sur une zone vide = plage",
   tracks: {
     aroll: "Vidéo",
     zooms: "Zoom",

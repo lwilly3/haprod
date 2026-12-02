@@ -9,6 +9,7 @@ Tout vit dans le dossier du projet, que Resolve lit tel quel (chemins absolus) :
   montage/motion/renders/      leur rendu en .mov ProRes 4444 avec transparence
   montage/<titre>.fcpxml       l'export pour Resolve, refait à chaque modification
   montage/.history/            les états précédents de timeline.json, pour annuler
+  montage/.redo/               les états annulés, pour rétablir (vidé à la modification suivante)
   montage/.revs/               les dernières versions écrites, par empreinte (fusionner une retouche faite sur l'une)
   montage/daryl/<demande>/     la copie de travail de Daryl pendant un tour du chat (timeline.json, contexte.md,
                                insertions.json), fusionnée à la fin du tour avec la timeline, que le client continue
@@ -56,7 +57,7 @@ import shutil
 import subprocess
 import time
 from array import array
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -81,6 +82,7 @@ MOTION_PAGE_VERSION = 2
 # les médias posés dans les compositions, copiés à côté d'elles (le rendu ne lit que montage/motion/)
 MEDIA_DIR = "media"
 HISTORY_DIR = ".history"
+REDO_DIR = ".redo"
 CACHE_DIR = ".cache"
 HISTORY_MAX = 60
 # les copies de travail de Daryl, une par demande en cours (daryl/<demande>/) ; dans chacune, WORK_BASE : la timeline
@@ -697,46 +699,81 @@ def _locked(pid: str) -> Iterator[None]:
         path.unlink(missing_ok=True)
 
 
-def snapshot(pid: str, motions: list[Path] | None = None) -> None:
-    """Garde l'état actuel de la timeline (et des compositions : seulement `motions` si donné) avant une modification."""
-    path = root(pid) / TIMELINE_FILE
-    if not path.is_file():
-        return
-    history = root(pid) / HISTORY_DIR
-    n = max((int(p.name) for p in history.iterdir() if p.name.isdigit()), default=0) + 1 if history.is_dir() else 1
-    target = history / str(n)
+def _steps(folder: Path) -> list[Path]:
+    """Les états gardés dans un dossier (numérotés), du plus ancien au plus récent."""
+    return sorted((p for p in folder.iterdir() if p.name.isdigit()), key=lambda p: int(p.name)) if folder.is_dir() else []
+
+
+def _stash(pid: str, folder: Path, motions: Iterable[Path]) -> Path:
+    """Range l'état actuel de la timeline et les compositions `motions` dans un nouvel état de `folder` ; le rend."""
+    target = folder / str(max((int(p.name) for p in _steps(folder)), default=0) + 1)
     target.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(path, target / TIMELINE_FILE)
-    for comp in motion_dir(pid).glob("*.html") if motions is None else motions:
+    shutil.copy2(root(pid) / TIMELINE_FILE, target / TIMELINE_FILE)
+    for comp in motions:
         (target / MOTION_DIR).mkdir(exist_ok=True)
         shutil.copy2(comp, target / MOTION_DIR / comp.name)
-    for old in sorted((p for p in history.iterdir() if p.name.isdigit()), key=lambda p: int(p.name))[:-HISTORY_MAX]:
+    for old in _steps(folder)[:-HISTORY_MAX]:
         shutil.rmtree(old, ignore_errors=True)
+    return target
+
+
+def snapshot(pid: str, motions: list[Path] | None = None) -> None:
+    """Garde l'état actuel de la timeline (et des compositions : seulement `motions` si donné) avant une modification.
+    Ce qui avait été annulé ne peut plus être rétabli : la modification part d'un autre état."""
+    if not (root(pid) / TIMELINE_FILE).is_file():
+        return
+    _stash(pid, root(pid) / HISTORY_DIR, motion_dir(pid).glob("*.html") if motions is None else motions)
+    shutil.rmtree(root(pid) / REDO_DIR, ignore_errors=True)
 
 
 def history_steps(pid: str) -> list[Path]:
-    history = root(pid) / HISTORY_DIR
-    return sorted((p for p in history.iterdir() if p.name.isdigit()), key=lambda p: int(p.name)) if history.is_dir() else []
+    return _steps(root(pid) / HISTORY_DIR)
+
+
+def redo_steps(pid: str) -> list[Path]:
+    return _steps(root(pid) / REDO_DIR)
+
+
+def _swap(pid: str, step: Path, into: Path, motions: bool) -> list[dict]:
+    """
+    Remplace l'état actuel par l'état gardé `step`, et range l'actuel dans `into` (l'historique ou les états
+    annulés) pour pouvoir faire le chemin inverse : la timeline, les compositions que `step` remet (sauf `motions`
+    faux) et les décalages de beats qui séparent les deux états. Rend ces décalages, à appliquer par l'appelant.
+    """
+    comps = sorted((step / MOTION_DIR).glob("*.html")) if motions else []
+    file = step / SHIFTS_FILE
+    shifts = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else []
+    kept = _stash(pid, into, [c for comp in comps if (c := motion_dir(pid) / comp.name).is_file()])
+    if shifts:
+        (kept / SHIFTS_FILE).write_text(json.dumps(shifts), encoding="utf-8")
+    shutil.copy2(step / TIMELINE_FILE, root(pid) / TIMELINE_FILE)
+    rev(pid)
+    for comp in comps:
+        shutil.copy2(comp, motion_dir(pid) / comp.name)
+    shutil.rmtree(step, ignore_errors=True)
+    return shifts
 
 
 def undo(pid: str, motions: bool = True) -> None:
-    """Revient à l'état d'avant la dernière modification. `motions` faux : les compositions restent telles quelles
-    (Daryl est en train d'en écrire)."""
+    """Revient à l'état d'avant la dernière modification ; l'état quitté est gardé pour le rétablir. `motions` faux :
+    les compositions restent telles quelles (Daryl est en train d'en écrire)."""
     with _locked(pid):
         steps = history_steps(pid)
         if not steps:
             raise ValueError("rien à annuler")
-        last = steps[-1]
-        shutil.copy2(last / TIMELINE_FILE, root(pid) / TIMELINE_FILE)
-        rev(pid)
         # les beats du storyboard décalés par une insertion reviennent à leur place (le reste du storyboard est gardé)
-        if (last / SHIFTS_FILE).is_file():
-            for shift in reversed(json.loads((last / SHIFTS_FILE).read_text(encoding="utf-8"))):
-                _shift_beats(pid, shift["at"] + shift["length"], -shift["length"])
-        if motions and (last / MOTION_DIR).is_dir():
-            for comp in (last / MOTION_DIR).glob("*.html"):
-                shutil.copy2(comp, motion_dir(pid) / comp.name)
-        shutil.rmtree(last, ignore_errors=True)
+        for shift in reversed(_swap(pid, steps[-1], root(pid) / REDO_DIR, motions)):
+            _shift_beats(pid, shift["at"] + shift["length"], -shift["length"])
+
+
+def redo(pid: str, motions: bool = True) -> None:
+    """Rétablit la dernière modification annulée ; l'état quitté retourne dans l'historique. `motions` : comme `undo`."""
+    with _locked(pid):
+        steps = redo_steps(pid)
+        if not steps:
+            raise ValueError("rien à rétablir")
+        for shift in _swap(pid, steps[-1], root(pid) / HISTORY_DIR, motions):
+            _shift_beats(pid, shift["at"], shift["length"])
 
 
 def save(pid: str, raw: dict, keep_history: bool = True, shifts: list[dict] | None = None, base: str | None = None) -> dict:

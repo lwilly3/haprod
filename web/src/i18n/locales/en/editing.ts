@@ -10,6 +10,10 @@ export default {
   range: "Range {from} → {to}",
   exportedWithIssues: "Exported with {n} warning: {list} | Exported with {n} warnings: {list}",
   exported: "{name} exported to the project folder",
+  saveFailed: "Could not save ({reason}). Your changes stay on screen.",
+  notSaved: "The edit is not saved yet: try again in a moment.",
+  unsaved: "Not saved",
+  unsavedTitle: "The last save failed. Your changes stay on screen; another attempt starts on its own, or with your next change.",
   toolbar: {
     intro: "⇤ Intro",
     introTitle: "Insert an intro video at the very start (everything after moves along)",
@@ -25,6 +29,8 @@ export default {
     zoomIn: "Zoom in (+) · Alt+scroll",
     busy: "Daryl is working on a copy: the changes land at the end of the turn",
     undo: "Undo",
+    redo: "Redo",
+    redoTitle: "Ctrl+Shift+Z or Ctrl+Y",
     export: "Export for Resolve",
     exportTitle: "Writes the .fcpxml to the project folder",
     revealTitle: "Open the edit folder",
@@ -36,7 +42,7 @@ export default {
     kit: "My design system (library)",
     custom: "Custom",
   },
-  keys: "Ctrl+scroll move playhead · Alt+scroll zoom · Shift+Z fit · Space play · J K L · ←→ frame · ↑↓ cuts · A/B select/blade · Ctrl+B cut · Del · M beat · I/O range · Ctrl+Z undo · drag on empty space = range",
+  keys: "Ctrl+scroll move playhead · Alt+scroll zoom · Shift+Z fit · Space play · J K L · ←→ frame · ↑↓ cuts · A/B select/blade · Ctrl+B cut · Del · M beat · I/O range · Ctrl+Z undo · Ctrl+Shift+Z redo · drag on empty space = range",
   tracks: {
     aroll: "Video",
     zooms: "Zoom",

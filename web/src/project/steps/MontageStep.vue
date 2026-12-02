@@ -346,7 +346,8 @@ function onKey(e: KeyboardEvent) {
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   const fps = view.value?.source?.fps || 25;
   let handled = true;
-  if (ctrl && k === "z") M.undo();
+  if (ctrl && k === "z") { if (e.shiftKey) M.redo(); else M.undo(); }
+  else if (ctrl && k === "y") M.redo();
   else if (ctrl && k === "b") blade("aroll", "", t.value);
   else if (k === "b" && !ctrl) tool.value = "blade";
   else if (k === "a" && !ctrl) tool.value = "select";
@@ -438,11 +439,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
             @click="createAnimations(toPlace.map((b) => b.id))">
             {{ tr("editing.storyboard.placeAll", toPlace.length) }}
           </button>
-          <span v-if="M.dirty.value" class="saving mono">{{ tr("common.saving") }}</span>
+          <span v-if="M.failed.value" class="unsaved mono" :title="tr('editing.unsavedTitle')">{{ tr("editing.unsaved") }}</span>
+          <span v-else-if="M.dirty.value" class="saving mono">{{ tr("common.saving") }}</span>
           <span v-else-if="M.busy.value" class="busy mono">{{ tr("editing.toolbar.busy") }}</span>
           <span class="spacer" />
           <StylePicker :pid="project.id" />
           <button class="link-btn" :disabled="!view.can_undo" title="Ctrl+Z" @click="M.undo()">{{ tr("editing.toolbar.undo") }}</button>
+          <button class="link-btn" :disabled="!view.can_redo" :title="tr('editing.toolbar.redoTitle')" @click="M.redo()">{{ tr("editing.toolbar.redo") }}</button>
           <button class="btn" :disabled="exporting" :title="tr('editing.toolbar.exportTitle')" @click="exportResolve">{{ tr("editing.toolbar.export") }}</button>
           <button class="btn" :title="tr('editing.toolbar.revealTitle')" @click="reveal">{{ tr("common.openFolder") }}</button>
         </div>
@@ -499,6 +502,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 .tools button + button { border-left: 1px solid var(--line-soft); }
 .tools button.on { background: var(--ink); color: #fff; }
 .busy { font-size: 11.5px; color: #7C5CE0; }
+.unsaved { font-size: 11.5px; color: #D64545; }
 .saving { font-size: 11px; color: var(--faint); }
 .toolbar .link-btn { font-size: 12.5px; }
 .side {

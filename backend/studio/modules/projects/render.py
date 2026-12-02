@@ -39,6 +39,8 @@ RENDER_DIR = "rendu"
 KIND = "project_long_render"
 QUALITIES = {"1080p": (1920, 1080), "4k": (3840, 2160)}
 AUDIO_RATE = 48000
+# le plafond du mix final : −1 dB (0,891), la marge que demande l'encodage en AAC
+MIX_CEILING = 0.891
 # les matrices de couleur de la vidéo SD (ffprobe : color_space), converties en BT.709 comme le reste
 BT601 = {"smpte170m", "bt470bg"}
 # part de la première passe (A-roll) puis du mix des sons dans l'avancement
@@ -612,11 +614,14 @@ def mix_args(p: dict, aroll: Path, dest: Path, script: Path) -> list[str]:
             sounds.append(label)
         index += 1
     if len(sounds) > 1:
-        graph.append(f"{''.join(sounds)}amix=inputs={len(sounds)}:duration=first:normalize=0:dropout_transition=0[aout]")
+        graph.append(f"{''.join(sounds)}amix=inputs={len(sounds)}:duration=first:normalize=0:dropout_transition=0[mix]")
     else:
-        graph.append("[0:a]anull[aout]")
+        graph.append("[0:a]anull[mix]")
+    # les sons s'additionnent, et un gain peut dépasser 0 dB : le limiteur retient les crêtes au lieu de les laisser
+    # s'écrêter à l'encodage. Sans gain automatique (level) : ce qui est sous le plafond sort tel quel
+    graph.append(f"[mix]alimiter=limit={MIX_CEILING}:attack=5:release=50:level=0:latency=1[aout]")
     script.write_text(";\n".join(graph), encoding="utf-8")
-    # en flottant : ce qui dépasse 0 dB n'est écrêté qu'à l'encodage final
+    # en flottant jusqu'à l'encodage final
     return args + filter_script(script) + ["-map", "[aout]", "-c:a", "pcm_f32le",
                    "-ar", str(AUDIO_RATE), str(dest)]
 
