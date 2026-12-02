@@ -17,6 +17,7 @@ Ce module n'importe que la bibliothèque standard : la mise à jour réinstalle 
 tourne, elle ne doit en tenir aucun ouvert.
 """
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -176,7 +177,9 @@ def state(fetch: bool = False) -> dict:
     out["ahead"], out["behind"] = int(counts[0]), int(counts[1])
     out["dirty"] = bool(_git("status", "--porcelain", "--untracked-files=no"))
     if out["behind"]:
-        out["changes"] = (_git("log", "--no-merges", "--format=%s", "-12", "HEAD..@{u}") or "").splitlines()
+        # sans le préfixe de convention (« feat: », « fix(montage): ») : on les montre à qui ne programme pas
+        titles = (_git("log", "--no-merges", "--format=%s", "-12", "HEAD..@{u}") or "").splitlines()
+        out["changes"] = [re.sub(r"^[a-z]+(\([^)]*\))?!?:\s*", "", title) for title in titles]
     return out
 
 
