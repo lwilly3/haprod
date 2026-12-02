@@ -39,6 +39,15 @@ RENDER_DIR = "rendu"
 KIND = "project_long_render"
 QUALITIES = {"1080p": (1920, 1080), "4k": (3840, 2160)}
 AUDIO_RATE = 48000
+# Le son d'un morceau de l'A-roll daté depuis 0, échantillon après échantillon : ffmpeg date le premier son d'un
+# fichier là où il le trouve après la recherche (21 ms après 0 dans un dérush dont le son garde son amorce AAC),
+# et l'A-roll recollé aurait un son décalé d'un morceau à l'autre.
+STAMP = "asetpts=N/SR/TB"
+# Le son lu à ses horodatages, pas à la suite : un dérush recollé sans réencodage a, à chacun de ses raccords,
+# une trame AAC plus courte que ses 1024 échantillons ; lue à la suite, elle retarde tout le son qui la suit
+# (jusqu'à 21 ms par raccord, 37 ms mesurés sur un morceau). Au-delà de 4 ms d'écart, le son est recalé d'un coup
+# (coupé ou complété) ; en dessous (l'arrondi des horodatages d'un .mkv : 1 ms), il est laissé tel quel.
+AUDIO_SYNC = "async=1:min_hard_comp=0.004"
 # le plafond du mix final : −1 dB (0,891), la marge que demande l'encodage en AAC
 MIX_CEILING = 0.891
 # le niveau visé pour le son du rendu, en LUFS : celui auquel YouTube ramène les vidéos plus fortes (il ne remonte
@@ -126,10 +135,11 @@ def plan(pid: str, quality: str) -> dict:
         """Le fichier d'un clip de l'A-roll : la vidéo source, ou le média inséré."""
         if not c.get("src"):
             return {"path": source_path, "length": source_length, "audio": info.get("audio", True),
-                    "colorspace": info.get("colorspace")}
+                    "colorspace": info.get("colorspace"), "lead": media.probe(Path(source_path)).get("lead", 0.0)}
         found = media.probe(base / c["src"])
         return {"path": voiced.get(c["src"], str(base / c["src"])), "length": found.get("duration") or c["out"],
-                "audio": found.get("audio", True), "colorspace": found.get("colorspace")}
+                "audio": found.get("audio", True), "colorspace": found.get("colorspace"),
+                "lead": media.probe(Path(voiced.get(c["src"], str(base / c["src"])))).get("lead", 0.0)}
 
     aroll = [{**c, **clip_media(c)} for c in timeline["aroll"]]
     ends = lambda x: {"enter": x.get("enter"), "exit": x.get("exit")}
@@ -393,19 +403,27 @@ def segment_args(p: dict, seg: dict, dest: Path) -> list[str]:
     clip_b = {**src, **p["aroll"][seg["clip_b"]]} if seg.get("clip_b") is not None else clip_a
     # un peu plus que nécessaire : le compte exact est fait par trim
     read = f"{float(length) + 0.5:.3f}"
+
+    def seek(clip: dict, t: float) -> str:
+        """
+        Où lire `t` dans le fichier d'un clip : décalé du retard de sa première image (`lead`). Sans lui, l'image
+        lue serait la bonne (la première après `t`, ramenée à 0) mais le son partirait de `t` : en retard sur elle.
+        """
+        return f"{t + clip.get('lead', 0.0):.6f}"
+
     args = [tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
-            "-ss", f"{seg['src']:.6f}", "-t", read, "-i", clip_a["path"]]
+            "-ss", seek(clip_a, seg["src"]), "-t", read, "-i", clip_a["path"]]
     # le clip entrant sans assez de marge avant : sa première image tenue jusqu'à son début
     lead = max(0.0, -seg["fade"]) if seg["fade"] is not None else 0.0
     if seg["fade"] is not None:
-        args += ["-ss", f"{max(0.0, seg['fade']):.6f}", "-t", read, "-i", clip_b["path"]]
+        args += ["-ss", seek(clip_b, max(0.0, seg["fade"])), "-t", read, "-i", clip_b["path"]]
     if seg.get("held"):
         # son coupé à la coupe : le son du clip entrant lu depuis son point d'entrée
-        args += ["-ss", f"{clip_b['in']:.6f}", "-t", read, "-i", clip_b["path"]]
+        args += ["-ss", seek(clip_b, clip_b["in"]), "-t", read, "-i", clip_b["path"]]
     # coupe en J ou en L : le son vient d'un clip voisin, lu dans la marge de son média
     clip_s = {**src, **p["aroll"][seg["aclip"]]} if seg.get("aclip") is not None else None
     if clip_s:
-        args += ["-ss", f"{max(0.0, seg['asrc']):.6f}", "-t", read, "-i", clip_s["path"]]
+        args += ["-ss", seek(clip_s, max(0.0, seg["asrc"])), "-t", read, "-i", clip_s["path"]]
 
     def prep(clip: dict, lead: float = 0.0) -> str:
         """
@@ -429,15 +447,15 @@ def segment_args(p: dict, seg: dict, dest: Path) -> list[str]:
     fit = (f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,"
            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p")
     zoom = (zoom_filter(p["zooms"], seg["start"], seg["end"], fps) + ",") if seg["zoom"] else ""
-    sound = f"aresample={AUDIO_RATE},aformat=sample_fmts=s16:channel_layouts=stereo,apad,atrim=end_sample={samples}"
+    sound = f"aresample={AUDIO_RATE},aformat=sample_fmts=s16:channel_layouts=stereo,apad,atrim=end_sample={samples},{STAMP}"
 
     def voice(n: int, clip: dict, label: str, count: int = samples, after: str = "") -> str:
         """Le son d'une entrée, à son volume, sur `count` échantillons ; du silence si le fichier n'en a pas."""
         if not clip.get("audio", True):
-            return f"anullsrc=r={AUDIO_RATE}:cl=stereo,atrim=end_sample={count}{after}[{label}]"
+            return f"anullsrc=r={AUDIO_RATE}:cl=stereo,atrim=end_sample={count},{STAMP}{after}[{label}]"
         gain = f"volume={clip['gain_db']}dB," if clip.get("gain_db") else ""
-        return (f"[{n}:a]{gain}aresample={AUDIO_RATE},aformat=sample_fmts=s16:channel_layouts=stereo,apad,"
-                f"atrim=end_sample={count}{after}[{label}]")
+        return (f"[{n}:a]{gain}aresample={AUDIO_RATE}:{AUDIO_SYNC},aformat=sample_fmts=s16:channel_layouts=stereo,apad,"
+                f"atrim=end_sample={count},{STAMP}{after}[{label}]")
 
     if seg["fade"] is None:
         graph = [f"[0:v]{prep(clip_a)},{zoom}{fit}[v]", voice(1, clip_s, "a") if clip_s else voice(0, clip_a, "a")]
@@ -450,7 +468,7 @@ def segment_args(p: dict, seg: dict, dest: Path) -> list[str]:
             edge = min(AUDIO_RATE // 100, before, samples - before)
             graph += [voice(0, clip_a, "aa", before, f",afade=t=out:start_sample={before - edge}:nb_samples={edge}"),
                       voice(2, clip_b, "ab", samples - before, f",afade=t=in:nb_samples={edge}"),
-                      "[aa][ab]concat=n=2:v=0:a=1[a]"]
+                      f"[aa][ab]concat=n=2:v=0:a=1,{STAMP}[a]"]
         else:
             graph += [voice(0, clip_a, "aa"), voice(1, clip_b, "ab"),
                       f"[aa][ab]acrossfade=ns={samples}:c1=tri:c2=tri,{sound}[a]"]

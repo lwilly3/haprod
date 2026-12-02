@@ -10,7 +10,11 @@ from ...core.system import tool
 
 
 def probe(path: Path) -> dict:
-    """{duration, width, height, fps, fps_num, fps_den, colorspace, audio, timecode, shot_at} ; vide si ffprobe échoue."""
+    """
+    {duration, width, height, fps, fps_num, fps_den, colorspace, audio, timecode, shot_at, lead} ; vide si ffprobe
+    échoue. `lead` : le retard de la première image sur le début du fichier, quand il est de moins d'une image (un
+    fichier recollé dont le son garde son amorce AAC : l'image y commence 21 ms après le son) ; 0 sinon.
+    """
     try:
         out = subprocess.run(
             [tool("ffprobe"), "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
@@ -34,6 +38,11 @@ def probe(path: Path) -> dict:
         info.update(width=video.get("width"), height=video.get("height"),
                     fps=round(num / den, 3) if den else 25, fps_num=num, fps_den=den or 1,
                     colorspace=video.get("color_space"))
+        try:
+            lead = float(video.get("start_time") or 0) - float(fmt.get("start_time") or 0)
+        except ValueError:
+            lead = 0.0
+        info["lead"] = round(lead, 6) if 0 < lead < den / num else 0.0
     # timecode de départ inscrit par la caméra (DJI, Sony…) : Resolve relie les médias par lui
     info["timecode"] = ((fmt.get("tags") or {}).get("timecode")
                         or next((s["tags"]["timecode"] for s in streams if (s.get("tags") or {}).get("timecode")), None))

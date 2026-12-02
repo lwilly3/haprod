@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+from fractions import Fraction
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
@@ -233,11 +234,17 @@ def copy(ctx: TaskContext) -> None:
         ctx.save(force=True)
 
 
-def _render_part(r: dict, dest: Path, fmt: dict, on_time: Callable[[float], None],
+def _render_part(r: dict, dest: Path, fmt: dict, frames: int, samples: int, on_time: Callable[[float], None],
                  check_cancel: Callable[[], None]) -> None:
-    """Une plage réencodée ; ffmpeg arrêté net si le job est annulé (une plage peut être un rush entier)."""
+    """
+    Une plage réencodée, sur `frames` images et `samples` échantillons exactement ; ffmpeg arrêté net si le job est
+    annulé (une plage peut être un rush entier). Le son reste non compressé : il n'est encodé qu'une fois, au
+    recollage. Encodé par plage, chaque morceau finirait sur une trame AAC entamée, et le son recollé aurait à
+    chaque raccord quelques millisecondes en trop, qui le retardent sur l'image.
+    """
     w, h, fps = fmt["width"], fmt["height"], fmt["fps"]
     duration = r["end"] - r["start"]
+    exact = f"aresample=48000:{long_render.AUDIO_SYNC}:first_pts=0,apad,atrim=end_sample={samples}"
     vf = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps={fps},format=yuv420p"
     args = [tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
             "-ss", f"{r['start']:.3f}", "-t", f"{duration:.3f}", "-i", r["path"]]
@@ -246,8 +253,8 @@ def _render_part(r: dict, dest: Path, fmt: dict, on_time: Callable[[float], None
         args += ["-f", "lavfi", "-t", f"{duration:.3f}", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0"]
     else:
         args += ["-map", "0:v:0", "-map", "0:a:0"]
-    args += ["-vf", vf, *h264(18, "veryfast"),
-             "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", str(dest)]
+    args += ["-vf", vf, "-frames:v", str(frames), *h264(18, "veryfast"),
+             "-af", exact, "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(dest)]
     long_render._run(args, on_time, check_cancel)
 
 
@@ -259,14 +266,20 @@ def render(ctx: TaskContext) -> None:
     ctx.set_status("rendering")
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         parts = []
+        fps, at = Fraction(fmt["fps"]).limit_denominator(1001), 0
         for i, r in enumerate(ranges):
-            part = Path(tmp) / f"part{i:04d}.mp4"
+            # .mov : le son non compressé y tient, à l'échantillon près
+            part = Path(tmp) / f"part{i:04d}.mov"
+            # les bornes de la plage dans le fichier final, en images : son et image y finissent ensemble
+            frames = max(1, round((r["end"] - r["start"]) * fps))
+            samples = round((at + frames) / fps * 48000) - round(at / fps * 48000)
+            at += frames
 
             def on_time(t: float, before: float = done, length: float = r["end"] - r["start"]) -> None:
                 ctx.progress = (before + min(t, length)) / total * 0.97
                 ctx.save()
 
-            _render_part(r, part, fmt, on_time, ctx.check_cancel)
+            _render_part(r, part, fmt, frames, samples, on_time, ctx.check_cancel)
             parts.append(part)
             done += r["end"] - r["start"]
             ctx.progress = done / total * 0.97
@@ -276,7 +289,7 @@ def render(ctx: TaskContext) -> None:
         listing.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts), encoding="utf-8")
         partial = dest.with_suffix(".part.mp4")
         proc = subprocess.run([tool("ffmpeg"), "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing),
-                               "-c", "copy", "-movflags", "+faststart", str(partial)],
+                               "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(partial)],
                               capture_output=True, text=True, encoding="utf-8", errors="replace")
         if proc.returncode != 0:
             raise RuntimeError(f"ffmpeg : {proc.stderr.strip()[-300:]}")

@@ -99,7 +99,8 @@ def denoise_delay() -> int:
 def chain(s: dict) -> str:
     """Les filtres ffmpeg de la voix, dans l'ordre : coupe-bas, bruit, sifflantes, compresseur, clarté."""
     # à RATE, et calé sur le début du fichier : un son qui commence après l'image est complété par du silence
-    out = [f"aresample={RATE}:async=1:first_pts=0"]
+    from . import render  # render lit ce module pour son plan : import à l'usage
+    out = [f"aresample={RATE}:{render.AUDIO_SYNC}:first_pts=0"]
     if s["eq"]:
         # sous la voix : ronflements, chocs sur le micro
         out.append("highpass=f=80")
