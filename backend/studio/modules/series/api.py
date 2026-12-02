@@ -3,7 +3,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ..projects import runtime
-from . import service
+from . import proposals, service
 
 router = APIRouter()
 
@@ -30,6 +30,58 @@ def _guard(call):
         raise HTTPException(404, "série introuvable") from None
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+
+class ProposalsRequest(BaseModel):
+    series: str
+    links: list[str] = []
+    text: str = ""
+    instructions: str = ""
+
+
+class ProposalStatus(BaseModel):
+    status: str
+
+
+def _proposal_guard(call):
+    try:
+        return call()
+    except KeyError:
+        raise HTTPException(404, "demande ou proposition introuvable") from None
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+# Les propositions de contenu : avant « /{sid} », qui prendrait « proposals » pour une série.
+@router.get("/proposals")
+def list_proposals():
+    return proposals.all_requests()
+
+
+@router.post("/proposals")
+def ask_proposals(req: ProposalsRequest):
+    """Des liens, un texte collé, une série, des consignes : l'assistant propose des épisodes."""
+    _proposal_guard(lambda: proposals.start(req.series, req.links, req.text, req.instructions))
+    return proposals.all_requests()
+
+
+@router.delete("/proposals/{rid}")
+def delete_proposals(rid: str):
+    _proposal_guard(lambda: proposals.remove(rid))
+    return proposals.all_requests()
+
+
+@router.post("/proposals/{rid}/{pid}/status")
+def sort_proposal(rid: str, pid: str, req: ProposalStatus):
+    """Garder pour plus tard, écarter, ou remettre dans les nouvelles."""
+    _proposal_guard(lambda: proposals.set_status(rid, pid, req.status))
+    return proposals.all_requests()
+
+
+@router.post("/proposals/{rid}/{pid}/episode")
+def proposal_episode(rid: str, pid: str):
+    """« Créer l'épisode » : le projet de la série, avec le sujet, les faits et les sources de la proposition."""
+    return runtime.view(_proposal_guard(lambda: proposals.create_episode(rid, pid)))
 
 
 @router.get("")

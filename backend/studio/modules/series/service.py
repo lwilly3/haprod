@@ -117,7 +117,7 @@ def all_series() -> list[dict]:
     return sorted(found, key=lambda s: s["updated_at"], reverse=True)
 
 
-def new_episode(sid: str, title: str, idea: str) -> dict:
+def new_episode(sid: str, title: str, idea: str, notes: str = "", links: list[str] | None = None) -> dict:
     """Un projet prérempli par la série : sa charte copiée dans le brief, sa structure dans le script."""
     series = get(sid)
     if series["archived"]:
@@ -125,7 +125,8 @@ def new_episode(sid: str, title: str, idea: str) -> dict:
     if not idea.strip():
         raise ValueError("le sujet de l'épisode est nécessaire")
     copy = {"id": series["id"], "name": series["name"], "charter": series["charter"]}
-    brief = {"idea": idea.strip()}
+    # `notes` et `links` : ce qu'une proposition tirée de sources apporte à l'épisode (proposals.py)
+    brief = {"idea": idea.strip(), "notes": notes.strip(), "links": list(links or [])}
     # la durée de la série remplace celle d'un projet ordinaire (10 à 20 min), qui contredirait la charte
     if series["charter"]["typical_duration"]:
         brief["dur"] = series["charter"]["typical_duration"]

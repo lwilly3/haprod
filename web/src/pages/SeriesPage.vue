@@ -121,7 +121,10 @@ const summary = (s: Series) => [
   <div class="page">
     <div class="head">
       <span class="h1">{{ t("series.title") }}</span>
-      <button v-if="!form.open" class="btn red lg" @click="edit()">{{ t("series.new") }}</button>
+      <span v-if="!form.open" class="head-actions">
+        <RouterLink to="/series/propositions" class="btn lg">{{ t("series.proposals.link") }}</RouterLink>
+        <button class="btn red lg" @click="edit()">{{ t("series.new") }}</button>
+      </span>
     </div>
     <p class="intro muted">{{ t("series.intro") }}</p>
 
@@ -250,6 +253,7 @@ const summary = (s: Series) => [
 .page > * { max-width: 860px; width: 100%; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 400; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.head-actions { display: flex; gap: 8px; }
 .h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.015em; }
 .h2 { font-size: 18px; font-weight: 600; }
 .intro { font-size: 14px; line-height: 1.5; margin: -8px 0 0; }
