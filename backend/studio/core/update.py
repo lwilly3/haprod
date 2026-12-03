@@ -122,7 +122,12 @@ def stop() -> bool:
         return True
     if os.name == "nt":
         # l'API ne répond pas : on arrête les process du studio lancés depuis ce dossier
-        script = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -like '*-m studio*'"
+        # « depuis ce dossier » : leur Python est celui de ce studio (.venv du dossier). Un autre studio installé
+        # ailleurs sur le poste n'est pas touché.
+        root = str(STUDIO_DIR).replace("'", "''")
+        script = (f"$root = [WildcardPattern]::Escape('{root}'); "
+                  "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and $_.CommandLine -like '*-m studio*'"
+                  " -and ($_.ExecutablePath -like \"$root\\*\" -or $_.CommandLine -like \"*$root\\*\")"
                   " -and $_.CommandLine -notlike '*studio stop*' -and $_.CommandLine -notlike '*studio update*'"
                   f" -and $_.ProcessId -ne {os.getpid()} }} | ForEach-Object {{ taskkill /T /F /PID $_.ProcessId }}")
         subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, creationflags=NO_WINDOW)

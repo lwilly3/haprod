@@ -434,6 +434,10 @@ def set_settings(pid: str, values: dict) -> None:
             project["no_shoot"] = bool(values["no_shoot"])
 
 
+class NothingToSay(ValueError):
+    """Aucune séquence à dire : le script n'a pas de texte, ou tout est déjà dit et à jour."""
+
+
 def _busy(pid: str) -> bool:
     return any(job and not job.finished for job in (_job(pid, VOICE_KIND), _job(pid, RENDER_KIND)))
 
@@ -457,7 +461,7 @@ def start_voice(pid: str, ids: list[str] | None) -> None:
                        and data["sequences"][s["id"]]["print"] == _print(s["text"], voice_id))]
     ids = [i for i in ids if i in known]
     if not ids:
-        raise ValueError("aucune séquence à dire : le script n'a pas de texte, ou tout est déjà à jour")
+        raise NothingToSay("aucune séquence à dire : le script n'a pas de texte, ou tout est déjà à jour")
     jobs.create(service.MODULE, VOICE_KIND, {"project": pid, "sequences": ids, "voice": voice_id})
 
 

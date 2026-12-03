@@ -27,7 +27,7 @@ from pathlib import Path
 
 import certifi
 
-from ...core import agent, jobs
+from ...core import access, agent, jobs
 from ...core.tasks import TaskContext
 from ..projects import service as projects
 from ..settings import service as settings
@@ -82,6 +82,19 @@ SCHEMA = {
 
 # --- Lire une page ---------------------------------------------------------------------------------
 
+class _PublicOnly(urllib.request.HTTPRedirectHandler):
+    """Une redirection ne ramène pas la lecture vers l'ordinateur ou le réseau local."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        refusal = access.public_url(newurl)
+        if refusal:
+            raise urllib.error.URLError(f"redirection refusée : {refusal}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_PublicOnly, urllib.request.HTTPSHandler(context=SSL_CONTEXT))
+
+
 class _Article(HTMLParser):
     """Le texte d'une page : ses titres et ses paragraphes, sans les menus, les scripts ni les formulaires."""
     SKIP = {"script", "style", "noscript", "nav", "footer", "header", "aside", "form", "svg", "button", "figure"}
@@ -124,11 +137,12 @@ class _Article(HTMLParser):
 
 def read_page(url: str) -> dict:
     """{"status": "ok", "title", "text"} ou {"status": "failed", "error"} : ce que la lecture a réellement donné."""
-    if not re.match(r"^https?://", url):
-        return {"status": "failed", "error": "ce n'est pas une adresse web (http ou https)"}
+    refusal = access.public_url(url)
+    if refusal:
+        return {"status": "failed", "error": refusal}
     try:
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "fr,en;q=0.8"})
-        with urllib.request.urlopen(request, timeout=TIMEOUT, context=SSL_CONTEXT) as response:
+        with _OPENER.open(request, timeout=TIMEOUT) as response:
             kind = response.headers.get_content_type()
             if kind not in ("text/html", "application/xhtml+xml", "text/plain"):
                 return {"status": "failed", "error": f"ce lien ne mène pas à une page de texte ({kind})"}
@@ -174,9 +188,17 @@ def _read(rid: str) -> dict:
         raise KeyError(rid) from None
 
 
-def _write(request: dict) -> None:
+class Removed(Exception):
+    """La demande a été supprimée pendant que sa tâche tournait."""
+
+
+def _write(request: dict, existing: bool = False) -> None:
+    """`existing` : n'écrit que si la demande est encore là, pour qu'une tâche en cours ne la fasse pas
+    réapparaître après sa suppression."""
     DIR.mkdir(parents=True, exist_ok=True)
     path = _path(request["id"])
+    if existing and not path.is_file():
+        raise Removed(request["id"])
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(request, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(path)
@@ -292,6 +314,14 @@ def _step(ctx: TaskContext, activity: str, progress: float) -> None:
 
 
 def run(ctx: TaskContext) -> None:
+    try:
+        _run(ctx)
+    except (Removed, KeyError):
+        # la demande a été supprimée entre-temps : rien à garder, rien à signaler
+        ctx.state["activity"] = None
+
+
+def _run(ctx: TaskContext) -> None:
     request = _read(ctx.payload["request"])
     series = service.get(request["series"]["id"])
     ctx.set_status("working")
@@ -300,7 +330,7 @@ def run(ctx: TaskContext) -> None:
         page = read_page(source["url"])
         source.update(status=page["status"], title=page.get("title", ""), error=page.get("error"),
                       chars=len(page.get("text", "")), text=page.get("text", ""))
-        _write(request)
+        _write(request, existing=True)
     readable = [s for s in request["sources"] if s["status"] == "ok"]
     if not readable and not request["text"]:
         raise RuntimeError("aucune page n'a pu être lue : colle le texte de l'article dans la demande")
@@ -341,5 +371,5 @@ def run(ctx: TaskContext) -> None:
                           "sources": used, "status": "new", "project": None})
     request = _read(request["id"])
     request["proposals"] = proposals
-    _write(request)
+    _write(request, existing=True)
     ctx.state["activity"] = None

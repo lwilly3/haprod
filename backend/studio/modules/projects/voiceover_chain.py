@@ -25,6 +25,8 @@ KIND = "project_voiceover_chain"
 # le débit de la voix de synthèse, pour convertir une durée cible en nombre de mots
 WORDS_PER_SECOND = 2.6
 DEFAULT_SECONDS = 45
+# une étape qui n'avance plus du tout pendant tant de secondes est tenue pour bloquée : la chaîne s'arrête
+STALL = 20 * 60
 
 SYSTEM = """You write the narration of a short vertical video (under a minute), read aloud by a synthetic voice.
 
@@ -157,6 +159,7 @@ def _stage(ctx: TaskContext, stage: str, activity: str, progress: float) -> None
 
 def _wait(ctx: TaskContext, pid: str, kind: str, low: float, high: float) -> None:
     """Attend la tâche de voix ou de rendu qu'on vient de lancer ; son erreur devient celle de la chaîne."""
+    seen, moved = None, time.monotonic()
     while True:
         job = voiceover._job(pid, kind)
         if job is None:
@@ -165,6 +168,11 @@ def _wait(ctx: TaskContext, pid: str, kind: str, low: float, high: float) -> Non
             if job.status != "done":
                 raise RuntimeError(job.error or "l'étape a été arrêtée")
             return
+        mark = (job.status, job.progress, job.state.get("activity"), job.state.get("current"))
+        if mark != seen:
+            seen, moved = mark, time.monotonic()
+        elif time.monotonic() - moved > STALL:
+            raise RuntimeError(f"l'étape n'avance plus depuis {STALL // 60} minutes : elle a été arrêtée")
         ctx.state["activity"] = job.state.get("activity") or ctx.state.get("activity")
         ctx.progress = low + (high - low) * (job.progress or 0)
         ctx.save()
@@ -189,10 +197,12 @@ def run(ctx: TaskContext) -> None:
         _stage(ctx, "voice", "la voix dit le script", 0.2)
         try:
             voiceover.start_voice(pid, None)
-        except ValueError as e:
-            # tout est déjà dit et à jour : on passe au short ; toute autre raison arrête la chaîne
-            if "déjà à jour" not in str(e) or not voiceover.sequences(pid):
+        except voiceover.NothingToSay as e:
+            # tout est déjà dit et à jour : on passe au short ; un script sans texte arrête la chaîne
+            if not voiceover.sequences(pid):
                 raise RuntimeError(str(e)) from e
+        except ValueError as e:
+            raise RuntimeError(str(e)) from e
         else:
             _wait(ctx, pid, voiceover.VOICE_KIND, 0.2, 0.6)
         _stage(ctx, "render", "fabrique le short", 0.6)

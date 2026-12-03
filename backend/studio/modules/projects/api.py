@@ -802,7 +802,7 @@ def propose_thumbs(pid: str, tid: str, req: ThumbIdeasRequest):
         payload = _claude_payload(pid, web=False, **thumbs.ideas_payload(project, tid, req.note))
         job = service.requeue(f"{pid}-thumb-ideas", "project_thumb_ideas", payload, {})
     except ValueError as e:
-        raise HTTPException(409 if "travaille" in str(e) else 400, str(e)) from e
+        raise HTTPException(409 if isinstance(e, service.Busy) else 400, str(e)) from e
     with service.editing(pid) as p:
         p["jobs"]["thumb_ideas"] = job.id
         service.start_step(p, "vignette")

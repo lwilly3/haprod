@@ -483,13 +483,17 @@ def chat_title(job: jobs.Job) -> str:
     return first[:48] + ("…" if len(first) > 48 else "")
 
 
+class Busy(ValueError):
+    """L'assistant travaille déjà sur cette demande."""
+
+
 def requeue(job_id: str, kind: str, payload: dict, state: dict) -> jobs.Job:
     """Les jobs Claude d'un projet ont un id fixe : on les relance avec une nouvelle demande."""
     job = jobs.get(job_id)
     if job is None:
         return jobs.create(MODULE, kind, payload, state, job_id=job_id)
     if not job.finished:
-        raise ValueError("Claude travaille déjà sur cette demande")
+        raise Busy("Claude travaille déjà sur cette demande")
     jobs.update(job_id, payload=payload, state=state, status="queued", progress=0,
                 cancel_requested=False, error=None, started_at=None, finished_at=None)
     return jobs.get(job_id)

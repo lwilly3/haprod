@@ -9,7 +9,7 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from ...core import agent, claude, codex, jobs, system, update, youtube_api
+from ...core import access, agent, claude, codex, jobs, system, update, youtube_api
 from . import pronunciation, service, speech, voices
 
 router = APIRouter()
@@ -255,8 +255,9 @@ def get_app(check: bool = False):
 
 
 @router.post("/app/update")
-def update_app():
+def update_app(request: Request):
     """Lance la mise à jour : le studio s'arrête, se met à jour et se relance."""
+    access.local_only(request, "la mise à jour du studio")
     found = update.known(True)
     if not found["managed"]:
         raise HTTPException(400, "le studio n'a pas été lancé par son lanceur : mettez-le à jour à la main")
@@ -268,8 +269,9 @@ def update_app():
 
 
 @router.post("/app/quit")
-def quit_app():
+def quit_app(request: Request):
     """Arrête le studio (l'API, le worker et ce qu'ils ont lancé)."""
+    access.local_only(request, "l'arrêt du studio")
     if not update.quit_soon():
         raise HTTPException(400, "le studio n'a pas été lancé par son lanceur : arrêtez-le depuis son terminal")
     return {"stopping": True}
@@ -300,8 +302,7 @@ def put_assistant(values: dict):
 # ne doit pouvoir y brancher son propre compte ni déconnecter celui de l'auteur.
 
 def _local(request: Request) -> None:
-    if not request.client or request.client.host not in ("127.0.0.1", "::1"):
-        raise HTTPException(403, "le compte Claude ne se gère que depuis l'ordinateur du studio")
+    access.local_only(request, "la gestion du compte Claude")
 
 
 def _claude_account() -> dict:

@@ -1,7 +1,8 @@
 """API des séries : les créer, les modifier, les archiver, et en tirer un nouvel épisode (un projet)."""
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from ...core import access
 from ..projects import runtime
 from . import proposals, service
 
@@ -59,8 +60,10 @@ def list_proposals():
 
 
 @router.post("/proposals")
-def ask_proposals(req: ProposalsRequest):
+def ask_proposals(req: ProposalsRequest, request: Request):
     """Des liens, un texte collé, une série, des consignes : l'assistant propose des épisodes."""
+    # le studio va lire ces liens : seul son ordinateur peut le lui demander
+    access.local_only(request, "une demande de propositions")
     _proposal_guard(lambda: proposals.start(req.series, req.links, req.text, req.instructions))
     return proposals.all_requests()
 
