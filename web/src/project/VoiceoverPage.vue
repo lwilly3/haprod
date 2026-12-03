@@ -30,6 +30,9 @@ interface View {
   speech: { installed: boolean; model: string | null; voices: { id: string; nom: string; prepared: boolean }[] };
   chain: { status: string; running: boolean; error: string | null; progress: number; stage: string | null; activity: string | null;
     to_check: string[]; wrote: boolean; stopped_after_script: boolean } | null;
+  /** les images de l'épisode : une par séquence au plus, placée à la main (épinglée) ou par l'assistant */
+  visuals: { items: { id: string; name: string; caption: string; credit: string; sequence: string | null; pinned: boolean; v: number }[];
+    job: { status: string; running: boolean; error: string | null } | null };
   /** ce que l'auteur doit vérifier avant de publier : la mise en garde de la proposition, les doutes du script */
   checks: { id: string; text: string; origin: "proposal" | "script" | "support"; done: boolean }[];
   music_suggest: { status: string; running: boolean; error: string | null; wish: string; activity: string | null; proposals: Proposal[] | null; queries: string[] } | null;
@@ -76,7 +79,7 @@ watch(pid, async (id) => {
 
 usePolling(async () => {
   receive(await api<View>(base.value));
-  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running || view.value?.chain?.running ? 1000 : 5000;
+  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running || view.value?.chain?.running || view.value?.visuals.job?.running ? 1000 : 5000;
 });
 
 async function act(run: () => Promise<View>) {
@@ -133,6 +136,21 @@ function pickBackground(e: Event) {
   act(() => upload<View>(`${base.value}/background`, [file], "file", {}, (f) => { sending.value = Math.round(f * 100); }))
     .finally(() => { sending.value = null; });
 }
+/** Le panier d'images : on en dépose plusieurs d'un coup, puis on les place, ou l'assistant le fait. */
+const visualInput = ref<HTMLInputElement>();
+async function pickVisuals(e: Event) {
+  const el = e.target as HTMLInputElement;
+  const files = [...(el.files ?? [])];
+  el.value = "";
+  for (const file of files) {
+    sending.value = 0;
+    await act(() => upload<View>(`${base.value}/visuals`, [file], "file", {}, (f) => { sending.value = Math.round(f * 100); }));
+  }
+  sending.value = null;
+}
+const setVisual = (id: string, values: Record<string, unknown>) => act(() => putJson<View>(`${base.value}/visuals/${id}`, values));
+const removeVisual = (id: string) => act(() => del<View>(`${base.value}/visuals/${id}`));
+const placeVisuals = () => act(() => post<View>(`${base.value}/visuals/place`));
 const removeBackground = () => act(() => del<View>(`${base.value}/background`));
 const removeMusic = () => act(() => del<View>(`${base.value}/music`));
 
@@ -365,6 +383,34 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           <button v-if="view.settings.background" class="btn sm" :disabled="busy" @click="removeBackground">{{ t("common.remove") }}</button>
           <span class="hint">{{ t("voiceover.backgroundHint") }}</span>
         </div>
+        <div class="visuals">
+          <div class="bar">
+            <span class="muted">{{ t("voiceover.visuals.title") }}</span>
+            <input ref="visualInput" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden @change="pickVisuals">
+            <button class="btn sm" :disabled="busy || sending != null" @click="visualInput?.click()">{{ t("voiceover.visuals.add") }}</button>
+            <button v-if="view.visuals.items.length" class="btn sm" :disabled="busy || !!view.visuals.job?.running || !view.sequences.length" @click="placeVisuals">
+              {{ view.visuals.job?.running ? t("voiceover.visuals.placing") : t("voiceover.visuals.place") }}
+            </button>
+            <span class="hint">{{ t("voiceover.visuals.hint") }}</span>
+          </div>
+          <p v-if="view.visuals.job?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.visuals.job.error }) }}</p>
+          <div v-for="v in view.visuals.items" :key="v.id" class="visual">
+            <img :src="`${base}/visuals/${v.id}?v=${v.v}`" alt="">
+            <div class="visual-fields">
+              <span class="visual-name">{{ v.name }}</span>
+              <select class="input" :value="v.sequence ?? ''" :disabled="busy" @change="setVisual(v.id, { sequence: ($event.target as HTMLSelectElement).value || null })">
+                <option value="">{{ t("voiceover.visuals.unplaced") }}</option>
+                <option v-for="s in view.sequences" :key="s.id" :value="s.id">{{ s.title || t("voiceover.untitled") }}</option>
+              </select>
+              <input class="input" :value="v.caption" maxlength="300" :placeholder="t('voiceover.visuals.caption')" @change="setVisual(v.id, { caption: ($event.target as HTMLInputElement).value })">
+              <input class="input" :value="v.credit" maxlength="200" :placeholder="t('voiceover.visuals.credit')" @change="setVisual(v.id, { credit: ($event.target as HTMLInputElement).value })">
+            </div>
+            <div class="visual-side">
+              <span v-if="v.sequence" class="tag">{{ t(v.pinned ? "voiceover.visuals.pinned" : "voiceover.visuals.byAssistant") }}</span>
+              <button class="btn sm" :disabled="busy" @click="removeVisual(v.id)">{{ t("common.remove") }}</button>
+            </div>
+          </div>
+        </div>
         <div class="bar">
           <label class="check">
             <input type="checkbox" :checked="view.settings.music_on" :disabled="busy" @change="save({ music_on: ($event.target as HTMLInputElement).checked })">
@@ -565,6 +611,13 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .to-check i { color: var(--faint); font-size: 12px; }
 .tag.bare { background: var(--red-bg); color: var(--red-dark); border-color: var(--red-dark); }
 .pace { max-width: 320px; }
+.visuals { display: flex; flex-direction: column; gap: 8px; }
+.visual { display: flex; gap: 12px; align-items: flex-start; padding: 8px; border: 1px solid var(--line); border-radius: 4px; }
+.visual img { width: 72px; height: 96px; object-fit: cover; border-radius: 3px; flex: none; background: var(--line-soft); }
+.visual-fields { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.visual-name { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.visual-fields select { grid-column: 1 / -1; }
+.visual-side { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; flex: none; }
 .reword { display: flex; flex-direction: column; gap: 8px; }
 .reword .textarea { font-size: 13.5px; min-height: 48px; }
 .support { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; line-height: 1.45; border-left: 2px solid var(--line); padding-left: 10px; }

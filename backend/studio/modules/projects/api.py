@@ -1727,8 +1727,10 @@ def _voiceover(pid: str) -> dict:
     from . import voiceover_chain as chain
     from . import voiceover_music as music_ideas
 
+    from . import visuals
+
     return {**voiceover.view(pid, service.load(pid)), "music_suggest": music_ideas.view(pid), "chain": chain.view(pid),
-            "checks": grounding.checks(pid)}
+            "checks": grounding.checks(pid), "visuals": visuals.view(pid)}
 
 
 def _voiceover_do(action) -> None:
@@ -1900,6 +1902,61 @@ def put_voiceover_background(pid: str, file: UploadFile = File(...)):
         shutil.copyfileobj(file.file, f, length=8 * 1024 * 1024)
     _voiceover_do(lambda: voiceover.set_background(pid, file.filename or "", received))
     return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/visuals")
+def add_voiceover_visual(pid: str, file: UploadFile = File(...)):
+    """Une image de plus dans le panier de l'épisode."""
+    from . import visuals
+
+    _check(pid)
+    folder = service.project_dir(pid) / voiceover.DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    received = folder / f".recu-{uuid.uuid4().hex[:8]}"
+    with received.open("wb") as f:
+        shutil.copyfileobj(file.file, f, length=8 * 1024 * 1024)
+    _voiceover_do(lambda: visuals.add(pid, file.filename or "", received))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/visuals/place")
+def place_voiceover_visuals(pid: str):
+    """L'assistant place les images que l'auteur n'a pas placées lui-même."""
+    from . import visuals
+
+    _check(pid)
+    _voiceover_do(lambda: visuals.start_place(pid))
+    return _voiceover(pid)
+
+
+@router.put("/{pid}/voiceover/visuals/{vid}")
+def put_voiceover_visual(pid: str, vid: str, values: dict):
+    """La légende, le crédit ou la séquence d'une image."""
+    from . import visuals
+
+    _check(pid)
+    _voiceover_do(lambda: visuals.update(pid, vid, values))
+    return _voiceover(pid)
+
+
+@router.delete("/{pid}/voiceover/visuals/{vid}")
+def delete_voiceover_visual(pid: str, vid: str):
+    from . import visuals
+
+    _check(pid)
+    _voiceover_do(lambda: visuals.remove(pid, vid))
+    return _voiceover(pid)
+
+
+@router.get("/{pid}/voiceover/visuals/{vid}")
+def voiceover_visual(pid: str, vid: str):
+    from . import visuals
+
+    _check(pid)
+    try:
+        return FileResponse(visuals.path(pid, vid))
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
 
 
 @router.delete("/{pid}/voiceover/background")

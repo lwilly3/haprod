@@ -369,10 +369,14 @@ def _kicker(data: dict, project: dict) -> str:
 
 
 def _render_print(pid: str, data: dict, project: dict, items: list[dict], voice_id: str | None) -> str:
-    """L'empreinte de ce que le short montre : les séquences dites, le titre, la musique, le texte affiché."""
+    """L'empreinte de ce que le short montre : les séquences dites, le titre, la musique, le texte affiché, les
+    images des séquences (un épisode sans image garde l'empreinte d'avant les images)."""
+    from . import visuals
+
     stamp = lambda path: f"{path.name}:{path.stat().st_mtime_ns}" if path else ""  # noqa: E731
     parts = [*(_print(s["text"], voice_id, data["pace"]) for s in items), _title(data, project), _kicker(data, project),
              str(data["numbers"]), stamp(music(pid)) if data["music_on"] else "sans musique", stamp(background(pid)),
+             *([shown] if (shown := visuals.stamp(pid)) else []),
              str(short.MUSIC_LEVEL + data["music_gain"]), short.PAD if data["music_on"] and not music(pid) else ""]
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
 
@@ -614,10 +618,20 @@ def run_render(ctx: TaskContext) -> None:
         pieces[0] = _assemble(pid, items)
         return True
 
+    def shown() -> list[dict]:
+        """Pour chaque séquence dans l'ordre, l'instant où elle commence dans la voix et son image, s'il y en a une."""
+        from . import visuals
+
+        images, starts = visuals.by_sequence(pid), {}
+        for piece in pieces[0]:
+            starts.setdefault(piece["sequence"], piece["start"])
+        return [{"start": starts[s["id"]], "path": images.get(s["id"])} for s in items if s["id"] in starts]
+
     ctx.set_status("working")
     measures = short.produce(
         folder / "short", folder / "voix.wav", text, title=_title(data, project), kicker=_kicker(data, project),
         music=music(pid) if data["music_on"] else False, music_gain=data["music_gain"], background=background(pid), language=settings.language(), numbers=data["numbers"], redo=redo,
+        visuals=shown,
         engine=transcript._pick_engine(), on_stage=on_stage, on_progress=on_progress, check_cancel=ctx.check_cancel)
     data = _read(pid)
     data["render"] = {"print": _render_print(pid, data, project, items, voice_id), "at": time.time(),

@@ -105,6 +105,18 @@ export default {
     dropped: "{n} quote given by the assistant is not found in the sources. | {n} quotes given by the assistant are not found in the sources.",
     edited: "The text has been changed since this check: these quotes backed the previous version.",
   },
+  visuals: {
+    title: "Images",
+    add: "Add images",
+    place: "Let the assistant place the images",
+    placing: "The assistant is placing the images…",
+    hint: "One image per sequence at most; a sequence without an image keeps the background. The assistant cannot see the images: it sorts them by name and caption, and never moves the ones you placed.",
+    unplaced: "Not placed",
+    caption: "Caption: what the image shows",
+    credit: "Credit: author, source, licence",
+    pinned: "placed by you",
+    byAssistant: "placed by the assistant",
+  },
   pace: {
     label: "Rhythm of the voice",
     tight: "Tight: almost no pause",

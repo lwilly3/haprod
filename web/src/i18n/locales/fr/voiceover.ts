@@ -105,6 +105,18 @@ export default {
     dropped: "{n} extrait donné par l’assistant ne se retrouve pas dans les sources. | {n} extraits donnés par l’assistant ne se retrouvent pas dans les sources.",
     edited: "Le texte a été modifié depuis ce contrôle : ces extraits appuyaient la version d’avant.",
   },
+  visuals: {
+    title: "Images",
+    add: "Déposer des images",
+    place: "Laisser l’assistant placer les images",
+    placing: "L’assistant place les images…",
+    hint: "Une image par séquence au plus ; une séquence sans image garde le fond. L’assistant ne voit pas les images : il les range d’après leur nom et leur légende, et ne déplace jamais celles que tu as placées.",
+    unplaced: "Non placée",
+    caption: "Légende : ce que montre l’image",
+    credit: "Crédit : auteur, source, licence",
+    pinned: "placée par toi",
+    byAssistant: "placée par l’assistant",
+  },
   pace: {
     label: "Rythme de la voix",
     tight: "Serré : presque sans pause",

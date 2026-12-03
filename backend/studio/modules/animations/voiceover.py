@@ -182,33 +182,67 @@ def display_text(script: str, directory: Path, check_cancel=lambda: None) -> tup
     return "\n".join(shown) + "\n", kept, refused
 
 
-def build_video(voice: Path, music: Path | None | bool, background: Path | None, duration: float, dest: Path,
-                music_gain: float = 0.0) -> None:
-    # `music` : un fichier, None pour la nappe de synthèse, False pour la voix seule ; `music_gain` : des dB en
-    # plus ou en moins sur le niveau ordinaire de la musique
-    """Le fond, la voix et la musique baissée sous la voix : la « vidéo source » que le rendu attend."""
+def _picture(index: int, source: Path | None, seconds: float) -> tuple[list[str], str]:
+    """Une image du short pendant `seconds` : les options de son entrée ffmpeg, et le filtre qui la met au cadre.
+    `source` : une image (elle avance lentement vers son centre), une vidéo (en boucle, sans son), ou None pour
+    le dégradé de la charte."""
     width, height = SIZE
-    design = kit.design()
-    args = [tool("ffmpeg"), "-y", "-v", "error"]
     # un fond remplit le cadre, puis est assombri : les sous-titres et la slide doivent rester lisibles
     dim = "eq=brightness=-0.12:saturation=0.9"
-    if background and background.suffix.lower() in VIDEO_TYPES:
-        # une vidéo de fond tourne en boucle, sans son, le temps de la voix
-        args += ["-stream_loop", "-1", "-i", str(background)]
-        picture = (f"[0:v]fps={FPS},scale={width}:{height}:force_original_aspect_ratio=increase,"
-                   f"crop={width}:{height},{dim}")
-    elif background:
-        args += ["-loop", "1", "-framerate", str(FPS), "-i", str(background)]
+    if source and source.suffix.lower() in VIDEO_TYPES:
+        return (["-stream_loop", "-1", "-t", f"{seconds:.3f}", "-i", str(source)],
+                f"[{index}:v]fps={FPS},scale={width}:{height}:force_original_aspect_ratio=increase,"
+                f"crop={width}:{height},{dim}")
+    if source:
         # une image fixe avance lentement vers son centre : agrandie d'abord, pour que le zoom ne tremble pas
-        frames = max(int(duration * FPS), 1)
-        picture = (f"[0:v]scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase,"
-                   f"crop={width * 2}:{height * 2},"
-                   f"zoompan=z='1+{ZOOM}*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:"
-                   f"s={width}x{height}:fps={FPS},{dim}")
+        frames = max(int(seconds * FPS), 1)
+        return (["-loop", "1", "-framerate", str(FPS), "-t", f"{seconds:.3f}", "-i", str(source)],
+                f"[{index}:v]scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase,"
+                f"crop={width * 2}:{height * 2},"
+                f"zoompan=z='1+{ZOOM}*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:"
+                f"s={width}x{height}:fps={FPS},{dim}")
+    design = kit.design()
+    colors = ":".join(f"c{i}=0x{design[k].lstrip('#')}" for i, k in enumerate(("card", "card-2", "card", "line")))
+    return (["-f", "lavfi", "-t", f"{seconds:.3f}", "-i",
+             f"gradients=s={width}x{height}:r={FPS}:{colors}:nb_colors=4:speed=0.012"], f"[{index}:v]null")
+
+
+def shots(background: Path | None, duration: float, visuals: list[dict] | None) -> list[tuple[Path | None, float]]:
+    """Ce que le short montre, bout à bout : [(image ou None, secondes)]. `visuals` : pour chaque séquence dans
+    l'ordre, {"start", "path"} ; une séquence sans image garde le fond. Sans `visuals`, le fond tient tout du long."""
+    marks = sorted((v for v in visuals or [] if v["start"] < duration), key=lambda v: v["start"])
+    if not any(v.get("path") for v in marks):
+        return [(background, duration)]
+    out: list[tuple[Path | None, float]] = []
+    for i, mark in enumerate(marks):
+        start = 0.0 if i == 0 else mark["start"]
+        end = marks[i + 1]["start"] if i + 1 < len(marks) else duration
+        source = mark.get("path") or background
+        if out and out[-1][0] == source and not mark.get("path"):
+            # deux séquences de suite sur le fond : il continue, sans repartir du début
+            out[-1] = (source, out[-1][1] + end - start)
+        elif end - start > 0.05:
+            out.append((source, end - start))
+    return out
+
+
+def build_video(voice: Path, music: Path | None | bool, background: Path | None, duration: float, dest: Path,
+                music_gain: float = 0.0, visuals: list[dict] | None = None) -> None:
+    # `music` : un fichier, None pour la nappe de synthèse, False pour la voix seule ; `music_gain` : des dB en
+    # plus ou en moins sur le niveau ordinaire de la musique ; `visuals` : une image par séquence (shots)
+    """Le fond, la voix et la musique baissée sous la voix : la « vidéo source » que le rendu attend."""
+    args = [tool("ffmpeg"), "-y", "-v", "error"]
+    parts = shots(background, duration, visuals)
+    cuts = []
+    for index, (source, seconds) in enumerate(parts):
+        inputs, chain = _picture(index, source, seconds)
+        args += inputs
+        cuts.append(f"{chain},setsar=1,format=yuv420p,trim=duration={seconds:.3f},setpts=PTS-STARTPTS[p{index}]")
+    if len(parts) == 1:
+        picture = "[p0]null"
     else:
-        colors = ":".join(f"c{i}=0x{design[k].lstrip('#')}" for i, k in enumerate(("card", "card-2", "card", "line")))
-        args += ["-f", "lavfi", "-i", f"gradients=s={width}x{height}:r={FPS}:{colors}:nb_colors=4:speed=0.012"]
-        picture = "[0:v]null"
+        picture = "".join(f"[p{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=1:a=0"
+    first = len(parts)
     args += ["-i", str(voice)]
     if music:
         args += ["-stream_loop", "-1", "-i", str(music)]
@@ -216,14 +250,15 @@ def build_video(voice: Path, music: Path | None | bool, background: Path | None,
         args += ["-f", "lavfi", "-i", PAD]
     stereo = "aresample=48000,aformat=channel_layouts=stereo"
     filters = [
+        *cuts,
         f"{picture},setsar=1,format=yuv420p[v]",
     ]
     if music is False:
-        filters.append(f"[1:a]{LEVEL},{stereo},apad=pad_dur={TAIL},{LOUDNESS},aresample=48000[a]")
+        filters.append(f"[{first}:a]{LEVEL},{stereo},apad=pad_dur={TAIL},{LOUDNESS},aresample=48000[a]")
     else:
         filters += [
-            f"[1:a]{LEVEL},{stereo},apad=pad_dur={TAIL},asplit=2[voice][key]",
-            f"[2:a]{LEVEL},{stereo},volume={MUSIC_LEVEL + music_gain:.1f}dB,afade=t=in:d={MUSIC_FADE},"
+            f"[{first}:a]{LEVEL},{stereo},apad=pad_dur={TAIL},asplit=2[voice][key]",
+            f"[{first + 1}:a]{LEVEL},{stereo},volume={MUSIC_LEVEL + music_gain:.1f}dB,afade=t=in:d={MUSIC_FADE},"
             f"afade=t=out:st={max(duration - MUSIC_FADE, 0):.3f}:d={MUSIC_FADE}[music]",
             f"[music][key]sidechaincompress={DUCK}[ducked]",
             f"[voice][ducked]amix=inputs=2:normalize=0:duration=first,{LOUDNESS},aresample=48000[a]",
@@ -286,7 +321,7 @@ def moments(missing: list[str]) -> list[float]:
 
 def produce(directory: Path, voice: Path, script: str | None = None, *, title: str = "", kicker: str = "",
             music: Path | None | bool = None, music_gain: float = 0.0, background: Path | None = None, language: str = "fr",
-            numbers: bool = False, shown: str | None = None, redo=None, engine=None,
+            numbers: bool = False, shown: str | None = None, redo=None, engine=None, visuals=None,
             log=lambda message: None, on_stage=lambda stage: None, on_progress=None,
             check_cancel=lambda: None) -> dict:
     """De la voix au fichier `directory/renders/short.mp4`. Rend les mesures (aussi écrites dans mesures.json).
@@ -353,7 +388,8 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
 
     on_stage("video")
     t0 = time.monotonic()
-    build_video(voice, music, background, duration, directory / VIDEO_FILE, music_gain)
+    # `visuals()` : une image par séquence, lue ici parce que la voix a pu être redite entre-temps
+    build_video(voice, music, background, duration, directory / VIDEO_FILE, music_gain, visuals() if visuals else None)
     timed("video_source_s", t0)
 
     on_stage("render")
