@@ -124,6 +124,7 @@ export default {
     proposing: "L’assistant cherche des cartes…",
     proposeHint: "Un chiffre, une date ou une citation en grand sur une séquence. Une carte proposée n’est gardée que si les sources la portent.",
     result: "{kept} carte(s) gardée(s), {dropped} écartée(s) faute de se retrouver dans les sources.",
+    bare: "{n} légende(s) retirée(s) : elles employaient un nom ou un chiffre que le script ne dit pas.",
     kind: { stat: "Chiffre", date: "Date", quote: "Citation" },
     big: { stat: "Le chiffre : 25 %, 15e…", date: "La date : août 2018", quote: "Les mots exacts, sans guillemets" },
     small: { stat: "Ce que c’est, en quelques mots", date: "Ce qui se passe ce jour-là", quote: "Qui le dit" },

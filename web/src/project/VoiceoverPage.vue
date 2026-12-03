@@ -36,7 +36,7 @@ interface View {
     job: { status: string; running: boolean; error: string | null } | null };
   /** la carte de chaque séquence qui en porte une : un chiffre, une date ou une citation à l'écran */
   cards: { items: Record<string, { kind: "stat" | "date" | "quote"; big: string; small: string; by?: "author" | "assistant" }>;
-    job: { status: string; running: boolean; error: string | null; kept: number | null; dropped: number | null } | null };
+    job: { status: string; running: boolean; error: string | null; kept: number | null; dropped: number | null; bare: number | null } | null };
   /** la sortie pour les plateformes : les formats du short et les textes à coller, dans un dossier du projet */
   export: { job: { status: string; running: boolean; error: string | null; progress: number; activity: string | null } | null;
     done: { at: number; folder: string; files: string[]; stale: boolean; texts: Record<string, PlatformText> } | null };
@@ -453,6 +453,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
             </button>
             <span v-if="view.cards.job?.status === 'done' && view.cards.job.kept != null" class="hint">
               {{ t("voiceover.cards.result", { kept: view.cards.job.kept, dropped: view.cards.job.dropped ?? 0 }) }}
+              <template v-if="view.cards.job.bare">{{ t("voiceover.cards.bare", { n: view.cards.job.bare }) }}</template>
             </span>
             <span v-else class="hint">{{ t("voiceover.cards.proposeHint") }}</span>
           </div>

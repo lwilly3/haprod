@@ -19,7 +19,9 @@ Une séquence peut aussi porter une carte, affichée par-dessus son image ou le 
 
 un chiffre ou une date en grand avec sa légende, ou une citation avec son auteur. L'auteur l'écrit, ou
 l'assistant en propose d'après le script. Une carte proposée n'est gardée que si les sources de l'épisode la
-portent : les chiffres d'un chiffre ou d'une date s'y retrouvent, une citation y figure mot pour mot.
+portent : les chiffres d'un chiffre ou d'une date s'y retrouvent, une citation y figure mot pour mot. Sa
+légende ne dit rien que le spectateur n'entende pas : un nom propre ou un sigle absent du script, un nombre
+absent des sources, et la légende est retirée (la carte reste).
 """
 import json
 import os
@@ -74,7 +76,9 @@ Rules:
 - "big": for stat and date, the figure or date itself, written with digits as the sources write it ("2018",
   "15e", "25 %", "12 juillet 2006"), 14 characters at most. For quote, the exact words, copied word for word
   from the source in its own language, 90 characters at most, without quotation marks.
-- "small": a caption of a few words that says what the figure is, or who said the quote.
+- "small": a caption of a few words that says what the figure is, or who said the quote. Use the words of the
+  sequence itself: no name, acronym or figure that the script does not say. The studio removes a caption that
+  brings one in.
 - Take figures, dates and quotes only from the quotes listed under each sequence: the studio checks every card
   against the sources and drops the ones it cannot find there.
 - Write captions in {lang}."""
@@ -304,7 +308,7 @@ def cards_job(pid: str) -> dict | None:
     found = [j for j in jobs.list_jobs(service.MODULE) if j.kind == CARDS_KIND and j.payload.get("project") == pid]
     job = found[-1] if found else None
     return {"status": job.status, "running": not job.finished, "error": job.error,
-            "kept": job.state.get("kept"), "dropped": job.state.get("dropped")} if job else None
+            "kept": job.state.get("kept"), "dropped": job.state.get("dropped"), "bare": job.state.get("bare")} if job else None
 
 
 def start_cards(pid: str) -> None:
@@ -326,6 +330,23 @@ def grounded(card: dict, sources: str) -> bool:
     numbers = re.findall(r"\d+(?:[.,]\d+)?", card["big"])
     flat = sources.replace("\u202f", " ").replace("\u00a0", " ")
     return bool(numbers) and all(re.search(rf"(?<![\d.,]){re.escape(n)}(?![\d])", flat) for n in numbers)
+
+
+_WORD = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
+
+
+def caption_ok(small: str, script_text: str, sources: str) -> bool:
+    """La légende n'apporte-t-elle rien que le script ne dise ? Ses noms propres et ses sigles (un mot en
+    capitale ailleurs qu'en tête, ou tout en capitales) figurent dans le script ; ses nombres, que le script
+    écrit en lettres, dans les sources."""
+    heard = {w.casefold() for w in _WORD.findall(script_text.replace("’", "'"))}
+    for index, word in enumerate(_WORD.findall(small.replace("’", "'"))):
+        named = (word.isupper() and len(word) > 1) or (index > 0 and word[:1].isupper())
+        if named and word.casefold() not in heard and word.split("'")[-1].casefold() not in heard:
+            return False
+    numbers = re.findall(r"\d+(?:[.,]\d+)?", small)
+    flat = sources.replace("\u202f", " ").replace("\u00a0", " ")
+    return not sources or all(re.search(rf"(?<![\d.,]){re.escape(n)}(?![\d])", flat) for n in numbers)
 
 
 def run_cards(ctx: TaskContext) -> None:
@@ -352,15 +373,19 @@ def run_cards(ctx: TaskContext) -> None:
     stored = cards(pid)
     # les cartes écrites par l'auteur restent ; celles de l'assistant sont refaites
     stored = {sid: c for sid, c in stored.items() if c.get("by") == "author"}
-    known, kept, dropped = {s["id"] for s in sequences[1:]}, 0, 0
+    known, kept, dropped, bare = {s["id"] for s in sequences[1:]}, 0, 0, 0
+    heard = "\n".join(s["text"] for s in sequences)
     for raw in output.get("cards") or []:
         sid, card = str(raw.get("sequence")), _card(raw)
         if not card or sid not in known or sid in stored:
             continue
         if grounded(card, sources):
+            if card["small"] and not caption_ok(card["small"], heard, sources):
+                card["small"] = ""
+                bare += 1
             stored[sid] = {**card, "by": "assistant"}
             kept += 1
         else:
             dropped += 1
     _write_cards(pid, stored)
-    ctx.state.update(kept=kept, dropped=dropped)
+    ctx.state.update(kept=kept, dropped=dropped, bare=bare)

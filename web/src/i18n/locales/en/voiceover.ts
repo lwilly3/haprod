@@ -124,6 +124,7 @@ export default {
     proposing: "The assistant is looking for cards…",
     proposeHint: "A figure, a date or a quote in large type over a sequence. A proposed card is kept only when the sources carry it.",
     result: "{kept} card(s) kept, {dropped} dropped because the sources do not carry them.",
+    bare: "{n} caption(s) removed: they used a name or a figure the script does not say.",
     kind: { stat: "Figure", date: "Date", quote: "Quote" },
     big: { stat: "The figure: 25 %, 15th…", date: "The date: August 2018", quote: "The exact words, without quotation marks" },
     small: { stat: "What it is, in a few words", date: "What happens that day", quote: "Who says it" },
