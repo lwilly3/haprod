@@ -54,8 +54,11 @@ MAX_SOURCES = 12
 MAX_KNOWN = 60
 MAX_TEXT = 40_000
 MAX_INSTRUCTIONS = 2000
-# ce qu'on garde d'une page : assez pour un article long, sans noyer l'assistant
-MAX_PAGE_CHARS = 14_000
+# ce qu'on garde d'une page : autant que d'un texte collé (MAX_TEXT). Un filet pour une page démesurée, pas un
+# réglage courant : une longue page de fond se lit en entier
+MAX_PAGE_CHARS = 40_000
+# ce que l'assistant reçoit d'une demande, toutes sources réunies ; au-delà, les plus longues sont raccourcies
+MAX_REQUEST_CHARS = 200_000
 MAX_PAGE_BYTES = 4 * 1024 * 1024
 # en dessous, la page n'a pas livré son article (mur payant, page vide sans JavaScript, blocage)
 MIN_PAGE_CHARS = 500
@@ -130,10 +133,21 @@ class _Article(HTMLParser):
     LINK_SHARE = 0.7
     MIN_BLOCK = 30
     MIN_LOOSE = 80
+    # un conteneur qui s'annonce comme autre chose que l'article (son rôle, une de ses classes, son identifiant) :
+    # boîtes de navigation, catégories et références d'une encyclopédie, partage, commentaires, articles liés
+    BOXES = {"div", "section", "ul", "ol", "table", "span"}
+    NOISE_ROLES = {"navigation", "complementary", "search"}
+    NOISE_NAMES = {"navbox", "navbox-inner", "catlinks", "mw-hidden-catlinks", "bandeau-portail", "reflist", "references",
+                   "mw-editsection", "mw-jump-link", "sidebar", "breadcrumb", "breadcrumbs", "related", "related-posts",
+                   "comments", "comment-list", "comments-area", "respond", "share", "sharedaddy", "social-share",
+                   "newsletter"}
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.title, self.parts, self.loose = "", [], []
+        # pour chaque bloc gardé, est-ce un titre : un titre resté sans texte à la fin n'annonce plus rien
+        self.heads: list[bool] = []
+        self._boxes: dict[str, list[bool]] = {}
         self.published = ""
         self._skip = self._article = self._link = 0
         self._headers: list[bool] = []
@@ -153,9 +167,20 @@ class _Article(HTMLParser):
                 self.loose.append(text)
         elif len(text) > self.MIN_BLOCK or tag.startswith("h"):
             self.parts.append(text)
+            self.heads.append(tag.startswith("h"))
+
+    def _noise(self, values: dict) -> bool:
+        names = set((values.get("class") or "").lower().split()) | {(values.get("id") or "").lower()}
+        return (values.get("role") or "").lower() in self.NOISE_ROLES or bool(names & self.NOISE_NAMES)
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
+        if tag in self.BOXES:
+            noise = self._noise(values)
+            self._boxes.setdefault(tag, []).append(noise)
+            if noise:
+                self._skip += 1
+                return
         if tag == "meta" and not self.published:
             name = (values.get("property") or values.get("name") or values.get("itemprop") or "").lower()
             if name in ("article:published_time", "datepublished", "date", "pubdate", "dc.date", "dc.date.issued"):
@@ -184,6 +209,11 @@ class _Article(HTMLParser):
             self._article += 1
 
     def handle_endtag(self, tag):
+        if tag in self.BOXES:
+            opened = self._boxes.get(tag)
+            if opened and opened.pop():
+                self._skip = max(self._skip - 1, 0)
+                return
         if tag == "header":
             if self._headers and self._headers.pop():
                 self._skip = max(self._skip - 1, 0)
@@ -212,12 +242,18 @@ class _Article(HTMLParser):
     def text(self) -> str:
         """Les paragraphes de la page ; à défaut, le texte posé hors des paragraphes."""
         self._flush()
-        blocks = "\n".join(self.parts)
+        # « À lire aussi », « Références » : un titre dont la suite a été écartée n'annonce plus rien. Il est
+        # suivi d'un autre titre, ou de rien ; le premier bloc reste (un titre suivi de son sous-titre)
+        last = len(self.parts) - 1
+        parts = [text for i, text in enumerate(self.parts)
+                 if not self.heads[i] or (i < last and (i == 0 or not self.heads[i + 1]))]
+        blocks = "\n".join(parts)
         return blocks if len(blocks) >= MIN_PAGE_CHARS else max(blocks, "\n".join(self.loose), key=len)
 
 
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _JSON_DATE = re.compile(r'"datePublished"\s*:\s*"([^"]+)"')
+_JSON_CHANGED = re.compile(r'"dateModified"\s*:\s*"(\d{4})')
 
 
 def _published(parser: _Article, html: str) -> str:
@@ -225,6 +261,11 @@ def _published(parser: _Article, html: str) -> str:
     for value in (parser.published, *_JSON_DATE.findall(html)[:1]):
         found = _DATE.search(value or "")
         if found:
+            # une page modifiée des années après sa création (une encyclopédie) n'a pas de date de parution : celle
+            # de sa création ferait passer son contenu pour ancien
+            changed = _JSON_CHANGED.search(html)
+            if changed and int(changed.group(1)) > int(found.group(0)[:4]):
+                return ""
             return found.group(0)
     return ""
 
@@ -499,6 +540,18 @@ def create_episode(rid: str, pid: str, auto: bool = False) -> dict:
 
 # --- Côté worker -----------------------------------------------------------------------------------
 
+def _share(lengths: list[int], budget: int) -> int:
+    """La longueur à laquelle ramener les plus longs textes pour que leur somme tienne dans `budget` : les
+    textes courts restent entiers, et ce qu'ils n'utilisent pas profite aux longs."""
+    left = budget
+    for i, length in enumerate(sorted(lengths)):
+        share = left // (len(lengths) - i)
+        if length > share:
+            return share
+        left -= length
+    return max(lengths, default=0)
+
+
 def _step(ctx: TaskContext, activity: str, progress: float) -> None:
     ctx.state["activity"] = activity
     ctx.progress = progress
@@ -529,6 +582,12 @@ def _run(ctx: TaskContext) -> None:
                       published=page.get("published", ""), truncated=bool(page.get("truncated")), pasted=False)
         _write(request, existing=True)
     readable = [s for s in request["sources"] if s["status"] == "ok"]
+    # toutes sources réunies, la demande reste d'une taille raisonnable : les plus longues cèdent la place
+    limit = _share([len(s["text"]) for s in readable], MAX_REQUEST_CHARS - len(request["text"]))
+    for source in readable:
+        if len(source["text"]) > limit:
+            source.update(text=source["text"][:limit], chars=limit, truncated=True)
+    _write(request, existing=True)
     if not readable and not request["text"]:
         raise RuntimeError("aucune page n'a pu être lue : colle le texte de l'article dans la demande")
 
