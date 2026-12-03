@@ -42,8 +42,8 @@ DIR = "voiceover"
 STATE_FILE = "voiceover.json"
 VOICE_KIND = "project_voiceover_voice"
 RENDER_KIND = "project_voiceover_render"
-# le silence entre deux séquences, plus long que celui qui sépare deux phrases
-SEQUENCE_PAUSE = 0.7
+# le silence entre deux séquences, un peu plus long que celui qui sépare deux paragraphes (speech.BREAK)
+SEQUENCE_PAUSE = 0.55
 MUSIC_TYPES = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac")
 MAX_MUSIC_BYTES = 80 * 1024 * 1024
 BACKGROUND_TYPES = (*short.IMAGE_TYPES, *short.VIDEO_TYPES)
@@ -112,10 +112,10 @@ def _voice(data: dict) -> str | None:
 
 
 def _print(text: str, voice_id: str | None) -> str:
-    """L'empreinte de ce qui a été dit : le texte tel que la voix le reçoit, la voix, le modèle."""
+    """L'empreinte de ce qui a été dit : le texte tel que la voix le reçoit, la voix, le modèle, le rythme."""
     said = pronunciation.speak(text)["text"]
     model = speech.MODELS.get(settings.language(), "")
-    return hashlib.sha1(f"{said}|{voice_id}|{model}".encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha1(f"{said}|{voice_id}|{model}|r{speech.RHYTHM}".encode("utf-8")).hexdigest()[:16]
 
 
 def _audio(pid: str, sid: str) -> Path:

@@ -7,6 +7,12 @@ morceau (une ou deux phrases) : le moteur tient mieux les textes courts, et un m
 Chaque morceau est contrôlé à son rythme (mots par seconde) : trop rapide, la voix a sauté du texte ; trop
 lent, elle ne s'est pas arrêtée. Un morceau hors norme est redit, puis signalé s'il le reste.
 
+Le rythme est celui du texte, pas celui du moteur. Le moteur rend chaque morceau avec du silence autour (une
+demi-seconde avant, autant après) et s'arrête longuement aux virgules : ces silences sont retirés ou
+raccourcis (_tight), puis le studio pose les siens entre les morceaux (rhythm). Deux phrases du même
+paragraphe s'enchaînent ; un nouveau paragraphe marque une respiration ; une question ou des points de
+suspension laissent un temps de plus. L'auteur règle donc le rythme dans le script, par ses paragraphes.
+
 Préparer une voix (la tirer de sa prise de référence) demande les poids de clonage du moteur, réservés
 aux comptes Hugging Face qui en ont accepté les conditions. La voix préparée est donc gardée à côté de la
 prise (voices.prepared_path) et voyage dans l'archive exportée : un poste sans ce compte la relit telle
@@ -25,7 +31,15 @@ from . import pronunciation, service, voices
 MODELS = {"fr": "french_24l", "en": "english", "de": "german_24l", "es": "spanish_24l", "it": "italian_24l",
           "pt": "portuguese_24l"}
 TEMPERATURE = 0.3
-PAUSE = 0.35
+# le silence posé après un morceau : la phrase suivante est dans le même paragraphe (FLOW), ou en ouvre un
+# autre (BREAK) ; SUSPENSE s'y ajoute après une question ou des points de suspension
+FLOW, BREAK, SUSPENSE = 0.22, 0.45, 0.2
+# ce qu'on garde du silence du moteur : avant et après un morceau, et au plus à l'intérieur (une virgule)
+LEAD, TAIL, INNER = 0.03, 0.06, 0.3
+# sous ce niveau (part de la pleine échelle), par tranches de WINDOW secondes, c'est du silence
+QUIET, WINDOW = 0.02, 0.02
+# change quand le rythme change : ce qui a été dit avec l'ancien est à redire (voiceover._print)
+RHYTHM = 2
 # en dessous de MIN_WORDS, la durée d'un morceau varie trop pour juger son rythme
 MIN_WORDS, SLOWEST, FASTEST, USUAL = 8, 1.8, 5.5, 3.2
 SHORT_PIECE = 5
@@ -52,9 +66,10 @@ def model(language: str | None = None) -> str:
     return MODELS[language]
 
 
-def pieces(text: str) -> list[str]:
-    """Le texte en morceaux à dire : les phrases, une trop courte étant rattachée à sa voisine de ligne."""
-    out: list[str] = []
+def _lines(text: str) -> list[list[str]]:
+    """Le texte en morceaux à dire, ligne par ligne (un paragraphe du script) : les phrases, une trop courte
+    étant rattachée à sa voisine de ligne."""
+    out: list[list[str]] = []
     for line in text.splitlines():
         parts = [p.strip() for p in re.split(r"(?<=[.!?…])\s+", line.strip()) if p.strip()]
         merged: list[str] = []
@@ -63,8 +78,48 @@ def pieces(text: str) -> list[str]:
                 merged[-1] += " " + part
             else:
                 merged.append(part)
-        out += merged
+        if merged:
+            out.append(merged)
     return out
+
+
+def pieces(text: str) -> list[str]:
+    """Le texte en morceaux à dire, dans l'ordre."""
+    return [piece for line in _lines(text) for piece in line]
+
+
+def rhythm(text: str) -> list[float]:
+    """Le silence à poser après chaque morceau de `pieces(text)` (le dernier n'en a pas besoin)."""
+    out: list[float] = []
+    for line in _lines(text):
+        for index, piece in enumerate(line):
+            pause = FLOW if index < len(line) - 1 else BREAK
+            out.append(pause + (SUSPENSE if piece.rstrip(" »\"”)").endswith(("?", "…", "...")) else 0))
+    return out
+
+
+def _tight(audio, rate: int):
+    """Un morceau sans le silence du moteur : presque rien avant ni après la parole, et des arrêts intérieurs
+    ramenés à INNER au plus. Un morceau muet reste tel quel."""
+    import numpy as np
+
+    size = max(int(WINDOW * rate), 1)
+    count = len(audio) // size
+    if not count:
+        return audio
+    loud = np.abs(audio[:count * size].astype(np.int32)).reshape(count, size).max(axis=1) > QUIET * 32767
+    spoken = np.flatnonzero(loud)
+    if not len(spoken):
+        return audio
+    first, last = int(spoken[0]), int(spoken[-1])
+    keep = np.zeros(count, dtype=bool)
+    keep[max(first - round(LEAD / WINDOW), 0):min(last + round(TAIL / WINDOW), count - 1) + 1] = True
+    allowed, run = round(INNER / WINDOW), 0
+    for i in range(first, last + 1):
+        run = 0 if loud[i] else run + 1
+        if run > allowed:
+            keep[i] = False
+    return audio[:count * size].reshape(count, size)[keep].reshape(-1)
 
 
 def _load(name: str) -> dict:
@@ -128,7 +183,7 @@ def synthesize(text: str, voice_id: str, out: Path, entries: list[dict] | None =
         tts, state = engine["tts"], _voice(engine, voice_id)
         rate = tts.sample_rate
         chunks, report, applied, start = [], [], [], 0.0
-        silence = np.zeros(int(PAUSE * rate), dtype=np.int16)
+        pauses = rhythm(text)
         for index, part in enumerate(parts):
             if check_cancel:
                 check_cancel()
@@ -138,11 +193,11 @@ def synthesize(text: str, voice_id: str, out: Path, entries: list[dict] | None =
             applied += [w for w in said["applied"] if w not in applied]
             kept = pieces_dir / f"{index:03d}.wav" if pieces_dir else None
             if redo is not None and index not in redo and kept and kept.is_file():
-                audio = scipy.io.wavfile.read(kept)[1]
+                audio = _tight(scipy.io.wavfile.read(kept)[1], rate)
                 report.append({"text": part, "spoken": said["text"], "start": round(start, 2),
                                "seconds": round(len(audio) / rate, 2), "warning": None})
-                chunks += [audio, silence]
-                start += len(audio) / rate + PAUSE
+                chunks += [audio, np.zeros(int(pauses[index] * rate), dtype=np.int16)]
+                start += len(audio) / rate + pauses[index]
                 continue
             best = None
             for _ in range(1 + RETRIES):
@@ -161,11 +216,13 @@ def synthesize(text: str, voice_id: str, out: Path, entries: list[dict] | None =
             audio = (np.clip(audio, -1, 1) * 32767).astype(np.int16)
             if kept:
                 kept.parent.mkdir(parents=True, exist_ok=True)
+                # le morceau est gardé tel que le moteur le rend : le rythme se règle à l'assemblage
                 scipy.io.wavfile.write(kept, rate, audio)
+            audio = _tight(audio, rate)
             report.append({"text": part, "spoken": said["text"], "start": round(start, 2),
                            "seconds": round(len(audio) / rate, 2), "warning": warning})
-            chunks += [audio, silence]
-            start += len(audio) / rate + PAUSE
+            chunks += [audio, np.zeros(int(pauses[index] * rate), dtype=np.int16)]
+            start += len(audio) / rate + pauses[index]
         samples = np.concatenate(chunks[:-1])
         out.parent.mkdir(parents=True, exist_ok=True)
         scipy.io.wavfile.write(out, rate, samples)

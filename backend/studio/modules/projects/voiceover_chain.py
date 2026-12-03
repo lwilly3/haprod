@@ -28,8 +28,9 @@ from ..settings import service as settings
 from . import grounding, script, service, voiceover
 
 KIND = "project_voiceover_chain"
-# le débit de la voix de synthèse, pour convertir une durée cible en nombre de mots
-WORDS_PER_SECOND = 2.6
+# le débit de la voix de synthèse, pauses comprises, pour convertir une durée cible en nombre de mots : mesuré
+# sur un short dit avec le rythme du studio (settings/speech.py), 129 mots en 44,9 s
+WORDS_PER_SECOND = 2.85
 DEFAULT_SECONDS = 45
 # une étape qui n'avance plus du tout pendant tant de secondes est tenue pour bloquée : la chaîne s'arrête
 STALL = 20 * 60
@@ -39,6 +40,12 @@ SYSTEM = """You write the narration of a short vertical video (under a minute), 
 Rules:
 - The text is SPOKEN. Plain sentences only: no Markdown, no brackets, no stage directions, no lists, no emoji.
 - Short sentences, one idea each. The first sentence must make people want the rest.
+- Rhythm is set by the paragraphs of each sequence's "text" (a line break starts a new paragraph). The voice runs
+  the sentences of one paragraph together and takes a breath at each new paragraph. Keep in one paragraph the
+  sentences that belong together (a fact and what it means, the steps of one example); start a new paragraph only
+  where the listener needs a beat: before a turn ("Mais…"), before the point the sequence was building to. This
+  is a short: keep it moving, most sequences are one or two paragraphs, and never one paragraph per sentence.
+  A question, or a sentence ending with "…", already gets a slightly longer pause: use "…" only for real suspense.
 - Write numbers, years and dates in words, as they are said ("mille quatre cent soixante-douze"): the voice reads
   the text as written, and the screen shows the digits by itself.
 - Use only the facts given in the brief and, when there is some, in the source material. Do not add facts from
