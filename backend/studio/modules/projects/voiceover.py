@@ -257,8 +257,12 @@ def _publish_settings(data: dict, project: dict) -> dict:
     saved = data["publish"]
     idea = str((project.get("brief") or {}).get("idea") or "").strip()
     # un épisode tiré d'articles les cite : la description par défaut porte leurs liens
+    from . import visuals
+
     cited = [f"- {s['title']} : {s['url']}" if s["title"] else f"- {s['url']}" for s in grounding.links(project["id"])]
-    parts = [idea, "Sources :\n" + "\n".join(cited) if cited else "", "#shorts"]
+    images = visuals.credits(project["id"])
+    parts = [idea, "Sources :\n" + "\n".join(cited) if cited else "",
+             "Images : " + " ; ".join(images) if images else "", "#shorts"]
     return {"title": saved.get("title", _title(data, project))[:publish.MAX_TITLE],
             "desc": saved.get("desc", publish._with_footer("\n\n".join(x for x in parts if x))),
             "tags": saved.get("tags", ["shorts"]),
@@ -377,6 +381,7 @@ def _render_print(pid: str, data: dict, project: dict, items: list[dict], voice_
     parts = [*(_print(s["text"], voice_id, data["pace"]) for s in items), _title(data, project), _kicker(data, project),
              str(data["numbers"]), stamp(music(pid)) if data["music_on"] else "sans musique", stamp(background(pid)),
              *([shown] if (shown := visuals.stamp(pid)) else []),
+             *([posed] if (posed := visuals.cards_stamp(pid)) else []),
              str(short.MUSIC_LEVEL + data["music_gain"]), short.PAD if data["music_on"] and not music(pid) else ""]
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
 
@@ -627,11 +632,21 @@ def run_render(ctx: TaskContext) -> None:
             starts.setdefault(piece["sequence"], piece["start"])
         return [{"start": starts[s["id"]], "path": images.get(s["id"])} for s in items if s["id"] in starts]
 
+    def posed() -> list[dict]:
+        """Les cartes des séquences, avec les bornes de leur séquence dans la voix."""
+        from . import visuals
+
+        found, spans = visuals.cards(pid), {}
+        for piece in pieces[0]:
+            first, _ = spans.get(piece["sequence"], (piece["start"], 0))
+            spans[piece["sequence"]] = (first, piece["end"])
+        return [{**found[sid], "start": span[0], "end": span[1]} for sid, span in spans.items() if sid in found]
+
     ctx.set_status("working")
     measures = short.produce(
         folder / "short", folder / "voix.wav", text, title=_title(data, project), kicker=_kicker(data, project),
         music=music(pid) if data["music_on"] else False, music_gain=data["music_gain"], background=background(pid), language=settings.language(), numbers=data["numbers"], redo=redo,
-        visuals=shown,
+        visuals=shown, cards=posed,
         engine=transcript._pick_engine(), on_stage=on_stage, on_progress=on_progress, check_cancel=ctx.check_cancel)
     data = _read(pid)
     data["render"] = {"print": _render_print(pid, data, project, items, voice_id), "at": time.time(),

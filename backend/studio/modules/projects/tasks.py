@@ -332,6 +332,7 @@ TASKS = {
     voiceover.RENDER_KIND: Task(queue="gpu", run=voiceover.run_render),
     voiceover_music.KIND: Task(queue="voiceover_music", run=voiceover_music.run),
     visuals.KIND: Task(queue="voiceover_music", run=visuals.run),
+    visuals.CARDS_KIND: Task(queue="voiceover_music", run=visuals.run_cards),
     # sa propre file : la chaîne lance la voix et le rendu, puis les attend
     voiceover_chain.KIND: Task(queue="voiceover_chain", run=voiceover_chain.run),
     "project_montage_media": Task(queue="media", run=montage_tasks.media),

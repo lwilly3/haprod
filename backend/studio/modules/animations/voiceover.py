@@ -314,6 +314,80 @@ def title_slide(kicker: str, title: str, seconds: float) -> str:
 """
 
 
+# une carte tient l'écran au plus tant de secondes, et jamais moins : en dessous, on ne la lit pas
+CARD_SECONDS = (2.0, 5.0)
+CARD_KINDS = ("stat", "date", "quote")
+
+
+def card_slide(slide_id: str, kind: str, big: str, small: str, seconds: float) -> str:
+    """Une carte posée sur une séquence, modèle à emplacements comme le titre : un chiffre ou une date en grand
+    avec sa légende, ou une citation avec son auteur."""
+    out = seconds - 0.45
+    size = 64 if kind == "quote" else 150 if len(big) <= 8 else 110
+    mark = "«&nbsp;" if kind == "quote" else ""
+    end = "&nbsp;»" if kind == "quote" else ""
+    return f"""<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../style.css">
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+<style>
+  .fact {{ position: absolute; left: 90px; right: 90px; top: 300px; }}
+  /* la couleur du texte est posée sur #stage, qu'une sous-composition ne garde pas : on la redit */
+  .fact .big {{ font-size: {size}px; line-height: 1.08; color: var(--text); }}
+  .fact .small {{ font-size: 38px; line-height: 1.25; color: var(--accent); margin-top: 28px; }}
+  .fact .rule {{ height: 8px; width: 240px; margin-top: 36px; background: var(--accent); transform-origin: left center; }}
+</style>
+</head>
+<body>
+<div id="stage" class="short" data-composition-id="{slide_id}" data-duration="{seconds}">
+  <div class="card fact">
+    <div class="big">{mark}{html.escape(big)}{end}</div>
+    <div class="small">{html.escape(small)}</div>
+    <div class="rule"></div>
+  </div>
+</div>
+<script>
+  window.__timelines = window.__timelines || {{}};
+  const tl = gsap.timeline({{ paused: true }});
+  gsap.set(".fact, .fact .big, .fact .small", {{ autoAlpha: 0 }});
+  gsap.set(".fact .rule", {{ scaleX: 0 }});
+  tl.fromTo(".fact", {{ y: 60 }}, {{ y: 0, duration: 0.5, ease: "power3.out" }}, 0)
+    .to(".fact", {{ autoAlpha: 1, duration: 0.3 }}, 0)
+    .fromTo(".fact .big", {{ y: 24 }}, {{ y: 0, autoAlpha: 1, duration: 0.45, ease: "power3.out" }}, 0.15)
+    .to(".fact .small", {{ autoAlpha: 1, duration: 0.3 }}, 0.45)
+    .to(".fact .rule", {{ scaleX: 1, duration: 0.5, ease: "power2.inOut" }}, 0.55)
+    .to(".fact", {{ y: -30, autoAlpha: 0, duration: 0.4, ease: "power2.in" }}, {out:.2f});
+  tl.set({{}}, {{}}, {seconds});
+  window.__timelines["{slide_id}"] = tl;
+</script>
+</body>
+</html>
+"""
+
+
+def card_slides(directory: Path, cards: list[dict], after: float, duration: float) -> list[dict]:
+    """Écrit les cartes des séquences et rend leurs créneaux : [{"id", "start", "end"}]. `cards` : [{"start",
+    "end", "kind", "big", "small"}], les bornes étant celles de la séquence dans la voix ; `after` : la fin de
+    la slide de titre, qu'une carte ne recouvre pas."""
+    for old in (directory / "slides").glob("c*.html"):
+        old.unlink()
+    slots, free = [], after
+    for index, card in enumerate(sorted(cards, key=lambda c: c["start"])):
+        start = max(card["start"] + 0.3, free + 0.2 if free else 0.0)
+        end = min(card["end"] - 0.2, start + CARD_SECONDS[1], duration)
+        if card["kind"] not in CARD_KINDS or not card["big"].strip() or end - start < CARD_SECONDS[0]:
+            continue
+        slide_id = f"c{index + 1}"
+        (directory / "slides" / f"{slide_id}.html").write_text(
+            card_slide(slide_id, card["kind"], card["big"].strip(), card["small"].strip(), round(end - start, 2)),
+            encoding="utf-8")
+        slots.append({"id": slide_id, "start": round(start, 2), "end": round(end, 2)})
+        free = end
+    return slots
+
+
 def moments(missing: list[str]) -> list[float]:
     """Les instants (en secondes) des passages non dits rendus par `align`."""
     return [float(m.group(1)) for m in (re.search(r"vers ([\d.]+) s\)$", passage) for passage in missing) if m]
@@ -321,7 +395,7 @@ def moments(missing: list[str]) -> list[float]:
 
 def produce(directory: Path, voice: Path, script: str | None = None, *, title: str = "", kicker: str = "",
             music: Path | None | bool = None, music_gain: float = 0.0, background: Path | None = None, language: str = "fr",
-            numbers: bool = False, shown: str | None = None, redo=None, engine=None, visuals=None,
+            numbers: bool = False, shown: str | None = None, redo=None, engine=None, visuals=None, cards=None,
             log=lambda message: None, on_stage=lambda stage: None, on_progress=None,
             check_cancel=lambda: None) -> dict:
     """De la voix au fichier `directory/renders/short.mp4`. Rend les mesures (aussi écrites dans mesures.json).
@@ -403,6 +477,8 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
         slides.append({"id": TITLE_ID, "start": 0.0, "end": seconds})
     else:
         title_file.unlink(missing_ok=True)
+    # `cards()` : les cartes des séquences (un chiffre, une date, une citation), lues ici comme les images
+    slides += card_slides(directory, cards() if cards else [], slides[-1]["end"] if slides else 0.0, duration)
     captions.build(directory, duration, SIZE)
     montage.write_index(directory, VIDEO_FILE, duration, SIZE, slides, True, fps=str(FPS))
     output = directory / "renders" / "short.mp4"

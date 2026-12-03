@@ -10,10 +10,20 @@ None tant qu'elle n'est pas placée. Une séquence sans image garde le fond du s
 L'auteur place une image à la main (elle est alors `pinned` : l'assistant n'y touche plus), ou laisse
 l'assistant placer celles qui restent. L'assistant ne voit pas les images : il les range d'après leur nom et la
 légende que l'auteur leur donne, face au texte de chaque séquence. `credit` : d'où vient l'image et sous
-quelle licence ; rien n'en est déduit, c'est à l'auteur de le dire.
+quelle licence ; rien n'en est déduit, c'est à l'auteur de le dire. Les crédits donnés sont cités dans la
+description du short.
+
+Une séquence peut aussi porter une carte, affichée par-dessus son image ou le fond :
+
+    voiceover/cards.json           {<id de séquence>: {kind: "stat" | "date" | "quote", big, small}}
+
+un chiffre ou une date en grand avec sa légende, ou une citation avec son auteur. L'auteur l'écrit, ou
+l'assistant en propose d'après le script. Une carte proposée n'est gardée que si les sources de l'épisode la
+portent : les chiffres d'un chiffre ou d'une date s'y retrouvent, une citation y figure mot pour mot.
 """
 import json
 import os
+import re
 import subprocess
 import uuid
 from pathlib import Path
@@ -23,7 +33,7 @@ from ...core.system import tool
 from ...core.tasks import TaskContext
 from ..animations import voiceover as short
 from ..settings import service as settings
-from . import service, voiceover
+from . import grounding, service, voiceover
 
 KIND = "project_voiceover_visuals"
 FILE = "visuals.json"
@@ -47,6 +57,34 @@ SCHEMA = {
     "properties": {"placements": {"type": "array", "items": {
         "type": "object", "required": ["image", "sequence"], "additionalProperties": False,
         "properties": {"image": {"type": "string"}, "sequence": {"type": "string"}}}}},
+}
+
+
+CARDS_KIND = "project_voiceover_cards"
+CARDS_FILE = "cards.json"
+CARD_SIZES = {"big": 90, "small": 120}
+
+CARDS_SYSTEM = """You pick the on-screen cards of a short vertical video. A card sits over one sequence while it
+is spoken and shows ONE thing in large type: a figure, a date, or a short quote.
+
+Rules:
+- At most one card per sequence, and only where it helps the viewer hold on to something: a key figure, a
+  date, a striking quote. Most sequences get no card. Never put a card on the first sequence (the title is there).
+- "kind": "stat" (a figure), "date", or "quote".
+- "big": for stat and date, the figure or date itself, written with digits as the sources write it ("2018",
+  "15e", "25 %", "12 juillet 2006"), 14 characters at most. For quote, the exact words, copied word for word
+  from the source in its own language, 90 characters at most, without quotation marks.
+- "small": a caption of a few words that says what the figure is, or who said the quote.
+- Take figures, dates and quotes only from the quotes listed under each sequence: the studio checks every card
+  against the sources and drops the ones it cannot find there.
+- Write captions in {lang}."""
+
+CARDS_SCHEMA = {
+    "type": "object", "required": ["cards"], "additionalProperties": False,
+    "properties": {"cards": {"type": "array", "items": {
+        "type": "object", "required": ["sequence", "kind", "big", "small"], "additionalProperties": False,
+        "properties": {"sequence": {"type": "string"}, "kind": {"type": "string", "enum": list(short.CARD_KINDS)},
+                       "big": {"type": "string"}, "small": {"type": "string"}}}}},
 }
 
 
@@ -210,3 +248,119 @@ def run(ctx: TaskContext) -> None:
             used.add(sid)
     _write(pid, stored)
     ctx.state["placed"] = len(used)
+
+
+# --- Les cartes des séquences ------------------------------------------------------------------------
+
+def credits(pid: str) -> list[str]:
+    """Les crédits des images que le short montre, sans doublon : à citer dans la description."""
+    shown = [v["credit"] for v in _read(pid) if v["sequence"] and v["credit"]]
+    return list(dict.fromkeys(shown))
+
+
+def cards(pid: str) -> dict[str, dict]:
+    try:
+        stored = json.loads((voiceover._dir(pid) / CARDS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        stored = {}
+    known = {s["id"] for s in voiceover.sequences(pid)}
+    return {sid: card for sid, card in stored.items() if sid in known}
+
+
+def _write_cards(pid: str, stored: dict) -> None:
+    folder = voiceover._dir(pid)
+    folder.mkdir(parents=True, exist_ok=True)
+    draft = folder / (CARDS_FILE + ".tmp")
+    draft.write_text(json.dumps(stored, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(draft, folder / CARDS_FILE)
+
+
+def _card(values: dict) -> dict | None:
+    kind = values.get("kind")
+    big = " ".join(str(values.get("big") or "").split()).strip("«»\"“” ")[:CARD_SIZES["big"]]
+    if kind not in short.CARD_KINDS or not big:
+        return None
+    return {"kind": kind, "big": big, "small": " ".join(str(values.get("small") or "").split())[:CARD_SIZES["small"]]}
+
+
+def set_card(pid: str, sid: str, values: dict) -> None:
+    """La carte d'une séquence, écrite par l'auteur ; sans type ou sans texte, la séquence n'en a plus."""
+    if sid not in {s["id"] for s in voiceover.sequences(pid)}:
+        raise ValueError("séquence inconnue")
+    stored = cards(pid)
+    card = _card(values)
+    if card:
+        stored[sid] = {**card, "by": "author"}
+    else:
+        stored.pop(sid, None)
+    _write_cards(pid, stored)
+
+
+def cards_stamp(pid: str) -> str:
+    return "|".join(f"{sid}:{c['kind']}:{c['big']}:{c['small']}" for sid, c in sorted(cards(pid).items()))
+
+
+def cards_job(pid: str) -> dict | None:
+    found = [j for j in jobs.list_jobs(service.MODULE) if j.kind == CARDS_KIND and j.payload.get("project") == pid]
+    job = found[-1] if found else None
+    return {"status": job.status, "running": not job.finished, "error": job.error,
+            "kept": job.state.get("kept"), "dropped": job.state.get("dropped")} if job else None
+
+
+def start_cards(pid: str) -> None:
+    job = cards_job(pid)
+    if job and job["running"]:
+        raise ValueError("l'assistant propose déjà des cartes")
+    if not voiceover.sequences(pid):
+        raise ValueError("le script n'a pas de texte : les cartes se posent sur ses séquences")
+    jobs.create(service.MODULE, CARDS_KIND, {"project": pid}, {})
+
+
+def grounded(card: dict, sources: str) -> bool:
+    """La carte est-elle portée par les sources ? Les nombres d'un chiffre ou d'une date s'y retrouvent tous ;
+    une citation y figure mot pour mot. Sans sources, rien à contrôler."""
+    if not sources:
+        return True
+    if card["kind"] == "quote":
+        return grounding.quoted(card["big"], sources)
+    numbers = re.findall(r"\d+(?:[.,]\d+)?", card["big"])
+    flat = sources.replace("\u202f", " ").replace("\u00a0", " ")
+    return bool(numbers) and all(re.search(rf"(?<![\d.,]){re.escape(n)}(?![\d])", flat) for n in numbers)
+
+
+def run_cards(ctx: TaskContext) -> None:
+    pid = ctx.payload["project"]
+    sequences = voiceover.sequences(pid)
+    support = grounding.support(pid, sequences)
+    sources = "\n".join(s.get("text") or "" for s in grounding.load(pid)["sources"])
+    blocks = []
+    for index, s in enumerate(sequences):
+        quotes = (support.get(s["id"]) or {}).get("quotes") or []
+        blocks.append(f"[{s['id']}] {s['title'] or '(untitled)'}" + (" (first sequence: no card)" if index == 0 else "")
+                      + f"\n{s['text']}" + "".join(f"\n  quote: {q['quote']}" for q in quotes))
+    ctx.set_status("thinking")
+    output = None
+    for event in agent.stream("=== Sequences, in order ===\n" + "\n\n".join(blocks), voiceover._dir(pid),
+                              CARDS_SYSTEM.replace("{lang}", settings.language_name()), None,
+                              settings.claude_model("light"), ctx.check_cancel, tools="", json_schema=CARDS_SCHEMA):
+        if event.get("type") == "result":
+            if event.get("is_error"):
+                raise RuntimeError(event.get("result") or f"{agent.name()} a renvoyé une erreur")
+            output = event.get("structured_output")
+    if not isinstance(output, dict):
+        raise RuntimeError(f"{agent.name()} n'a pas rendu de cartes exploitables")
+    stored = cards(pid)
+    # les cartes écrites par l'auteur restent ; celles de l'assistant sont refaites
+    stored = {sid: c for sid, c in stored.items() if c.get("by") == "author"}
+    known, kept, dropped = {s["id"] for s in sequences[1:]}, 0, 0
+    for raw in output.get("cards") or []:
+        sid, card = str(raw.get("sequence")), _card(raw)
+        if not card or sid not in known or sid in stored:
+            continue
+        if grounded(card, sources):
+            stored[sid] = {**card, "by": "assistant"}
+            kept += 1
+        else:
+            dropped += 1
+    _write_cards(pid, stored)
+    ctx.state.update(kept=kept, dropped=dropped)

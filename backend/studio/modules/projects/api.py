@@ -1730,7 +1730,8 @@ def _voiceover(pid: str) -> dict:
     from . import visuals
 
     return {**voiceover.view(pid, service.load(pid)), "music_suggest": music_ideas.view(pid), "chain": chain.view(pid),
-            "checks": grounding.checks(pid), "visuals": visuals.view(pid)}
+            "checks": grounding.checks(pid), "visuals": visuals.view(pid),
+            "cards": {"items": visuals.cards(pid), "job": visuals.cards_job(pid)}}
 
 
 def _voiceover_do(action) -> None:
@@ -1916,6 +1917,26 @@ def add_voiceover_visual(pid: str, file: UploadFile = File(...)):
     with received.open("wb") as f:
         shutil.copyfileobj(file.file, f, length=8 * 1024 * 1024)
     _voiceover_do(lambda: visuals.add(pid, file.filename or "", received))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/cards/propose")
+def propose_voiceover_cards(pid: str):
+    """L'assistant propose les cartes des séquences (un chiffre, une date, une citation), contrôlées dans les sources."""
+    from . import visuals
+
+    _check(pid)
+    _voiceover_do(lambda: visuals.start_cards(pid))
+    return _voiceover(pid)
+
+
+@router.put("/{pid}/voiceover/cards/{sid}")
+def put_voiceover_card(pid: str, sid: str, values: dict):
+    """La carte d'une séquence, écrite ou retirée par l'auteur."""
+    from . import visuals
+
+    _check(pid)
+    _voiceover_do(lambda: visuals.set_card(pid, sid, values))
     return _voiceover(pid)
 
 

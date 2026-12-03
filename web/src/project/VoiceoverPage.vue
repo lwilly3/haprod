@@ -33,6 +33,9 @@ interface View {
   /** les images de l'épisode : une par séquence au plus, placée à la main (épinglée) ou par l'assistant */
   visuals: { items: { id: string; name: string; caption: string; credit: string; sequence: string | null; pinned: boolean; v: number }[];
     job: { status: string; running: boolean; error: string | null } | null };
+  /** la carte de chaque séquence qui en porte une : un chiffre, une date ou une citation à l'écran */
+  cards: { items: Record<string, { kind: "stat" | "date" | "quote"; big: string; small: string; by?: "author" | "assistant" }>;
+    job: { status: string; running: boolean; error: string | null; kept: number | null; dropped: number | null } | null };
   /** ce que l'auteur doit vérifier avant de publier : la mise en garde de la proposition, les doutes du script */
   checks: { id: string; text: string; origin: "proposal" | "script" | "support"; done: boolean }[];
   music_suggest: { status: string; running: boolean; error: string | null; wish: string; activity: string | null; proposals: Proposal[] | null; queries: string[] } | null;
@@ -79,7 +82,7 @@ watch(pid, async (id) => {
 
 usePolling(async () => {
   receive(await api<View>(base.value));
-  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running || view.value?.chain?.running || view.value?.visuals.job?.running ? 1000 : 5000;
+  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running || view.value?.chain?.running || view.value?.visuals.job?.running || view.value?.cards.job?.running ? 1000 : 5000;
 });
 
 async function act(run: () => Promise<View>) {
@@ -150,6 +153,19 @@ async function pickVisuals(e: Event) {
 }
 const setVisual = (id: string, values: Record<string, unknown>) => act(() => putJson<View>(`${base.value}/visuals/${id}`, values));
 const removeVisual = (id: string) => act(() => del<View>(`${base.value}/visuals/${id}`));
+/** La carte d'une séquence : le panneau ouvert sous elle, prérempli par ce qu'elle porte déjà. */
+const cardEdit = ref<{ id: string; kind: string; big: string; small: string } | null>(null);
+function openCard(id: string) {
+  const c = view.value?.cards.items[id];
+  cardEdit.value = cardEdit.value?.id === id ? null : { id, kind: c?.kind ?? "stat", big: c?.big ?? "", small: c?.small ?? "" };
+}
+async function saveCard(remove = false) {
+  const c = cardEdit.value;
+  if (!c) return;
+  await act(() => putJson<View>(`${base.value}/cards/${c.id}`, remove ? { kind: "", big: "" } : { kind: c.kind, big: c.big, small: c.small }));
+  cardEdit.value = null;
+}
+const proposeCards = () => act(() => post<View>(`${base.value}/cards/propose`));
 const placeVisuals = () => act(() => post<View>(`${base.value}/visuals/place`));
 const removeBackground = () => act(() => del<View>(`${base.value}/background`));
 const removeMusic = () => act(() => del<View>(`${base.value}/music`));
@@ -319,6 +335,27 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
               <button class="btn sm" :disabled="busy || chaining" @click="reword = reword?.id === s.id ? null : { id: s.id, instruction: '' }">
                 {{ t("voiceover.reword.open") }}
               </button>
+              <button class="btn sm" :disabled="busy" @click="openCard(s.id)">{{ t("voiceover.cards.open") }}</button>
+            </div>
+            <p v-if="view.cards.items[s.id] && cardEdit?.id !== s.id" class="card-line">
+              <span class="tag">{{ t(`voiceover.cards.kind.${view.cards.items[s.id].kind}`) }}</span>
+              <b>{{ view.cards.items[s.id].big }}</b> {{ view.cards.items[s.id].small }}
+              <i v-if="view.cards.items[s.id].by === 'assistant'">{{ t("voiceover.cards.byAssistant") }}</i>
+            </p>
+            <div v-if="cardEdit?.id === s.id" class="reword">
+              <div class="card-fields">
+                <select v-model="cardEdit.kind" class="input">
+                  <option v-for="k in ['stat', 'date', 'quote']" :key="k" :value="k">{{ t(`voiceover.cards.kind.${k}`) }}</option>
+                </select>
+                <input v-model="cardEdit.big" class="input" maxlength="90" :placeholder="t(`voiceover.cards.big.${cardEdit.kind}`)">
+                <input v-model="cardEdit.small" class="input" maxlength="120" :placeholder="t(`voiceover.cards.small.${cardEdit.kind}`)">
+              </div>
+              <div class="bar">
+                <button class="btn md dark" :disabled="busy || !cardEdit.big.trim()" @click="saveCard()">{{ t("common.save") }}</button>
+                <button v-if="view.cards.items[s.id]" class="btn md" :disabled="busy" @click="saveCard(true)">{{ t("voiceover.cards.remove") }}</button>
+                <button class="btn md" @click="cardEdit = null">{{ t("common.cancel") }}</button>
+                <span class="hint">{{ t("voiceover.cards.hint") }}</span>
+              </div>
             </div>
             <div v-if="reword?.id === s.id" class="reword">
               <textarea v-model="reword.instruction" class="textarea" rows="2" maxlength="1000" :placeholder="t('voiceover.reword.placeholder')" />
@@ -393,6 +430,17 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
             </button>
             <span class="hint">{{ t("voiceover.visuals.hint") }}</span>
           </div>
+          <div class="bar">
+            <span class="muted">{{ t("voiceover.cards.title") }}</span>
+            <button class="btn sm" :disabled="busy || !!view.cards.job?.running || !view.sequences.length" @click="proposeCards">
+              {{ view.cards.job?.running ? t("voiceover.cards.proposing") : t("voiceover.cards.propose") }}
+            </button>
+            <span v-if="view.cards.job?.status === 'done' && view.cards.job.kept != null" class="hint">
+              {{ t("voiceover.cards.result", { kept: view.cards.job.kept, dropped: view.cards.job.dropped ?? 0 }) }}
+            </span>
+            <span v-else class="hint">{{ t("voiceover.cards.proposeHint") }}</span>
+          </div>
+          <p v-if="view.cards.job?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.cards.job.error }) }}</p>
           <p v-if="view.visuals.job?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.visuals.job.error }) }}</p>
           <div v-for="v in view.visuals.items" :key="v.id" class="visual">
             <img :src="`${base}/visuals/${v.id}?v=${v.v}`" alt="">
@@ -611,6 +659,10 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .to-check i { color: var(--faint); font-size: 12px; }
 .tag.bare { background: var(--red-bg); color: var(--red-dark); border-color: var(--red-dark); }
 .pace { max-width: 320px; }
+.card-line { margin: 0; font-size: 13px; color: var(--muted); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.card-line b { color: var(--ink); }
+.card-line i { color: var(--faint); font-size: 12px; }
+.card-fields { display: grid; grid-template-columns: 160px 1fr 1fr; gap: 6px; }
 .visuals { display: flex; flex-direction: column; gap: 8px; }
 .visual { display: flex; gap: 12px; align-items: flex-start; padding: 8px; border: 1px solid var(--line); border-radius: 4px; }
 .visual img { width: 72px; height: 96px; object-fit: cover; border-radius: 3px; flex: none; background: var(--line-soft); }
