@@ -12,12 +12,13 @@ import { toast } from "../lib/toast";
 import { receive } from "../project/store";
 import type { Project } from "../project/types";
 
-type Source = { key: string; url: string; status: "waiting" | "ok" | "failed"; title?: string; chars?: number; error?: string | null };
-type Fact = { text: string; source: string };
+type Source = { key: string; url: string; status: "waiting" | "ok" | "failed"; title?: string; chars?: number; error?: string | null;
+  published?: string; truncated?: boolean };
+type Fact = { text: string; source: string; quote?: string };
 type Proposal = { id: string; title: string; promise: string; angle: string; facts: Fact[]; why_now: string; duration: string;
-  caution: string; sources: string[]; status: "new" | "kept" | "dismissed" | "created"; project: string | null };
+  caution: string; dropped?: number; sources: string[]; status: "new" | "kept" | "dismissed" | "created"; project: string | null };
 type Request = { id: string; created_at: number; series: { id: string; name: string }; instructions: string; text: string; text_chars: number;
-  sources: Source[]; proposals: Proposal[]; job: { status: string; running: boolean; error: string | null; activity: string | null } | null };
+  sources: Source[]; proposals: Proposal[]; dropped?: number; job: { status: string; running: boolean; error: string | null; activity: string | null } | null };
 type Series = { id: string; name: string; archived: boolean; no_shoot: boolean };
 
 const { t } = useI18n();
@@ -136,7 +137,10 @@ const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed
           <div v-for="s in r.sources" :key="s.key" class="source" :class="s.status">
             <span class="key">{{ s.key }}</span>
             <a :href="s.url" target="_blank" rel="noopener">{{ s.title || s.url }}</a>
-            <span v-if="s.status === 'ok'" class="state">{{ t("series.proposals.read", { n: s.chars }) }}</span>
+            <span v-if="s.status === 'ok'" class="state">
+              {{ t("series.proposals.read", { n: s.chars }) }}<template v-if="s.published"> · {{ t("series.proposals.published", { date: s.published }) }}</template>
+              <span v-if="s.truncated" class="cut"> · {{ t("series.proposals.truncated") }}</span>
+            </span>
             <span v-else-if="s.status === 'failed'" class="state">{{ t("series.proposals.unread") }} : {{ s.error }}</span>
             <span v-else class="state">{{ t("series.proposals.waiting") }}</span>
           </div>
@@ -148,6 +152,7 @@ const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed
         <p v-if="r.job?.running" class="muted small">{{ r.job.activity ?? t("series.proposals.queued") }}…</p>
         <p v-else-if="r.job?.status === 'error'" class="warn">{{ r.job.error }}</p>
         <p v-else-if="r.job?.status === 'done' && !r.proposals.length" class="muted small">{{ t("series.proposals.none") }}</p>
+        <p v-if="r.dropped && !r.job?.running" class="muted small">{{ t("series.proposals.droppedProposals", { n: r.dropped }, r.dropped) }}</p>
 
         <div v-for="p in shown(r)" :key="p.id" class="card" :class="p.status">
           <div class="top">
@@ -162,8 +167,12 @@ const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed
           <div class="line">
             <b>{{ t("series.proposals.facts") }}</b>
             <ul>
-              <li v-for="(f, i) in p.facts" :key="i">{{ f.text }} <span class="from" :title="sourceName(r, f.source)">{{ f.source }}</span></li>
+              <li v-for="(f, i) in p.facts" :key="i">
+                {{ f.text }} <span class="from" :title="sourceName(r, f.source)">{{ f.source }}</span>
+                <span v-if="f.quote" class="quote">« {{ f.quote }} »</span>
+              </li>
             </ul>
+            <span v-if="p.dropped" class="dropped">{{ t("series.proposals.droppedFacts", { n: p.dropped }, p.dropped) }}</span>
           </div>
           <p v-if="p.why_now" class="line"><b>{{ t("series.proposals.whyNow") }}</b> {{ p.why_now }}</p>
           <p v-if="p.caution" class="line caution"><b>{{ t("series.proposals.caution") }}</b> {{ p.caution }}</p>
@@ -212,12 +221,16 @@ const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed
 .key, .from { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border-radius: 3px; background: var(--line-soft); color: var(--muted); flex: none; }
 .state { font-size: 12px; color: var(--faint); flex: none; }
 .source.failed .state { color: var(--red-dark); white-space: normal; flex: 1 1 auto; }
+.source.ok .state { white-space: nowrap; }
 .card { border: 1px solid var(--line); border-radius: 4px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .card.dismissed { opacity: .6; }
 .promise { margin: 0; font-size: 14.5px; line-height: 1.5; }
 .line { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
 .line b { color: var(--ink); font-weight: 600; }
 .line ul { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+.quote { display: block; font-size: 12.5px; color: var(--faint); font-style: italic; }
+.dropped { display: block; margin-top: 4px; font-size: 12.5px; color: var(--faint); }
+.cut { color: var(--red-dark); }
 .caution { border-left: 2px solid var(--red); padding-left: 10px; }
 .tag { font-size: 11.5px; padding: 2px 8px; border-radius: 10px; background: var(--line-soft); color: var(--muted); }
 .tag.created { background: var(--ink); color: #fff; }

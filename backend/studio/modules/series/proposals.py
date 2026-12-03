@@ -7,13 +7,16 @@ l'assistant propose des épisodes à faire. Chaque proposition se trie : créer 
 Une demande est un fichier data/series/proposals/<id>.json :
 
     {id, created_at, series: {id, name}, instructions, text,
-     sources:   [{key, url, status: "ok" | "failed", title, chars, error}]   # key : S1, S2… ; T pour le texte collé
-     proposals: [{id, title, promise, angle, facts: [{text, source}], why_now, duration, caution,
-                  sources: [key], status: "new" | "kept" | "dismissed" | "created", project}]}
+     sources:   [{key, url, status: "ok" | "failed", title, chars, error, published, truncated}]
+                                                             # key : S1, S2… ; T pour le texte collé
+     proposals: [{id, title, promise, angle, facts: [{text, source, quote}], why_now, duration, caution,
+                  dropped, sources: [key], status: "new" | "kept" | "dismissed" | "created", project}],
+     dropped}   # dropped : les faits (par proposition) et les propositions (par demande) retirés à la vérification
 
 C'est le studio qui lit les pages, pas l'assistant : une page payante ou qui bloque est signalée d'après le
 résultat de la lecture (PRO-07), et l'assistant ne reçoit que ce qui a été lu. Il n'a aucun outil : il ne
-peut citer que les sources qu'on lui donne, et un fait attribué à une source inconnue est retiré.
+peut citer que les sources qu'on lui donne. Chaque fait vient avec l'extrait de la source dont il est tiré,
+mot pour mot : le studio cherche cet extrait dans le texte lu, et retire le fait s'il ne l'y trouve pas.
 """
 import json
 import re
@@ -57,11 +60,15 @@ SYSTEM = """You propose episodes for a video series, from source material the au
 Rules:
 - Work ONLY from the sources below. Every fact you keep names the source it comes from, by its key (S1, S2…,
   or T for the pasted text). Never add a fact from your own memory.
+- Every fact comes with its "quote": the passage of that source it rests on, copied word for word, in the
+  source's own language, one or two sentences, in one piece (no ellipsis, no rewording, no translation). The
+  studio looks the quote up in the source and drops the fact when it is not there.
 - Each proposal brings its own angle for this series and its audience: not a summary of an article.
 - One source may give several episodes; several sources may feed one episode. When sources disagree on a
   fact, say so in "caution". Also use "caution" for anything the author must check before publishing.
 - "duration": the estimated length once told, in the series' usual range.
-- "why_now": why this is worth making now; say plainly when nothing makes it urgent.
+- "why_now": why this is worth making now, given today's date and the date each source was published (when
+  known); say plainly when nothing makes it urgent or when the source is old.
 - Follow the author's instructions when there are some.
 - Write everything in {lang}."""
 
@@ -73,8 +80,9 @@ SCHEMA = {
         "properties": {
             "title": {"type": "string"}, "promise": {"type": "string"}, "angle": {"type": "string"},
             "facts": {"type": "array", "items": {
-                "type": "object", "required": ["text", "source"], "additionalProperties": False,
-                "properties": {"text": {"type": "string"}, "source": {"type": "string"}}}},
+                "type": "object", "required": ["text", "source", "quote"], "additionalProperties": False,
+                "properties": {"text": {"type": "string"}, "source": {"type": "string"},
+                               "quote": {"type": "string"}}}},
             "why_now": {"type": "string"}, "duration": {"type": "string"}, "caution": {"type": "string"},
         }}}},
 }
@@ -96,43 +104,116 @@ _OPENER = urllib.request.build_opener(_PublicOnly, urllib.request.HTTPSHandler(c
 
 
 class _Article(HTMLParser):
-    """Le texte d'une page : ses titres et ses paragraphes, sans les menus, les scripts ni les formulaires."""
-    SKIP = {"script", "style", "noscript", "nav", "footer", "header", "aside", "form", "svg", "button", "figure"}
+    """Le texte d'une page : ses titres et ses paragraphes, sans les menus, les scripts ni les formulaires.
+
+    Un bloc (paragraphe, titre, élément de liste) s'ouvre à sa balise et se ferme à la suivante : une page
+    qui ne ferme pas ses `<p>` ou ses `<li>` se lit quand même. `loose` garde le texte posé hors de tout
+    bloc (des `<div>` coupés par des `<br>`), pour les pages qui n'ont pas de paragraphes."""
+    SKIP = {"script", "style", "noscript", "nav", "footer", "aside", "form", "svg", "button", "figure"}
     KEEP = {"p", "h1", "h2", "h3", "li", "blockquote"}
+    # une de ces balises termine le texte en cours, qu'il soit dans un bloc ou non
+    BREAK = {"br", "div", "section", "article", "main", "ul", "ol", "table", "tr", "td", "body"}
+    # un bloc dont presque tout le texte est un lien est un renvoi (« À lire aussi »), pas l'article
+    LINK_SHARE = 0.7
+    MIN_BLOCK = 30
+    MIN_LOOSE = 80
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.title, self.parts = "", []
-        self._skip = self._keep = 0
+        self.title, self.parts, self.loose = "", [], []
+        self.published = ""
+        self._skip = self._article = self._link = 0
+        self._headers: list[bool] = []
         self._in_title = False
+        self._tag: str | None = None
         self._buffer: list[str] = []
+        self._linked = 0
+
+    def _flush(self) -> None:
+        text = " ".join("".join(self._buffer).split())
+        tag, linked = self._tag, self._linked
+        self._buffer, self._linked = [], 0
+        if not text or linked > self.LINK_SHARE * len(text):
+            return
+        if tag is None:
+            if len(text) >= self.MIN_LOOSE:
+                self.loose.append(text)
+        elif len(text) > self.MIN_BLOCK or tag.startswith("h"):
+            self.parts.append(text)
 
     def handle_starttag(self, tag, attrs):
-        if tag in self.SKIP:
+        values = dict(attrs)
+        if tag == "meta" and not self.published:
+            name = (values.get("property") or values.get("name") or values.get("itemprop") or "").lower()
+            if name in ("article:published_time", "datepublished", "date", "pubdate", "dc.date", "dc.date.issued"):
+                self.published = (values.get("content") or "").strip()
+        elif tag == "time" and not self.published and self._article:
+            self.published = (values.get("datetime") or "").strip()
+        if tag == "header":
+            # l'en-tête d'un article porte son titre et son chapô ; celui du site, ses menus
+            self._headers.append(not self._article)
+            self._skip += self._headers[-1]
+        elif tag in self.SKIP:
             self._skip += 1
         elif tag == "title":
             self._in_title = True
-        elif tag in self.KEEP and not self._skip:
-            self._keep += 1
+        elif self._skip:
+            return
+        elif tag in self.KEEP:
+            self._flush()
+            self._tag = tag
+        elif tag in self.BREAK:
+            self._flush()
+            self._tag = None
+        elif tag == "a":
+            self._link += 1
+        if tag == "article":
+            self._article += 1
 
     def handle_endtag(self, tag):
-        if tag in self.SKIP:
+        if tag == "header":
+            if self._headers and self._headers.pop():
+                self._skip = max(self._skip - 1, 0)
+        elif tag in self.SKIP:
             self._skip = max(self._skip - 1, 0)
         elif tag == "title":
             self._in_title = False
-        elif tag in self.KEEP and self._keep:
-            self._keep -= 1
-            if not self._keep:
-                text = " ".join("".join(self._buffer).split())
-                self._buffer = []
-                if len(text) > 30 or (text and tag.startswith("h")):
-                    self.parts.append(text)
+        elif self._skip:
+            return
+        elif tag in self.KEEP or tag in self.BREAK:
+            self._flush()
+            self._tag = None
+        elif tag == "a":
+            self._link = max(self._link - 1, 0)
+        if tag == "article":
+            self._article = max(self._article - 1, 0)
 
     def handle_data(self, data):
         if self._in_title:
             self.title += data
-        elif self._keep and not self._skip:
+        elif not self._skip:
             self._buffer.append(data)
+            if self._link:
+                self._linked += len(" ".join(data.split()))
+
+    def text(self) -> str:
+        """Les paragraphes de la page ; à défaut, le texte posé hors des paragraphes."""
+        self._flush()
+        blocks = "\n".join(self.parts)
+        return blocks if len(blocks) >= MIN_PAGE_CHARS else max(blocks, "\n".join(self.loose), key=len)
+
+
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_JSON_DATE = re.compile(r'"datePublished"\s*:\s*"([^"]+)"')
+
+
+def _published(parser: _Article, html: str) -> str:
+    """La date de parution annoncée par la page (AAAA-MM-JJ), ou "" si elle n'en donne pas."""
+    for value in (parser.published, *_JSON_DATE.findall(html)[:1]):
+        found = _DATE.search(value or "")
+        if found:
+            return found.group(0)
+    return ""
 
 
 def read_page(url: str) -> dict:
@@ -158,19 +239,23 @@ def read_page(url: str) -> dict:
         html = raw.decode(charset, errors="replace")
     except LookupError:
         html = raw.decode("utf-8", errors="replace")
+    published = ""
     if kind == "text/plain":
         title, text = "", html.strip()
     else:
         parser = _Article()
         try:
             parser.feed(html)
+            parser.close()
         except Exception:  # noqa: BLE001  une page mal formée : on garde ce qui a été lu avant
             pass
-        title, text = " ".join(parser.title.split()), "\n".join(parser.parts)
+        title, text, published = " ".join(parser.title.split()), parser.text(), _published(parser, html)
     if len(text) < MIN_PAGE_CHARS:
         return {"status": "failed", "title": title,
                 "error": "presque aucun texte lu : page payante, bloquée, ou qui ne s'affiche qu'avec JavaScript"}
-    return {"status": "ok", "title": title[:200], "text": text[:MAX_PAGE_CHARS]}
+    # `truncated` : la page est plus longue que ce qu'on en garde, la fin n'a pas été donnée à l'assistant
+    return {"status": "ok", "title": title[:200], "text": text[:MAX_PAGE_CHARS], "published": published,
+            "truncated": len(text) > MAX_PAGE_CHARS}
 
 
 # --- Les demandes ----------------------------------------------------------------------------------
@@ -286,7 +371,8 @@ def create_episode(rid: str, pid: str, auto: bool = False) -> dict:
     name = lambda key: by_key[key].get("title") or by_key[key]["url"] if key in by_key else "texte collé"  # noqa: E731
     notes = ["Proposition tirée de sources : les faits ci-dessous sont à vérifier avant de publier.", "",
              f"Angle : {proposal['angle']}", "", "Faits retenus :"]
-    notes += [f"- {f['text']} (source : {name(f['source'])})" for f in proposal["facts"]]
+    notes += [f"- {f['text']} (source : {name(f['source'])})" + (f"\n  Extrait : « {f['quote']} »" if f.get("quote") else "")
+              for f in proposal["facts"]]
     if proposal["caution"]:
         notes += ["", f"À vérifier : {proposal['caution']}"]
     if "T" in proposal["sources"] and request["text"]:
@@ -305,6 +391,23 @@ def create_episode(rid: str, pid: str, auto: bool = False) -> dict:
 
 
 # --- Côté worker -----------------------------------------------------------------------------------
+
+# l'extrait d'un fait : assez long pour ne pas se retrouver par hasard dans la source
+MIN_QUOTE = 20
+_SAME = str.maketrans({"’": "'", "‘": "'", "ʼ": "'", "“": '"', "”": '"', "«": '"', "»": '"', "–": "-", "—": "-",
+                       "\u00a0": " ", "\u202f": " ", "\u2009": " "})
+
+
+def _flat(text: str) -> str:
+    """Un texte ramené à ses mots : sans les différences d'espaces, de guillemets, de tirets ni de casse."""
+    return " ".join(text.translate(_SAME).replace('"', " ").casefold().split())
+
+
+def quoted(quote: str, source: str) -> bool:
+    """L'extrait figure-t-il, mot pour mot, dans le texte de la source ?"""
+    wanted = _flat(quote)
+    return len(wanted) >= MIN_QUOTE and wanted in _flat(source)
+
 
 def _step(ctx: TaskContext, activity: str, progress: float) -> None:
     ctx.state["activity"] = activity
@@ -329,18 +432,20 @@ def _run(ctx: TaskContext) -> None:
         _step(ctx, f"lit {source['url'][:70]}", 0.05 + 0.4 * i / max(len(request["sources"]), 1))
         page = read_page(source["url"])
         source.update(status=page["status"], title=page.get("title", ""), error=page.get("error"),
-                      chars=len(page.get("text", "")), text=page.get("text", ""))
+                      chars=len(page.get("text", "")), text=page.get("text", ""),
+                      published=page.get("published", ""), truncated=bool(page.get("truncated")))
         _write(request, existing=True)
     readable = [s for s in request["sources"] if s["status"] == "ok"]
     if not readable and not request["text"]:
         raise RuntimeError("aucune page n'a pu être lue : colle le texte de l'article dans la demande")
 
-    material = [f"=== Source {s['key']} : {s['title'] or s['url']} ({s['url']}) ===\n{s['text']}" for s in readable]
+    material = [f"=== Source {s['key']} : {s['title'] or s['url']} ({s['url']})"
+                + (f", published {s['published']}" if s.get("published") else "") + f" ===\n{s['text']}" for s in readable]
     if request["text"]:
         material.append(f"=== Source T : text pasted by the author ===\n{request['text']}")
     prompt = ("\n\n".join(material)
               + (f"\n\n=== The author's instructions ===\n{request['instructions']}" if request["instructions"] else "")
-              + "\n\nPropose the episodes worth making from this material.")
+              + f"\n\nToday is {time.strftime('%Y-%m-%d')}. Propose the episodes worth making from this material.")
     system = SYSTEM.format(charter=projects.series_brief({"name": series["name"], "charter": series["charter"]}),
                            lang=settings.language_name())
     _step(ctx, "cherche des idées d'épisodes", 0.5)
@@ -356,20 +461,24 @@ def _run(ctx: TaskContext) -> None:
     if not isinstance(output, dict):
         raise RuntimeError(f"{agent.name()} n'a pas renvoyé de propositions exploitables")
 
-    known = {s["key"] for s in readable} | ({"T"} if request["text"] else set())
-    proposals = []
+    texts = {s["key"]: s["text"] for s in readable} | ({"T": request["text"]} if request["text"] else {})
+    proposals, rejected = [], 0
     for raw in output.get("proposals") or []:
-        # un fait dont la source n'existe pas n'est pas gardé : l'assistant ne cite que ce qu'il a reçu
-        facts = [{"text": f["text"].strip(), "source": f["source"].strip().upper()} for f in raw["facts"]
-                 if f["text"].strip() and f["source"].strip().upper() in known]
+        # un fait n'est gardé que si son extrait se retrouve dans la source qu'il cite : l'assistant ne peut
+        # ni citer une source qu'il n'a pas reçue, ni lui faire dire ce qu'elle ne dit pas
+        stated = [{"text": f["text"].strip(), "source": f["source"].strip().upper(), "quote": " ".join(f["quote"].split())}
+                  for f in raw["facts"] if f["text"].strip()]
+        facts = [f for f in stated if quoted(f["quote"], texts.get(f["source"], ""))]
         if not raw["title"].strip() or not facts:
+            rejected += 1
             continue
         used = list(dict.fromkeys(f["source"] for f in facts))
         proposals.append({"id": uuid.uuid4().hex[:8], "title": raw["title"].strip()[:200], "promise": raw["promise"].strip(),
                           "angle": raw["angle"].strip(), "facts": facts, "why_now": raw["why_now"].strip(),
                           "duration": raw["duration"].strip()[:100], "caution": raw["caution"].strip(),
-                          "sources": used, "status": "new", "project": None})
+                          "dropped": len(stated) - len(facts), "sources": used, "status": "new", "project": None})
     request = _read(request["id"])
     request["proposals"] = proposals
+    request["dropped"] = rejected
     _write(request, existing=True)
     ctx.state["activity"] = None
