@@ -44,6 +44,8 @@ VOICE_KIND = "project_voiceover_voice"
 RENDER_KIND = "project_voiceover_render"
 # le silence entre deux séquences, un peu plus long que celui qui sépare deux paragraphes (speech.BREAK)
 SEQUENCE_PAUSE = 0.55
+# le tempo d'un épisode : toutes les pauses (entre phrases, paragraphes, séquences) multipliées par tant
+PACES = {"tight": 0.6, "normal": 1.0, "calm": 1.5}
 MUSIC_TYPES = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac")
 MAX_MUSIC_BYTES = 80 * 1024 * 1024
 BACKGROUND_TYPES = (*short.IMAGE_TYPES, *short.VIDEO_TYPES)
@@ -61,6 +63,7 @@ def _read(pid: str) -> dict:
     except (OSError, ValueError):
         data = {}
     return {"voice": data.get("voice"), "title": data.get("title"), "kicker": data.get("kicker"),
+            "pace": data.get("pace") if data.get("pace") in PACES else "normal",
             "numbers": data.get("numbers", True), "music_on": data.get("music_on", True),
             "music_lib": data.get("music_lib"), "music_gain": float(data.get("music_gain") or 0), "sequences": data.get("sequences") or {},
             "render": data.get("render"), "publish": data.get("publish") or {}}
@@ -111,11 +114,20 @@ def _voice(data: dict) -> str | None:
     return data["voice"] if data["voice"] in known else voices.default()
 
 
-def _print(text: str, voice_id: str | None) -> str:
-    """L'empreinte de ce qui a été dit : le texte tel que la voix le reçoit, la voix, le modèle, le rythme."""
+def _said(text: str, voice_id: str | None) -> str:
+    """L'empreinte des morceaux dits : le texte tel que la voix le reçoit, la voix, le modèle."""
     said = pronunciation.speak(text)["text"]
     model = speech.MODELS.get(settings.language(), "")
-    return hashlib.sha1(f"{said}|{voice_id}|{model}|r{speech.RHYTHM}".encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha1(f"{said}|{voice_id}|{model}".encode("utf-8")).hexdigest()[:16]
+
+
+def _print(text: str, voice_id: str | None, pace: str = "normal") -> str:
+    """L'empreinte de ce qui a été dit : les morceaux, et le rythme auquel ils sont assemblés. Le tempo ordinaire
+    garde l'empreinte d'avant les tempos."""
+    said = pronunciation.speak(text)["text"]
+    model = speech.MODELS.get(settings.language(), "")
+    tempo = "" if pace == "normal" else f"|{pace}"
+    return hashlib.sha1(f"{said}|{voice_id}|{model}|r{speech.RHYTHM}{tempo}".encode("utf-8")).hexdigest()[:16]
 
 
 def _audio(pid: str, sid: str) -> Path:
@@ -359,7 +371,7 @@ def _kicker(data: dict, project: dict) -> str:
 def _render_print(pid: str, data: dict, project: dict, items: list[dict], voice_id: str | None) -> str:
     """L'empreinte de ce que le short montre : les séquences dites, le titre, la musique, le texte affiché."""
     stamp = lambda path: f"{path.name}:{path.stat().st_mtime_ns}" if path else ""  # noqa: E731
-    parts = [*(_print(s["text"], voice_id) for s in items), _title(data, project), _kicker(data, project),
+    parts = [*(_print(s["text"], voice_id, data["pace"]) for s in items), _title(data, project), _kicker(data, project),
              str(data["numbers"]), stamp(music(pid)) if data["music_on"] else "sans musique", stamp(background(pid)),
              str(short.MUSIC_LEVEL + data["music_gain"]), short.PAD if data["music_on"] and not music(pid) else ""]
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
@@ -377,7 +389,7 @@ def view(pid: str, project: dict) -> dict:
     for s in items:
         done = data["sequences"].get(s["id"])
         ready = bool(done) and _audio(pid, s["id"]).is_file()
-        fresh = ready and done["print"] == _print(s["text"], voice_id)
+        fresh = ready and done["print"] == _print(s["text"], voice_id, data["pace"])
         rows.append({**s, "words": len(s["text"].split()), "status": "ready" if fresh else "stale" if ready else "todo",
                      "seconds": done["seconds"] if ready else None, "warnings": done.get("warnings", []) if fresh else [],
                      "at": done.get("at") if ready else None,
@@ -392,6 +404,7 @@ def view(pid: str, project: dict) -> dict:
         "unwritten": [s["title"] for s in outline if " ".join(s["title"].split()).casefold() not in written],
         "target": sum(int(s.get("seconds") or 0) for s in outline),
         "settings": {"voice": voice_id, "title": _title(data, project), "kicker": _kicker(data, project),
+                     "pace": data["pace"],
                      "numbers": data["numbers"], "music": _music_name(pid), "music_on": data["music_on"],
                      "music_lib": data["music_lib"] if _library_music(data["music_lib"]) else None,
                      "music_gain": data["music_gain"], "music_credit": (_music_credit(pid) or {}).get("line"),
@@ -403,7 +416,8 @@ def view(pid: str, project: dict) -> dict:
                           for x in library.library() if x["category"] == "musique" and x["kind"] == "Audio"],
         "speech": speech.status(),
         "sequences": rows,
-        "seconds": round(sum(r["seconds"] or 0 for r in rows) + SEQUENCE_PAUSE * max(len(rows) - 1, 0), 1),
+        "seconds": round(sum(r["seconds"] or 0 for r in rows)
+                         + SEQUENCE_PAUSE * PACES[data["pace"]] * max(len(rows) - 1, 0), 1),
         "voice_job": _job_view(_job(pid, VOICE_KIND)),
         "render_job": _job_view(_job(pid, RENDER_KIND)),
         "render": {**rendered, "stale": rendered["print"] != _render_print(pid, data, project, items, voice_id)}
@@ -421,6 +435,10 @@ def set_settings(pid: str, values: dict) -> None:
             data[key] = " ".join(str(values[key] or "").split())[:120]
     if "numbers" in values:
         data["numbers"] = bool(values["numbers"])
+    if "pace" in values:
+        if values["pace"] not in PACES:
+            raise ValueError("rythme inconnu")
+        data["pace"] = values["pace"]
     if "music_on" in values:
         data["music_on"] = bool(values["music_on"])
     if "music_gain" in values:
@@ -463,7 +481,7 @@ def start_voice(pid: str, ids: list[str] | None) -> None:
     if ids is None:
         ids = [s["id"] for s in items
                if not (data["sequences"].get(s["id"]) and _audio(pid, s["id"]).is_file()
-                       and data["sequences"][s["id"]]["print"] == _print(s["text"], voice_id))]
+                       and data["sequences"][s["id"]]["print"] == _print(s["text"], voice_id, data["pace"]))]
     ids = [i for i in ids if i in known]
     if not ids:
         raise NothingToSay("aucune séquence à dire : le script n'a pas de texte, ou tout est déjà à jour")
@@ -494,11 +512,13 @@ def cancel(pid: str) -> None:
 def _say(pid: str, sequence: dict, voice_id: str, redo: set[int] | None = None, on_piece=None, check_cancel=None) -> dict:
     """Dit une séquence (ou seulement les morceaux `redo`) et note son état."""
     sid = sequence["id"]
+    pace = _read(pid)["pace"]
     result = speech.synthesize(sequence["text"], voice_id, _audio(pid, sid), pieces_dir=_dir(pid) / "seq" / sid,
-                               redo=redo, on_piece=on_piece, check_cancel=check_cancel)
+                               redo=redo, on_piece=on_piece, check_cancel=check_cancel, pace=PACES[pace])
     data = _read(pid)
     data["sequences"][sid] = {
-        "print": _print(sequence["text"], voice_id), "seconds": result["seconds"], "at": time.time(),
+        "print": _print(sequence["text"], voice_id, pace), "said": _said(sequence["text"], voice_id),
+        "seconds": result["seconds"], "at": time.time(),
         "pieces": [{"start": p["start"], "seconds": p["seconds"]} for p in result["pieces"]],
         "warnings": [f"{p['warning']} : « {p['text']} »" for p in result["pieces"] if p["warning"]]}
     _write(pid, data)
@@ -518,9 +538,17 @@ def run_voice(ctx: TaskContext) -> None:
             ctx.progress = (index + done / total) / len(todo)
             ctx.save(force=True)
 
-        # un texte changé donne d'autres morceaux : on ne garde pas ceux de l'ancien
-        shutil.rmtree(_dir(pid) / "seq" / sequence["id"], ignore_errors=True)
-        _say(pid, sequence, voice_id, on_piece=on_piece, check_cancel=ctx.check_cancel)
+        # seul le rythme a changé (le tempo de l'épisode) : les morceaux déjà dits sont repris, on ne refait
+        # que l'assemblage. Un texte changé donne d'autres morceaux : on ne garde pas ceux de l'ancien
+        done = _read(pid)["sequences"].get(sequence["id"]) or {}
+        folder = _dir(pid) / "seq" / sequence["id"]
+        # (une séquence dite avant les tempos n'a pas `said` : son empreinte, à l'un des tempos, le dit aussi)
+        unchanged = (done.get("said") == _said(sequence["text"], voice_id)
+                     or done.get("print") in {_print(sequence["text"], voice_id, p) for p in PACES})
+        same = unchanged and len(list(folder.glob("*.wav"))) == len(speech.pieces(sequence["text"]))
+        if not same:
+            shutil.rmtree(folder, ignore_errors=True)
+        _say(pid, sequence, voice_id, redo=set() if same else None, on_piece=on_piece, check_cancel=ctx.check_cancel)
     ctx.state["current"] = ctx.state["activity"] = None
 
 
@@ -537,8 +565,9 @@ def _assemble(pid: str, items: list[dict]) -> list[dict]:
         for index, piece in enumerate(data["sequences"][s["id"]]["pieces"]):
             pieces.append({"sequence": s["id"], "piece": index, "start": start + piece["start"],
                            "end": start + piece["start"] + piece["seconds"]})
-        chunks += [samples, np.zeros(int(SEQUENCE_PAUSE * rate), dtype=samples.dtype)]
-        start += len(samples) / rate + SEQUENCE_PAUSE
+        pause = SEQUENCE_PAUSE * PACES[data["pace"]]
+        chunks += [samples, np.zeros(int(pause * rate), dtype=samples.dtype)]
+        start += len(samples) / rate + pause
     scipy.io.wavfile.write(_dir(pid) / "voix.wav", rate, np.concatenate(chunks[:-1]))
     return pieces
 

@@ -88,13 +88,14 @@ def pieces(text: str) -> list[str]:
     return [piece for line in _lines(text) for piece in line]
 
 
-def rhythm(text: str) -> list[float]:
-    """Le silence à poser après chaque morceau de `pieces(text)` (le dernier n'en a pas besoin)."""
+def rhythm(text: str, pace: float = 1.0) -> list[float]:
+    """Le silence à poser après chaque morceau de `pieces(text)` (le dernier n'en a pas besoin). `pace` allonge
+    ou resserre toutes les pauses : le tempo choisi pour l'épisode."""
     out: list[float] = []
     for line in _lines(text):
         for index, piece in enumerate(line):
             pause = FLOW if index < len(line) - 1 else BREAK
-            out.append(pause + (SUSPENSE if piece.rstrip(" »\"”)").endswith(("?", "…", "...")) else 0))
+            out.append(pace * (pause + (SUSPENSE if piece.rstrip(" »\"”)").endswith(("?", "…", "...")) else 0)))
     return out
 
 
@@ -165,7 +166,7 @@ def _pace(text: str, seconds: float) -> float | None:
 
 def synthesize(text: str, voice_id: str, out: Path, entries: list[dict] | None = None,
                on_piece=None, check_cancel=None, pieces_dir: Path | None = None, redo: set[int] | None = None,
-               language: str | None = None) -> dict:
+               language: str | None = None, pace: float = 1.0) -> dict:
     """Dit `text` avec la voix `voice_id` dans `out` (WAV mono 16 bits). `entries` : un lexique à la place
     de celui du studio ; `language` : une autre langue que celle de la chaîne. Rend {"seconds", "voice", "model", "applied", "pieces": [{"text", "spoken",
     "start", "seconds", "warning"}]}.
@@ -183,7 +184,7 @@ def synthesize(text: str, voice_id: str, out: Path, entries: list[dict] | None =
         tts, state = engine["tts"], _voice(engine, voice_id)
         rate = tts.sample_rate
         chunks, report, applied, start = [], [], [], 0.0
-        pauses = rhythm(text)
+        pauses = rhythm(text, pace)
         for index, part in enumerate(parts):
             if check_cancel:
                 check_cancel()

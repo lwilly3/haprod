@@ -26,7 +26,7 @@ interface Publish {
 interface Proposal { source: "library" | "free"; rel?: string; id?: string; title: string; creator?: string; license?: string; preview?: string; duration: number | null; why: string }
 interface View {
   publish: Publish;
-  settings: { voice: string | null; title: string; kicker: string; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null };
+  settings: { voice: string | null; title: string; kicker: string; pace: "tight" | "normal" | "calm"; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null };
   speech: { installed: boolean; model: string | null; voices: { id: string; nom: string; prepared: boolean }[] };
   chain: { status: string; running: boolean; error: string | null; progress: number; stage: string | null; activity: string | null;
     to_check: string[]; wrote: boolean; stopped_after_script: boolean } | null;
@@ -342,6 +342,13 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
             <input id="vo-title" v-model="title" class="input" maxlength="120" :disabled="busy" :placeholder="t('voiceover.noSlide')" @change="save({ title })">
           </label>
         </div>
+        <label class="fld">
+          <span>{{ t("voiceover.pace.label") }}</span>
+          <select class="input pace" :value="view.settings.pace" :disabled="busy" @change="save({ pace: ($event.target as HTMLSelectElement).value })">
+            <option v-for="k in ['tight', 'normal', 'calm']" :key="k" :value="k">{{ t(`voiceover.pace.${k}`) }}</option>
+          </select>
+          <span class="hint">{{ t("voiceover.pace.hint") }}</span>
+        </label>
         <label class="check">
           <input type="checkbox" :checked="view.settings.numbers" :disabled="busy" @change="save({ numbers: ($event.target as HTMLInputElement).checked })">
           <span>{{ t("voiceover.numbers") }}</span>
@@ -557,6 +564,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .to-check .check.done span { color: var(--faint); text-decoration: line-through; }
 .to-check i { color: var(--faint); font-size: 12px; }
 .tag.bare { background: var(--red-bg); color: var(--red-dark); border-color: var(--red-dark); }
+.pace { max-width: 320px; }
 .reword { display: flex; flex-direction: column; gap: 8px; }
 .reword .textarea { font-size: 13.5px; min-height: 48px; }
 .support { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; line-height: 1.45; border-left: 2px solid var(--line); padding-left: 10px; }

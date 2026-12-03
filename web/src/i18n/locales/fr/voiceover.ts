@@ -105,6 +105,13 @@ export default {
     dropped: "{n} extrait donné par l’assistant ne se retrouve pas dans les sources. | {n} extraits donnés par l’assistant ne se retrouvent pas dans les sources.",
     edited: "Le texte a été modifié depuis ce contrôle : ces extraits appuyaient la version d’avant.",
   },
+  pace: {
+    label: "Rythme de la voix",
+    tight: "Serré : presque sans pause",
+    normal: "Normal (par défaut)",
+    calm: "Posé : des pauses plus longues",
+    hint: "Règle toutes les pauses d’un coup. L’assistant place les respirations par les paragraphes du script ; tu peux les déplacer en coupant ou en réunissant des paragraphes. Changer le rythme ne refait pas la voix, seulement l’assemblage.",
+  },
   reword: {
     open: "Réécrire…",
     placeholder: "Ce qu’il faut changer : « plus court », « reviens sur la question du début », « ton plus sobre »…",

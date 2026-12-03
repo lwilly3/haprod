@@ -105,6 +105,13 @@ export default {
     dropped: "{n} quote given by the assistant is not found in the sources. | {n} quotes given by the assistant are not found in the sources.",
     edited: "The text has been changed since this check: these quotes backed the previous version.",
   },
+  pace: {
+    label: "Rhythm of the voice",
+    tight: "Tight: almost no pause",
+    normal: "Normal (default)",
+    calm: "Calm: longer pauses",
+    hint: "Sets all pauses at once. The assistant places the breaths with the paragraphs of the script; you can move them by splitting or joining paragraphs. Changing the rhythm does not speak the voice again, it only reassembles it.",
+  },
   reword: {
     open: "Rewrite…",
     placeholder: "What to change: “shorter”, “come back to the opening question”, “a more sober tone”…",
