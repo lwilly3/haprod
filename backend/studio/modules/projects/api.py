@@ -1800,6 +1800,20 @@ def start_voiceover_chain(pid: str, req: ChainRequest):
     return _voiceover(pid)
 
 
+class SequenceRewrite(BaseModel):
+    instruction: str
+
+
+@router.post("/{pid}/voiceover/sequences/{sid}/rewrite")
+def rewrite_voiceover_sequence(pid: str, sid: str, req: SequenceRewrite):
+    """Une séquence réécrite seule par l'assistant, d'après une consigne ; le reste du script ne bouge pas."""
+    from . import voiceover_chain
+
+    _check(pid)
+    _voiceover_do(lambda: voiceover_chain.start_rewrite(pid, sid, req.instruction))
+    return _voiceover(pid)
+
+
 @router.post("/{pid}/voiceover/chain/cancel")
 def cancel_voiceover_chain(pid: str):
     from . import voiceover_chain

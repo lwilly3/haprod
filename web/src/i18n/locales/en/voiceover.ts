@@ -105,6 +105,12 @@ export default {
     dropped: "{n} quote given by the assistant is not found in the sources. | {n} quotes given by the assistant are not found in the sources.",
     edited: "The text has been changed since this check: these quotes backed the previous version.",
   },
+  reword: {
+    open: "Rewrite…",
+    placeholder: "What to change: “shorter”, “come back to the opening question”, “a more sober tone”…",
+    go: "Rewrite this sequence",
+    hint: "The assistant only touches this sequence. It will have to be spoken again.",
+  },
   chain: {
     runAll: "Do it all: script, voice and short",
     run: "Speak the voice and make the short",
@@ -114,6 +120,6 @@ export default {
     stopped: "The script is written. Review it, then run the voice and the short.",
     toCheck: "To check before publishing (tick what is done):",
     from: { proposal: "from the proposal", script: "from the assistant, when writing the script", support: "quotes looked up in the sources" },
-    stage: { script: "1/3 Script", voice: "2/3 Voice", render: "3/3 Short", done: "Done" },
+    stage: { script: "1/3 Script", voice: "2/3 Voice", render: "3/3 Short", done: "Done", sequence: "Rewriting a sequence" },
   },
 };

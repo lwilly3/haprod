@@ -9,6 +9,10 @@ cette tâche les lance et les attend, depuis sa propre file, pour ne bloquer ni 
 La chaîne s'arrête au short : rien n'est publié sans l'auteur. Elle peut aussi s'arrêter après le script, pour
 qu'il soit relu avant d'être dit : c'est ce qu'elle fait quand l'épisode vient d'une proposition (proposals.py).
 
+Une séquence se réécrit aussi seule, d'après une consigne de l'auteur (« plus court », « reviens sur la question
+du début ») : l'assistant reçoit tout le script pour rester cohérent, et ne rend que cette séquence. Les autres
+ne bougent pas, ni ce que l'auteur y a corrigé à la main.
+
 Un épisode tiré de sources garde le texte lu de ses articles (grounding.py) : le script s'écrit dessus, et ce
 que l'assistant demande de vérifier est enregistré dans le projet. Pour chaque séquence, l'assistant rend
 aussi les extraits des sources sur lesquels elle s'appuie : le studio les cherche dans le texte lu, et une
@@ -179,7 +183,13 @@ def _support(pid: str, written: list[dict]) -> None:
         # deux séquences du même titre : dans l'ordre où elles ont été écrites
         waiting = given.get(title(sequence["title"]))
         items.append({**sequence, "quotes": waiting.pop(0) if waiting else []})
-    bare = grounding.set_support(pid, items)
+    grounding.set_support(pid, items)
+    _flag_bare(pid)
+
+
+def _flag_bare(pid: str) -> None:
+    """Les séquences sans appui deviennent des points à vérifier ; celles qui en ont retrouvé un le quittent."""
+    bare = grounding.bare(pid, voiceover.sequences(pid))
     grounding.set_checks(pid, "support", [
         f"Séquence « {s['title'] or 'sans titre'} » sans appui : "
         + ("les extraits donnés par l'assistant ne se retrouvent pas dans les sources." if s["given"]
@@ -201,6 +211,104 @@ def write_script(ctx: TaskContext, pid: str, project: dict) -> list[str]:
     script.attach_outline(pid, _outline(project))
     _support(pid, output["sequences"])
     return [str(x).strip() for x in output.get("to_check") or [] if str(x).strip()]
+
+
+# --- Une séquence réécrite ---------------------------------------------------------------------------
+
+MAX_INSTRUCTION = 1000
+
+ONE = """
+
+Here you rewrite ONE sequence of a script that already exists, following the author's instruction. The other
+sequences stay as they are: keep yours consistent with them, do not repeat what they say, and link naturally
+with the one before and the one after. Change only what the instruction asks for; keep the rest of the
+sequence's meaning. Return that sequence only: its "text", its "quotes", and "to_check"."""
+
+ONE_SCHEMA = {
+    "type": "object", "required": ["text", "quotes", "to_check"], "additionalProperties": False,
+    "properties": {"text": {"type": "string"},
+                   "quotes": SCHEMA["properties"]["sequences"]["items"]["properties"]["quotes"],
+                   "to_check": {"type": "array", "items": {"type": "string"}}},
+}
+
+
+def start_rewrite(pid: str, sid: str, instruction: str) -> None:
+    """« Réécrire cette séquence » : l'assistant la reprend seule, d'après une consigne."""
+    instruction = " ".join(str(instruction or "").split())
+    if not instruction:
+        raise ValueError("dis ce qu'il faut changer dans cette séquence")
+    if len(instruction) > MAX_INSTRUCTION:
+        raise ValueError(f"consigne trop longue ({MAX_INSTRUCTION} caractères au plus)")
+    if not any(s["id"] == sid for s in voiceover.sequences(pid)):
+        raise ValueError("séquence inconnue")
+    job = _job(pid)
+    if job and not job.finished:
+        raise ValueError("l'enchaînement est déjà en cours")
+    if voiceover._busy(pid):
+        raise ValueError("une génération est déjà en cours pour ce projet")
+    jobs.create(service.MODULE, KIND, {"project": pid, "sequence": sid, "instruction": instruction}, {})
+
+
+def _replace(pid: str, sid: str, text: str) -> None:
+    """Le texte d'une séquence, à la place de l'ancien ; son titre garde son bloc, les autres séquences aussi."""
+    paragraphs = [{"id": None, "md": " ".join(part.split())} for part in text.splitlines() if part.strip()]
+    if not paragraphs:
+        raise RuntimeError(f"{agent.name()} n'a rendu aucun texte à dire")
+    blocks = script.load(pid)["blocks"]
+    heading = lambda b: re.match(r"^#+\s", b["md"])  # noqa: E731
+    if sid == voiceover.INTRO:
+        # un script sans titres : une seule séquence, tout son texte
+        start, end = -1, len(blocks)
+    else:
+        start = next((i for i, b in enumerate(blocks) if b["id"] == sid), None)
+        if start is None:
+            raise RuntimeError("la séquence n'est plus dans le script")
+        end = next((i for i in range(start + 1, len(blocks)) if heading(blocks[i])), len(blocks))
+    script.save(pid, blocks[:start + 1] + paragraphs + blocks[end:])
+
+
+def rewrite_sequence(ctx: TaskContext, pid: str, project: dict, sid: str, instruction: str) -> None:
+    items = voiceover.sequences(pid)
+    target = next((s for s in items if s["id"] == sid), None)
+    if not target:
+        raise RuntimeError("la séquence n'est plus dans le script")
+    section = next((s for s in _outline(project)
+                    if " ".join(str(s.get("title") or "").split()).casefold() == target["title"].casefold()), {})
+    words = round((section.get("seconds") or 0) * WORDS_PER_SECOND)
+    brief = service.read_doc(pid, service.BRIEF_FILE)
+    material = grounding.material(pid)
+    whole = "\n\n".join(f"## {s['title'] or '(untitled)'}\n{s['text']}" for s in items)
+    prompt = (f"=== Brief of the episode ===\n{brief}"
+              + (f"\n\n=== Source material ===\n{material}" if material else "")
+              + f"\n\n=== The script as it stands ===\n{whole}"
+              + f"\n\n=== The sequence to rewrite ===\n\"{target['title'] or '(untitled)'}\""
+              + (f": {section['hint']}" if section.get("hint") else "")
+              + (f" About {words} words ({section['seconds']} s)." if words
+                 else f" Keep about the same length ({len(target['text'].split())} words) unless the instruction says otherwise.")
+              + (f" Done when: {section['done']}." if section.get("done") else "")
+              + f"\n\n=== The author's instruction ===\n{instruction}")
+    output = None
+    system = SYSTEM.format(wps=WORDS_PER_SECOND, lang=settings.language_name()) + ONE
+    for event in agent.stream(prompt, service.project_dir(pid) / service.SCRIPT_DIR, system, None,
+                              settings.claude_model("heavy"), ctx.check_cancel, tools="", json_schema=ONE_SCHEMA):
+        if event.get("type") == "result":
+            if event.get("is_error"):
+                raise RuntimeError(event.get("result") or f"{agent.name()} a renvoyé une erreur")
+            output = event.get("structured_output")
+    if not isinstance(output, dict):
+        raise RuntimeError(f"{agent.name()} n'a pas rendu de séquence exploitable")
+    _replace(pid, sid, str(output.get("text") or ""))
+    script.attach_outline(pid, _outline(project))
+    if material:
+        fresh = next((s for s in voiceover.sequences(pid) if s["id"] == sid), None)
+        if fresh:
+            grounding.set_support(pid, [{**fresh, "quotes": output.get("quotes") or []}], only=True)
+        _flag_bare(pid)
+    # ce que l'assistant demande de vérifier s'ajoute aux points déjà là : le reste du script n'a pas changé
+    asked = [str(x).strip() for x in output.get("to_check") or [] if str(x).strip()]
+    before = [c["text"] for c in grounding.checks(pid) if c["origin"] == "script"]
+    grounding.set_checks(pid, "script", before + asked)
+    ctx.state["to_check"] = asked
 
 
 # --- La chaîne -------------------------------------------------------------------------------------
@@ -238,6 +346,13 @@ def _wait(ctx: TaskContext, pid: str, kind: str, low: float, high: float) -> Non
 def run(ctx: TaskContext) -> None:
     pid = ctx.payload["project"]
     project = service.load(pid)
+    if ctx.payload.get("sequence"):
+        # une seule séquence à réécrire d'après une consigne : ni voix ni short
+        ctx.set_status("thinking")
+        _stage(ctx, "sequence", "réécrit la séquence", 0.1)
+        rewrite_sequence(ctx, pid, project, ctx.payload["sequence"], ctx.payload["instruction"])
+        ctx.state.update(activity=None, wrote=True)
+        return
     try:
         if ctx.payload.get("rewrite") or not voiceover.sequences(pid):
             ctx.set_status("thinking")

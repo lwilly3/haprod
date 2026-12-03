@@ -100,6 +100,15 @@ const stopAfterScript = ref(false);
 const chain = (rewrite = false) => { stop(); return act(() => post<View>(`${base.value}/chain`, { rewrite, stop_after_script: rewrite || stopAfterScript.value })); };
 const cancelChain = () => act(() => post<View>(`${base.value}/chain/cancel`));
 const chaining = computed(() => !!view.value?.chain?.running);
+/** Une séquence réécrite seule, d'après une consigne : le panneau ouvert sous elle. */
+const reword = ref<{ id: string; instruction: string } | null>(null);
+async function rewriteSequence() {
+  const r = reword.value;
+  if (!r || !r.instruction.trim()) return;
+  stop();
+  await act(() => post<View>(`${base.value}/sequences/${r.id}/rewrite`, { instruction: r.instruction }));
+  if (view.value?.chain?.running) reword.value = null;
+}
 const setCheck = (id: string, done: boolean) => act(() => putJson<View>(`${base.value}/checks/${id}`, { done }));
 const unchecked = computed(() => view.value?.checks.filter((c) => !c.done).length ?? 0);
 const savePublish = (values: Record<string, unknown>) => act(() => putJson<View>(`${base.value}/publish`, values));
@@ -280,6 +289,17 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
               <button class="btn sm" :disabled="busy || !canSpeak" @click="speak([s.id])">
                 {{ s.status === "todo" ? t("voiceover.speak") : t("voiceover.speakAgain") }}
               </button>
+              <button class="btn sm" :disabled="busy || chaining" @click="reword = reword?.id === s.id ? null : { id: s.id, instruction: '' }">
+                {{ t("voiceover.reword.open") }}
+              </button>
+            </div>
+            <div v-if="reword?.id === s.id" class="reword">
+              <textarea v-model="reword.instruction" class="textarea" rows="2" maxlength="1000" :placeholder="t('voiceover.reword.placeholder')" />
+              <div class="bar">
+                <button class="btn md red" :disabled="busy || chaining || !reword.instruction.trim()" @click="rewriteSequence">{{ t("voiceover.reword.go") }}</button>
+                <button class="btn md" @click="reword = null">{{ t("common.cancel") }}</button>
+                <span class="hint">{{ t("voiceover.reword.hint") }}</span>
+              </div>
             </div>
             <p v-if="s.intent" class="seq-intent">{{ s.intent }}</p>
             <p class="seq-text">{{ s.text }}</p>
@@ -528,6 +548,8 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .to-check .check.done span { color: var(--faint); text-decoration: line-through; }
 .to-check i { color: var(--faint); font-size: 12px; }
 .tag.bare { background: var(--red-bg); color: var(--red-dark); border-color: var(--red-dark); }
+.reword { display: flex; flex-direction: column; gap: 8px; }
+.reword .textarea { font-size: 13.5px; min-height: 48px; }
 .support { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; line-height: 1.45; border-left: 2px solid var(--line); padding-left: 10px; }
 .support b { font-weight: 600; color: var(--muted); }
 .support .quote { margin: 0; color: var(--muted); }

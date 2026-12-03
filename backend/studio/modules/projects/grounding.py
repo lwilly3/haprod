@@ -61,12 +61,14 @@ def set_sources(pid: str, sources: list[dict], facts: list[dict]) -> None:
 
 
 def set_checks(pid: str, origin: str, texts: list[str]) -> None:
-    """Les points à vérifier venus de `origin` : ils remplacent les précédents de la même origine."""
+    """Les points à vérifier venus de `origin` : ils remplacent les précédents de la même origine. Un point
+    qui y était déjà, mot pour mot, reste comme il était : coché s'il l'était."""
     data = load(pid)
     kept = [c for c in data["checks"] if c["origin"] != origin]
+    before = {c["text"]: c for c in data["checks"] if c["origin"] == origin}
     known = {c["text"] for c in kept}
     fresh = list(dict.fromkeys(" ".join(t.split()) for t in texts))
-    data["checks"] = kept + [{"id": uuid.uuid4().hex[:8], "text": t, "origin": origin, "done": False}
+    data["checks"] = kept + [before.get(t) or {"id": uuid.uuid4().hex[:8], "text": t, "origin": origin, "done": False}
                              for t in fresh if t and t not in known]
     _write(pid, data)
 
@@ -132,14 +134,15 @@ def text_print(text: str) -> str:
     return hashlib.sha1(" ".join(text.split()).encode("utf-8")).hexdigest()[:16]
 
 
-def set_support(pid: str, sequences: list[dict]) -> list[dict]:
+def set_support(pid: str, sequences: list[dict], only: bool = False) -> None:
     """Contrôle et garde les appuis des séquences qu'on vient d'écrire : [{id, title, text, quotes: [{source,
-    quote}]}]. Un extrait n'est gardé que s'il se retrouve dans la source qu'il cite. Rend les séquences sans
-    appui : [{id, title, given}], `given` étant le nombre d'extraits rendus par l'assistant. Une séquence pour
-    laquelle il n'en rend aucun, et dont le texte ne porte pas de nombre, est sans fait : elle n'est pas signalée."""
+    quote}]}]. Un extrait n'est gardé que s'il se retrouve dans la source qu'il cite. Une séquence pour laquelle
+    l'assistant n'en rend aucun, et dont le texte ne porte pas de nombre, est sans fait (`plain`).
+
+    `only` : ces séquences seulement ont été réécrites, les appuis des autres restent."""
     data = load(pid)
     texts = {s["key"]: s.get("text") or "" for s in data["sources"]}
-    support, bare = {}, []
+    support = dict(data["support"]) if only else {}
     for sequence in sequences:
         given = [{"source": str(q.get("source") or "").strip().upper(), "quote": " ".join(str(q.get("quote") or "").split())}
                  for q in sequence.get("quotes") or []]
@@ -149,11 +152,16 @@ def set_support(pid: str, sequences: list[dict]) -> list[dict]:
         plain = not given and not states_number(sequence["text"])
         support[sequence["id"]] = {"print": text_print(sequence["text"]), "quotes": found,
                                    "dropped": len(given) - len(found), "plain": plain}
-        if not found and not plain:
-            bare.append({"id": sequence["id"], "title": sequence["title"], "given": len(given)})
     data["support"] = support
     _write(pid, data)
-    return bare
+
+
+def bare(pid: str, sequences: list[dict]) -> list[dict]:
+    """Les séquences sans appui, parmi celles du script : [{id, title, given}], `given` étant le nombre
+    d'extraits que l'assistant avait rendus. Une séquence sans fait n'en est pas une."""
+    kept = load(pid)["support"]
+    return [{"id": s["id"], "title": s["title"], "given": kept[s["id"]].get("dropped", 0)}
+            for s in sequences if s["id"] in kept and not kept[s["id"]]["quotes"] and not kept[s["id"]].get("plain")]
 
 
 def support(pid: str, sequences: list[dict]) -> dict[str, dict]:

@@ -105,6 +105,12 @@ export default {
     dropped: "{n} extrait donné par l’assistant ne se retrouve pas dans les sources. | {n} extraits donnés par l’assistant ne se retrouvent pas dans les sources.",
     edited: "Le texte a été modifié depuis ce contrôle : ces extraits appuyaient la version d’avant.",
   },
+  reword: {
+    open: "Réécrire…",
+    placeholder: "Ce qu’il faut changer : « plus court », « reviens sur la question du début », « ton plus sobre »…",
+    go: "Réécrire cette séquence",
+    hint: "L’assistant ne touche qu’à cette séquence. Elle sera à redire.",
+  },
   chain: {
     runAll: "Tout faire : script, voix et short",
     run: "Dire la voix et fabriquer le short",
@@ -114,6 +120,6 @@ export default {
     stopped: "Le script est écrit. Relis-le, puis lance la voix et le short.",
     toCheck: "À vérifier avant de publier (coche ce qui est fait) :",
     from: { proposal: "d’après la proposition", script: "d’après l’assistant, à l’écriture du script", support: "extraits cherchés dans les sources" },
-    stage: { script: "1/3 Script", voice: "2/3 Voix", render: "3/3 Short", done: "Terminé" },
+    stage: { script: "1/3 Script", voice: "2/3 Voix", render: "3/3 Short", done: "Terminé", sequence: "Réécriture d’une séquence" },
   },
 };
