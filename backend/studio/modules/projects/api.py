@@ -1921,8 +1921,8 @@ def put_voiceover_background(pid: str, file: UploadFile = File(...)):
 
 
 @router.post("/{pid}/voiceover/visuals")
-def add_voiceover_visual(pid: str, file: UploadFile = File(...)):
-    """Une image de plus dans le panier de l'épisode."""
+def add_voiceover_visual(pid: str, file: UploadFile = File(...), sequence: str = Form("")):
+    """Une image de plus dans le panier de l'épisode, déposée sur une séquence si elle est donnée."""
     from . import visuals
 
     _check(pid)
@@ -1931,7 +1931,7 @@ def add_voiceover_visual(pid: str, file: UploadFile = File(...)):
     received = folder / f".recu-{uuid.uuid4().hex[:8]}"
     with received.open("wb") as f:
         shutil.copyfileobj(file.file, f, length=8 * 1024 * 1024)
-    _voiceover_do(lambda: visuals.add(pid, file.filename or "", received))
+    _voiceover_do(lambda: visuals.add(pid, file.filename or "", received, sequence or None))
     return _voiceover(pid)
 
 
@@ -1993,7 +1993,8 @@ def search_voiceover_visuals(pid: str, values: dict):
     from . import visuals_search
 
     _check(pid)
-    _voiceover_do(lambda: visuals_search.start(pid, bool(values.get("auto"))))
+    _voiceover_do(lambda: visuals_search.start(pid, bool(values.get("auto")), values.get("budget"),
+                                               values.get("sequence"), values.get("hint") or ""))
     return _voiceover(pid)
 
 

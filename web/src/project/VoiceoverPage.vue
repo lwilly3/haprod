@@ -3,11 +3,11 @@
  * L'épisode sans tournage : le script du projet est dit par une voix de synthèse, séquence par séquence, puis
  * devient un short vertical (projects/voiceover.py). Trois temps : le texte, la voix écoutée, le short.
  */
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { api, del, post, putJson } from "../lib/api";
-import { usePolling } from "../lib/composables";
+import { usePolling, usePref } from "../lib/composables";
 import { duration as fmtDuration } from "../lib/format";
 import { toast } from "../lib/toast";
 import { upload } from "../lib/upload";
@@ -39,7 +39,11 @@ interface View {
       /** trouvée sur internet par l'assistant : d'où, sous quelle licence, pourquoi ; `checked` : gardée par l'auteur */
       found?: { page: string; url: string; license: string; why: string; sequence: string }; checked?: boolean }[];
     contact: boolean;
-    search: { status: string; running: boolean; error: string | null; activity: string | null; added: number | null; rejected: number | null; unseen: boolean } | null;
+    search: {
+      job: { status: string; running: boolean; error: string | null; activity: string | null; added: number | null; rejected: number | null; unseen: boolean; timed_out: boolean } | null;
+      sequences: Record<string, { status: "found" | "none" | "timeout" | "skipped" | "error" | null; why: string; hint: string; running?: boolean; waiting?: boolean }>;
+      default_budget: number;
+    };
     job: { status: string; running: boolean; error: string | null } | null };
   /** la carte de chaque séquence qui en porte une : un chiffre, une date ou une citation à l'écran */
   cards: { items: Record<string, { kind: "stat" | "date" | "quote"; big: string; small: string; by?: "author" | "assistant" }>;
@@ -96,7 +100,7 @@ watch(pid, async (id) => {
 
 usePolling(async () => {
   receive(await api<View>(base.value));
-  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running || view.value?.topic_job?.running || view.value?.chain?.running || view.value?.visuals.job?.running || view.value?.visuals.search?.running || view.value?.cards.job?.running || view.value?.export.job?.running ? 1000 : 5000;
+  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running || view.value?.topic_job?.running || view.value?.chain?.running || view.value?.visuals.job?.running || view.value?.visuals.search.job?.running || view.value?.cards.job?.running || view.value?.export.job?.running ? 1000 : 5000;
 });
 
 async function act(run: () => Promise<View>) {
@@ -191,7 +195,30 @@ const revealExport = () => post(`${base.value}/export/reveal`).catch((e) => toas
 const platformText = (x: PlatformText) => [x.title, x.text, x.tags.map((tag) => `#${tag}`).join(" ")].filter(Boolean).join("\n\n");
 /** La recherche d'images sur internet ; `searchAuto` : les poser sans attendre la validation. */
 const searchAuto = ref(false);
-const searchVisuals = () => act(() => post<View>(`${base.value}/visuals/search`, { auto: searchAuto.value }));
+/** Le temps accordé à la recherche, en secondes (0 : sans limite) : gardé d'une fois sur l'autre. */
+const searchBudget = usePref<number>("voiceover.searchBudget", 180);
+const BUDGETS = [60, 120, 180, 300, 0];
+const searchVisuals = () => act(() => post<View>(`${base.value}/visuals/search`, { auto: searchAuto.value, budget: searchBudget.value }));
+/** Une séquence seule : relancer la recherche avec une suggestion, ou y déposer sa propre image. */
+const hints = reactive<Record<string, string>>({});
+const searchSequence = (sid: string) => act(() => post<View>(`${base.value}/visuals/search`,
+  { auto: searchAuto.value, budget: searchBudget.value, sequence: sid, hint: hints[sid] ?? view.value?.visuals.search.sequences[sid]?.hint ?? "" }));
+const sequenceInput = ref<HTMLInputElement>();
+let sequenceTarget = "";
+function chooseForSequence(sid: string) {
+  sequenceTarget = sid;
+  sequenceInput.value?.click();
+}
+async function pickForSequence(e: Event) {
+  const el = e.target as HTMLInputElement;
+  const file = el.files?.[0];
+  el.value = "";
+  if (!file) return;
+  sending.value = 0;
+  await act(() => upload<View>(`${base.value}/visuals`, [file], "file", { sequence: sequenceTarget }, (f) => { sending.value = Math.round(f * 100); }));
+  sending.value = null;
+}
+const imageOf = (sid: string) => view.value?.visuals.items.find((v) => v.sequence === sid);
 const seqTitle = (id: string) => view.value?.sequences.find((s) => s.id === id)?.title || t("voiceover.untitled");
 const placeVisuals = () => act(() => post<View>(`${base.value}/visuals/place`));
 const removeBackground = () => act(() => del<View>(`${base.value}/background`));
@@ -519,21 +546,51 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           </div>
           <div class="bar">
             <span class="muted">{{ t("voiceover.visuals.search.title") }}</span>
-            <button class="btn sm" :disabled="busy || !!view.visuals.search?.running || !view.sequences.length" @click="searchVisuals">
-              {{ view.visuals.search?.running ? t("voiceover.visuals.search.running") : t("voiceover.visuals.search.go") }}
+            <button class="btn sm" :disabled="busy || !!view.visuals.search.job?.running || !view.sequences.length" @click="searchVisuals">
+              {{ view.visuals.search.job?.running ? t("voiceover.visuals.search.running") : t("voiceover.visuals.search.go") }}
             </button>
-            <label class="check"><input v-model="searchAuto" type="checkbox" :disabled="!!view.visuals.search?.running"> {{ t("voiceover.visuals.search.auto") }}</label>
-            <span v-if="view.visuals.search?.running" class="hint">{{ view.visuals.search.activity ?? t("voiceover.queued") }}</span>
-            <span v-else-if="view.visuals.search?.status === 'done' && view.visuals.search.added != null" class="hint">
-              {{ t("voiceover.visuals.search.result", { added: view.visuals.search.added, rejected: view.visuals.search.rejected ?? 0 }) }}
-              <template v-if="view.visuals.search.unseen">{{ t("voiceover.visuals.search.unseen") }}</template>
+            <label class="check">
+              {{ t("voiceover.visuals.search.budget") }}
+              <select v-model.number="searchBudget" class="input budget" :disabled="!!view.visuals.search.job?.running">
+                <option v-for="b in BUDGETS" :key="b" :value="b">{{ b ? t("voiceover.visuals.search.minutes", { n: b / 60 }) : t("voiceover.visuals.search.noLimit") }}</option>
+              </select>
+            </label>
+            <label class="check"><input v-model="searchAuto" type="checkbox" :disabled="!!view.visuals.search.job?.running"> {{ t("voiceover.visuals.search.auto") }}</label>
+            <span v-if="view.visuals.search.job?.running" class="hint">{{ view.visuals.search.job.activity ?? t("voiceover.queued") }}</span>
+            <span v-else-if="view.visuals.search.job?.status === 'done' && view.visuals.search.job.added != null" class="hint">
+              {{ t("voiceover.visuals.search.result", { added: view.visuals.search.job.added, rejected: view.visuals.search.job.rejected ?? 0 }) }}
+              <template v-if="view.visuals.search.job.timed_out">{{ t("voiceover.visuals.search.timedOut") }}</template>
+              <template v-if="view.visuals.search.job.unseen">{{ t("voiceover.visuals.search.unseen") }}</template>
             </span>
             <span v-else class="hint">{{ t("voiceover.visuals.search.hint") }}</span>
           </div>
           <p v-if="!view.visuals.contact" class="hint">
             {{ t("voiceover.visuals.search.noContact") }} <RouterLink to="/settings/services">{{ t("voiceover.visuals.search.openSettings") }}</RouterLink>
           </p>
-          <p v-if="view.visuals.search?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.visuals.search.error }) }}</p>
+          <p v-if="view.visuals.search.job?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.visuals.search.job.error }) }}</p>
+          <input ref="sequenceInput" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="pickForSequence">
+          <div v-if="view.sequences.length" class="by-sequence">
+            <div v-for="s in view.sequences" :key="s.id" class="seq-image">
+              <img v-if="imageOf(s.id)" :src="`${base}/visuals/${imageOf(s.id)!.id}?v=${imageOf(s.id)!.v}`" alt="">
+              <span v-else class="no-image" />
+              <div class="seq-image-text">
+                <span class="visual-name">{{ s.title || t("voiceover.untitled") }}</span>
+                <span v-if="view.visuals.search.sequences[s.id]?.running" class="muted small">{{ t("voiceover.visuals.search.seq.running") }}</span>
+                <span v-else-if="view.visuals.search.sequences[s.id]?.waiting" class="muted small">{{ t("voiceover.visuals.search.seq.waiting") }}</span>
+                <span v-else-if="view.visuals.search.sequences[s.id]?.status && view.visuals.search.sequences[s.id].status !== 'found'" class="small warnText">
+                  {{ t(`voiceover.visuals.search.seq.${view.visuals.search.sequences[s.id].status}`) }} {{ view.visuals.search.sequences[s.id].why }}
+                </span>
+                <span v-else-if="view.visuals.search.sequences[s.id]?.why" class="muted small">{{ view.visuals.search.sequences[s.id].why }}</span>
+                <span v-else-if="!imageOf(s.id)" class="muted small">{{ t("voiceover.visuals.search.seq.empty") }}</span>
+              </div>
+              <input class="input" :value="hints[s.id] ?? view.visuals.search.sequences[s.id]?.hint ?? ''" maxlength="300" :placeholder="t('voiceover.visuals.search.seq.hint')"
+                @input="hints[s.id] = ($event.target as HTMLInputElement).value" @keydown.enter="!view.visuals.search.job?.running && searchSequence(s.id)">
+              <button class="btn sm" :disabled="busy || !!view.visuals.search.job?.running" @click="searchSequence(s.id)">
+                {{ imageOf(s.id) ? t("voiceover.visuals.search.seq.other") : t("voiceover.visuals.search.seq.go") }}
+              </button>
+              <button class="btn sm" :disabled="busy || sending != null" @click="chooseForSequence(s.id)">{{ t("voiceover.visuals.search.seq.upload") }}</button>
+            </div>
+          </div>
           <div class="bar">
             <span class="muted">{{ t("voiceover.cards.title") }}</span>
             <button class="btn sm" :disabled="busy || !!view.cards.job?.running || !view.sequences.length" @click="proposeCards">
@@ -822,6 +879,11 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .card-line i { color: var(--faint); font-size: 12px; }
 .card-fields { display: grid; grid-template-columns: 160px 1fr 1fr; gap: 6px; }
 .visuals { display: flex; flex-direction: column; gap: 8px; }
+.budget { width: auto; padding: 2px 6px; font-size: 13px; }
+.by-sequence { display: flex; flex-direction: column; gap: 6px; }
+.seq-image { display: grid; grid-template-columns: 36px minmax(0, 1.4fr) minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; }
+.seq-image img, .seq-image .no-image { width: 36px; height: 48px; object-fit: cover; border-radius: 3px; background: var(--line-soft); }
+.seq-image-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; line-height: 1.35; }
 .found { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.4; }
 .warnText { color: #b45309; }
 .warnTag { background: #fef3c7; color: #92400e; }

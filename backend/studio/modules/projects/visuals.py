@@ -131,10 +131,13 @@ def view(pid: str) -> dict:
             "job": {"status": job.status, "running": not job.finished, "error": job.error} if job else None}
 
 
-def add(pid: str, name: str, received: Path) -> None:
-    """`received` : le fichier envoyé, déjà sur le disque ; il entre dans le panier s'il se lit comme une image."""
+def add(pid: str, name: str, received: Path, sequence: str | None = None) -> None:
+    """`received` : le fichier envoyé, déjà sur le disque ; il entre dans le panier s'il se lit comme une image.
+    `sequence` : la séquence sur laquelle l'auteur la dépose ; elle y prend la place de l'image qui y était."""
     suffix = Path(name).suffix.lower()
     try:
+        if sequence and sequence not in {s["id"] for s in voiceover.sequences(pid)}:
+            raise ValueError("séquence inconnue")
         if suffix not in short.IMAGE_TYPES:
             raise ValueError("image : jpg, png ou webp")
         if received.stat().st_size > MAX_BYTES:
@@ -150,8 +153,11 @@ def add(pid: str, name: str, received: Path) -> None:
         vid = uuid.uuid4().hex[:8]
         _dir(pid).mkdir(parents=True, exist_ok=True)
         received.replace(_dir(pid) / f"{vid}{suffix}")
+        for other in items:
+            if sequence and other["sequence"] == sequence:
+                other.update(sequence=None, pinned=False)
         items.append({"id": vid, "file": f"{vid}{suffix}", "name": Path(name).name[:120], "caption": "", "credit": "",
-                      "sequence": None, "pinned": False})
+                      "sequence": sequence or None, "pinned": bool(sequence)})
         _write(pid, items)
     finally:
         received.unlink(missing_ok=True)
