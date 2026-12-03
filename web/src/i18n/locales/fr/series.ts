@@ -90,7 +90,7 @@ export default {
     facts: "Faits retenus",
     whyNow: "Pourquoi maintenant :",
     caution: "À vérifier :",
-    createAuto: "Créer et tout enchaîner",
+    createAuto: "Créer et écrire le script",
     create: "Créer l’épisode",
     open: "Ouvrir l’épisode",
     keep: "Garder pour plus tard",

@@ -36,7 +36,7 @@ from ...core.tasks import TaskContext
 from ..animations import voiceover as short
 from ..settings import pronunciation, speech, voices
 from ..settings import service as settings
-from . import library, publish, script, service
+from . import grounding, library, publish, script, service
 
 DIR = "voiceover"
 STATE_FILE = "voiceover.json"
@@ -244,8 +244,11 @@ PUBLISH_VIDEO = "voiceover"
 def _publish_settings(data: dict, project: dict) -> dict:
     saved = data["publish"]
     idea = str((project.get("brief") or {}).get("idea") or "").strip()
+    # un épisode tiré d'articles les cite : la description par défaut porte leurs liens
+    cited = [f"- {s['title']} : {s['url']}" if s["title"] else f"- {s['url']}" for s in grounding.links(project["id"])]
+    parts = [idea, "Sources :\n" + "\n".join(cited) if cited else "", "#shorts"]
     return {"title": saved.get("title", _title(data, project))[:publish.MAX_TITLE],
-            "desc": saved.get("desc", publish._with_footer(f"{idea}\n\n#shorts" if idea else "#shorts")),
+            "desc": saved.get("desc", publish._with_footer("\n\n".join(x for x in parts if x))),
             "tags": saved.get("tags", ["shorts"]),
             "vis": saved.get("vis", "private"), "sched": saved.get("sched", "")}
 

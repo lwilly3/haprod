@@ -92,6 +92,7 @@ export default {
     sending: "Envoi… {pct} %",
     stale: "Le short n’est plus à jour : refais-le avant de l’envoyer.",
     already: "Ce rendu est déjà en ligne. Un nouveau rendu pourra être envoyé.",
+    unchecked: "{n} point à vérifier n’est pas coché : relis-le avant d’envoyer. | {n} points à vérifier ne sont pas cochés : relis-les avant d’envoyer.",
     rule: "Le short part seul, sans vidéo longue. En « Privée », toi seul le vois : tu le rends public dans YouTube.",
   },
   chain: {
@@ -99,9 +100,10 @@ export default {
     run: "Dire la voix et fabriquer le short",
     rewrite: "Faire réécrire le script par l’assistant",
     stopAfterScript: "M’arrêter après le script, pour le relire",
-    hint: "L’assistant écrit le script d’après le brief et la trame de la série, la voix le dit, puis le short est fabriqué. Rien n’est publié : tu écoutes le résultat avant.",
+    hint: "L’assistant écrit le script d’après le brief, le texte des sources quand l’épisode en a, et la trame de la série, la voix le dit, puis le short est fabriqué. Rien n’est publié : tu écoutes le résultat avant.",
     stopped: "Le script est écrit. Relis-le, puis lance la voix et le short.",
-    toCheck: "À vérifier dans le script, d’après l’assistant :",
+    toCheck: "À vérifier avant de publier (coche ce qui est fait) :",
+    from: { proposal: "d’après la proposition", script: "d’après l’assistant, à l’écriture du script" },
     stage: { script: "1/3 Script", voice: "2/3 Voix", render: "3/3 Short", done: "Terminé" },
   },
 };

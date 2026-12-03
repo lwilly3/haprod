@@ -28,6 +28,8 @@ interface View {
   speech: { installed: boolean; model: string | null; voices: { id: string; nom: string; prepared: boolean }[] };
   chain: { status: string; running: boolean; error: string | null; progress: number; stage: string | null; activity: string | null;
     to_check: string[]; wrote: boolean; stopped_after_script: boolean } | null;
+  /** ce que l'auteur doit vérifier avant de publier : la mise en garde de la proposition, les doutes du script */
+  checks: { id: string; text: string; origin: "proposal" | "script"; done: boolean }[];
   music_suggest: { status: string; running: boolean; error: string | null; wish: string; activity: string | null; proposals: Proposal[] | null; queries: string[] } | null;
   library_music: { rel: string; name: string; duration: number | null }[];
   unwritten: string[]; target: number;
@@ -96,6 +98,8 @@ const stopAfterScript = ref(false);
 const chain = (rewrite = false) => { stop(); return act(() => post<View>(`${base.value}/chain`, { rewrite, stop_after_script: rewrite || stopAfterScript.value })); };
 const cancelChain = () => act(() => post<View>(`${base.value}/chain/cancel`));
 const chaining = computed(() => !!view.value?.chain?.running);
+const setCheck = (id: string, done: boolean) => act(() => putJson<View>(`${base.value}/checks/${id}`, { done }));
+const unchecked = computed(() => view.value?.checks.filter((c) => !c.done).length ?? 0);
 const savePublish = (values: Record<string, unknown>) => act(() => putJson<View>(`${base.value}/publish`, values));
 const publish = () => act(() => post<View>(`${base.value}/publish`));
 const cancelPublish = () => act(() => post<View>(`${base.value}/publish/cancel`));
@@ -225,9 +229,12 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
         <p v-if="!chaining" class="hint">{{ t("voiceover.chain.hint") }}</p>
         <p v-if="view.chain?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.chain.error }) }}</p>
         <p v-if="view.chain?.stopped_after_script && !chaining" class="ok">{{ t("voiceover.chain.stopped") }}</p>
-        <div v-if="view.chain?.to_check.length && !chaining" class="to-check">
+        <div v-if="view.checks.length" class="to-check" :class="{ clear: !unchecked }">
           <b>{{ t("voiceover.chain.toCheck") }}</b>
-          <ul><li v-for="(x, i) in view.chain.to_check" :key="i">{{ x }}</li></ul>
+          <label v-for="c in view.checks" :key="c.id" class="check" :class="{ done: c.done }">
+            <input type="checkbox" :checked="c.done" :disabled="busy" @change="setCheck(c.id, ($event.target as HTMLInputElement).checked)">
+            <span>{{ c.text }} <i>{{ t(`voiceover.chain.from.${c.origin}`) }}</i></span>
+          </label>
         </div>
       </section>
 
@@ -460,6 +467,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           <span v-else-if="view.publish.sent?.current" class="muted small">{{ t("voiceover.publish.already") }}</span>
           <span v-else class="muted small">{{ t("voiceover.publish.rule") }}</span>
         </div>
+        <p v-if="unchecked" class="warn">{{ t("voiceover.publish.unchecked", { n: unchecked }, unchecked) }}</p>
         <p v-if="view.publish.upload?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.publish.upload.error }) }}</p>
         <p v-if="view.publish.upload?.warning" class="warn">{{ view.publish.upload.warning }}</p>
       </section>
@@ -501,7 +509,12 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .fld.wide { flex: 2; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
 .to-check { font-size: 13px; line-height: 1.5; border-left: 2px solid var(--red); padding-left: 10px; }
-.to-check ul { margin: 4px 0 0; padding-left: 18px; }
+.to-check { display: flex; flex-direction: column; gap: 6px; }
+.to-check.clear { border-left-color: var(--line); }
+.to-check .check { align-items: flex-start; font-size: 13px; }
+.to-check .check input { margin-top: 3px; flex: none; }
+.to-check .check.done span { color: var(--faint); text-decoration: line-through; }
+.to-check i { color: var(--faint); font-size: 12px; }
 .tag.over { background: var(--red-bg); color: var(--red-dark); }
 .seq-intent { margin: 0; font-size: 12.5px; color: var(--muted); }
 .bar.sub { padding-left: 18px; }

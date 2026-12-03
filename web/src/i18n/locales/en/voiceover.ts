@@ -92,6 +92,7 @@ export default {
     sending: "Sending… {pct}%",
     stale: "The short is out of date: make it again before sending it.",
     already: "This render is already online. A new render can be sent.",
+    unchecked: "{n} point to check is not ticked: review it before sending. | {n} points to check are not ticked: review them before sending.",
     rule: "The short goes alone, without a long video. As “Private”, only you see it: you make it public in YouTube.",
   },
   chain: {
@@ -99,9 +100,10 @@ export default {
     run: "Speak the voice and make the short",
     rewrite: "Have the assistant rewrite the script",
     stopAfterScript: "Stop after the script, so I can review it",
-    hint: "The assistant writes the script from the brief and the series outline, the voice speaks it, then the short is made. Nothing is published: you listen to the result first.",
+    hint: "The assistant writes the script from the brief, the text of the sources when the episode has some, and the series outline, the voice speaks it, then the short is made. Nothing is published: you listen to the result first.",
     stopped: "The script is written. Review it, then run the voice and the short.",
-    toCheck: "To check in the script, according to the assistant:",
+    toCheck: "To check before publishing (tick what is done):",
+    from: { proposal: "from the proposal", script: "from the assistant, when writing the script" },
     stage: { script: "1/3 Script", voice: "2/3 Voice", render: "3/3 Short", done: "Done" },
   },
 };

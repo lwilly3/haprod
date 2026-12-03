@@ -19,6 +19,7 @@ from ..youtube import service as youtube
 from . import (angle, asset_tasks, assets, autoderush, retime, cleanup, derush, free_audio, kit_adapt, library, migrate, montage, publish, quality, render, roast, runtime, script, rush_search, sound_ideas, sound_place,
                proxy, service, storyboard, storyboard_chat, thumbs, timeline, transitions, voice, voiceover)
 from . import beat_anim
+from . import grounding
 
 router = APIRouter()
 migrate.run()
@@ -1718,7 +1719,8 @@ def _voiceover(pid: str) -> dict:
     from . import voiceover_chain as chain
     from . import voiceover_music as music_ideas
 
-    return {**voiceover.view(pid, service.load(pid)), "music_suggest": music_ideas.view(pid), "chain": chain.view(pid)}
+    return {**voiceover.view(pid, service.load(pid)), "music_suggest": music_ideas.view(pid), "chain": chain.view(pid),
+            "checks": grounding.checks(pid)}
 
 
 def _voiceover_do(action) -> None:
@@ -1804,6 +1806,18 @@ def cancel_voiceover_chain(pid: str):
 
     _check(pid)
     voiceover_chain.cancel(pid)
+    return _voiceover(pid)
+
+
+class CheckRequest(BaseModel):
+    done: bool
+
+
+@router.put("/{pid}/voiceover/checks/{cid}")
+def put_voiceover_check(pid: str, cid: str, req: CheckRequest):
+    """Un point à vérifier, coché ou décoché par l'auteur."""
+    _check(pid)
+    _voiceover_do(lambda: grounding.set_check(pid, cid, req.done))
     return _voiceover(pid)
 
 

@@ -382,11 +382,23 @@ def create_episode(rid: str, pid: str, auto: bool = False) -> dict:
                                   notes="\n".join(notes), links=links)
     proposal.update(status="created", project=project["id"])
     _write(request)
+    # le texte lu des sources suit l'épisode : le script s'écrit sur les articles, pas sur leur résumé
+    from ..projects import grounding
+
+    kept = [{"key": k, "title": by_key[k].get("title", ""), "url": by_key[k]["url"], "text": by_key[k].get("text", ""),
+             "published": by_key[k].get("published", ""), "truncated": bool(by_key[k].get("truncated"))}
+            for k in proposal["sources"] if k in by_key]
+    if "T" in proposal["sources"] and request["text"]:
+        kept.append({"key": "T", "title": "", "url": "", "text": request["text"], "published": "", "truncated": False})
+    grounding.set_sources(project["id"], kept, proposal["facts"])
+    if proposal["caution"]:
+        grounding.set_checks(project["id"], "proposal", [proposal["caution"]])
     if auto and project.get("no_shoot"):
-        # « Créer et tout enchaîner » : le script, la voix et le short partent sans attendre
+        # « Créer et écrire le script » : le script part sans attendre, et la chaîne s'y arrête. La voix et le
+        # short ne se lancent qu'une fois le script relu, depuis la page de l'épisode.
         from ..projects import voiceover_chain
 
-        voiceover_chain.start(project["id"])
+        voiceover_chain.start(project["id"], stop_after_script=True)
     return project
 
 

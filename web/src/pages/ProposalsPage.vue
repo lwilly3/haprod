@@ -63,7 +63,7 @@ async function ask() {
 const sort = (r: Request, p: Proposal, status: string) => act(() => post<Request[]>(`/api/series/proposals/${r.id}/${p.id}/status`, { status }));
 const remove = (r: Request) => act(() => del<Request[]>(`/api/series/proposals/${r.id}`));
 
-/** `auto` : pour une série sans tournage, le script, la voix et le short s'enchaînent dès la création. */
+/** `auto` : pour une série sans tournage, le script s'écrit dès la création ; la voix et le short attendent sa relecture. */
 async function createEpisode(r: Request, p: Proposal, auto = false) {
   busy.value = true;
   try {
