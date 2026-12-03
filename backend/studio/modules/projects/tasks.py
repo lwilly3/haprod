@@ -296,7 +296,7 @@ def render(ctx: TaskContext) -> None:
         partial.replace(dest)
 
 
-from . import asset_tasks, autoderush, beat_anim, kit_adapt, montage, montage_tasks, proxy, publish, quality, render as long_render, roast, rush_search, sound_ideas, sound_place, storyboard, storyboard_chat, thumb_tasks, thumbs, voice, visuals, voiceover, voiceover_chain, voiceover_music  # noqa: E402
+from . import asset_tasks, autoderush, beat_anim, kit_adapt, montage, montage_tasks, proxy, publish, quality, render as long_render, roast, rush_search, sound_ideas, sound_place, storyboard, storyboard_chat, thumb_tasks, thumbs, voice, visuals, voiceover, voiceover_chain, voiceover_export, voiceover_music  # noqa: E402
 
 TASKS = {
     # un type de job (et une file) par modèle d'image : les modèles tournent en parallèle
@@ -331,6 +331,7 @@ TASKS = {
     voiceover.VOICE_KIND: Task(queue="speech", run=voiceover.run_voice),
     voiceover.RENDER_KIND: Task(queue="gpu", run=voiceover.run_render),
     voiceover_music.KIND: Task(queue="voiceover_music", run=voiceover_music.run),
+    voiceover_export.KIND: Task(queue="voiceover_music", run=voiceover_export.run),
     visuals.KIND: Task(queue="voiceover_music", run=visuals.run),
     visuals.CARDS_KIND: Task(queue="voiceover_music", run=visuals.run_cards),
     # sa propre file : la chaîne lance la voix et le rendu, puis les attend

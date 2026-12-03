@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
@@ -1727,11 +1727,12 @@ def _voiceover(pid: str) -> dict:
     from . import voiceover_chain as chain
     from . import voiceover_music as music_ideas
 
-    from . import visuals
+    from . import visuals, voiceover_export
 
     return {**voiceover.view(pid, service.load(pid)), "music_suggest": music_ideas.view(pid), "chain": chain.view(pid),
             "checks": grounding.checks(pid), "visuals": visuals.view(pid),
-            "cards": {"items": visuals.cards(pid), "job": visuals.cards_job(pid)}}
+            "cards": {"items": visuals.cards(pid), "job": visuals.cards_job(pid)},
+            "export": voiceover_export.view(pid)}
 
 
 def _voiceover_do(action) -> None:
@@ -1918,6 +1919,28 @@ def add_voiceover_visual(pid: str, file: UploadFile = File(...)):
         shutil.copyfileobj(file.file, f, length=8 * 1024 * 1024)
     _voiceover_do(lambda: visuals.add(pid, file.filename or "", received))
     return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/export")
+def start_voiceover_export(pid: str):
+    """La sortie pour les plateformes : le short en 9:16, 4:5 et 1:1, et les textes de chaque plateforme."""
+    from . import voiceover_export
+
+    _check(pid)
+    _voiceover_do(lambda: voiceover_export.start(pid))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/export/reveal")
+def reveal_voiceover_export(pid: str, request: Request):
+    """Ouvre le dossier de sortie dans l'explorateur de l'ordinateur du studio."""
+    from ...core import access
+    from . import voiceover_export
+
+    _check(pid)
+    access.local_only(request, "l'ouverture d'un dossier")
+    _voiceover_do(lambda: system.reveal(voiceover_export.reveal(pid)))
+    return {"ok": True}
 
 
 @router.post("/{pid}/voiceover/cards/propose")

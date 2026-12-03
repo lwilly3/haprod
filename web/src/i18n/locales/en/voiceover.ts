@@ -131,6 +131,15 @@ export default {
     hint: "The card shows during the sequence, over the image or the background. What you write yourself is not checked against the sources.",
     byAssistant: "proposed by the assistant",
   },
+  export: {
+    title: "Output for the platforms",
+    hint: "A folder ready to upload by hand: the short in 9:16, 4:5 and 1:1, and one text per platform written from the script, with the sources and image credits. In 4:5 and 1:1 the whole short sits on a blurred background: nothing is cropped.",
+    go: "Prepare the output",
+    again: "Prepare the output again",
+    reveal: "Open the folder",
+    stale: "The short was made again since: prepare the output again.",
+    platform: { youtube: "YouTube Shorts", facebook: "Facebook", instagram: "Instagram", tiktok: "TikTok", x: "X", linkedin: "LinkedIn" },
+  },
   pace: {
     label: "Rhythm of the voice",
     tight: "Tight: almost no pause",

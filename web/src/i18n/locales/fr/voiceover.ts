@@ -131,6 +131,15 @@ export default {
     hint: "La carte s’affiche pendant la séquence, par-dessus l’image ou le fond. Ce que tu écris toi-même n’est pas contrôlé dans les sources.",
     byAssistant: "proposée par l’assistant",
   },
+  export: {
+    title: "Sortie pour les plateformes",
+    hint: "Un dossier prêt à déposer à la main : le short en 9:16, 4:5 et 1:1, et un texte par plateforme écrit d’après le script, avec les sources et les crédits des images. En 4:5 et 1:1, le short est posé en entier sur un fond flouté : rien n’est rogné.",
+    go: "Préparer la sortie",
+    again: "Refaire la sortie",
+    reveal: "Ouvrir le dossier",
+    stale: "Le short a été refait depuis : refais la sortie.",
+    platform: { youtube: "YouTube Shorts", facebook: "Facebook", instagram: "Instagram", tiktok: "TikTok", x: "X", linkedin: "LinkedIn" },
+  },
   pace: {
     label: "Rythme de la voix",
     tight: "Serré : presque sans pause",

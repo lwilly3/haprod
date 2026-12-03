@@ -13,6 +13,7 @@ import { toast } from "../lib/toast";
 import { upload } from "../lib/upload";
 import { open, refresh, store } from "./store";
 
+type PlatformText = { title: string; text: string; tags: string[] };
 interface Sequence { id: string; title: string; text: string; words: number; status: "todo" | "ready" | "stale"; seconds: number | null; warnings: string[]; at: number | null; intent: string; target: number; done: string;
   /** les extraits des sources retrouvés pour cette séquence ; null : rien n'a été contrôlé (pas de sources, texte écrit à la main) */
   support: { quotes: { source: string; name: string; quote: string }[]; dropped: number; edited: boolean; plain: boolean } | null }
@@ -36,6 +37,9 @@ interface View {
   /** la carte de chaque séquence qui en porte une : un chiffre, une date ou une citation à l'écran */
   cards: { items: Record<string, { kind: "stat" | "date" | "quote"; big: string; small: string; by?: "author" | "assistant" }>;
     job: { status: string; running: boolean; error: string | null; kept: number | null; dropped: number | null } | null };
+  /** la sortie pour les plateformes : les formats du short et les textes à coller, dans un dossier du projet */
+  export: { job: { status: string; running: boolean; error: string | null; progress: number; activity: string | null } | null;
+    done: { at: number; folder: string; files: string[]; stale: boolean; texts: Record<string, PlatformText> } | null };
   /** ce que l'auteur doit vérifier avant de publier : la mise en garde de la proposition, les doutes du script */
   checks: { id: string; text: string; origin: "proposal" | "script" | "support"; done: boolean }[];
   music_suggest: { status: string; running: boolean; error: string | null; wish: string; activity: string | null; proposals: Proposal[] | null; queries: string[] } | null;
@@ -82,7 +86,7 @@ watch(pid, async (id) => {
 
 usePolling(async () => {
   receive(await api<View>(base.value));
-  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running || view.value?.chain?.running || view.value?.visuals.job?.running || view.value?.cards.job?.running ? 1000 : 5000;
+  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running || view.value?.chain?.running || view.value?.visuals.job?.running || view.value?.cards.job?.running || view.value?.export.job?.running ? 1000 : 5000;
 });
 
 async function act(run: () => Promise<View>) {
@@ -166,6 +170,10 @@ async function saveCard(remove = false) {
   cardEdit.value = null;
 }
 const proposeCards = () => act(() => post<View>(`${base.value}/cards/propose`));
+const prepareExport = () => act(() => post<View>(`${base.value}/export`));
+const revealExport = () => post(`${base.value}/export/reveal`).catch((e) => toast((e as Error).message, true));
+/** Ce qu'on colle sur une plateforme : le titre s'il y en a un, le texte, les mots-clés. */
+const platformText = (x: PlatformText) => [x.title, x.text, x.tags.map((tag) => `#${tag}`).join(" ")].filter(Boolean).join("\n\n");
 const placeVisuals = () => act(() => post<View>(`${base.value}/visuals/place`));
 const removeBackground = () => act(() => del<View>(`${base.value}/background`));
 const removeMusic = () => act(() => del<View>(`${base.value}/music`));
@@ -613,6 +621,33 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
         <p v-if="view.publish.upload?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.publish.upload.error }) }}</p>
         <p v-if="view.publish.upload?.warning" class="warn">{{ view.publish.upload.warning }}</p>
       </section>
+
+      <section v-if="view.render" class="block">
+        <div class="block-head">
+          <span class="h2">{{ t("voiceover.export.title") }}</span>
+        </div>
+        <p class="hint">{{ t("voiceover.export.hint") }}</p>
+        <div class="bar">
+          <button class="btn lg dark" :disabled="busy || !!view.export.job?.running || view.render.stale" @click="prepareExport">
+            {{ view.export.done ? t("voiceover.export.again") : t("voiceover.export.go") }}
+          </button>
+          <button v-if="view.export.done" class="btn md" :disabled="busy" @click="revealExport">{{ t("voiceover.export.reveal") }}</button>
+          <span v-if="view.export.job?.running" class="muted small">
+            {{ view.export.job.activity ?? t("voiceover.queued") }} · {{ Math.round(view.export.job.progress * 100) }} %
+          </span>
+          <span v-else-if="view.render.stale" class="muted small">{{ t("voiceover.publish.stale") }}</span>
+          <span v-else-if="view.export.done?.stale" class="muted small">{{ t("voiceover.export.stale") }}</span>
+        </div>
+        <p v-if="unchecked" class="warn">{{ t("voiceover.publish.unchecked", { n: unchecked }, unchecked) }}</p>
+        <p v-if="view.export.job?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.export.job.error }) }}</p>
+        <template v-if="view.export.done">
+          <p class="muted small">{{ view.export.done.files.join(" · ") }}<br>{{ view.export.done.folder }}</p>
+          <div v-for="(x, name) in view.export.done.texts" :key="name" class="platform">
+            <b>{{ t(`voiceover.export.platform.${name}`) }}</b>
+            <textarea class="textarea" readonly :rows="Math.min(8, 2 + Math.ceil(platformText(x).length / 70))" :value="platformText(x)" @focus="($event.target as HTMLTextAreaElement).select()" />
+          </div>
+        </template>
+      </section>
     </template>
   </div>
 </template>
@@ -659,6 +694,9 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .to-check i { color: var(--faint); font-size: 12px; }
 .tag.bare { background: var(--red-bg); color: var(--red-dark); border-color: var(--red-dark); }
 .pace { max-width: 320px; }
+.platform { display: flex; flex-direction: column; gap: 4px; }
+.platform b { font-size: 13px; }
+.platform .textarea { font-size: 13px; line-height: 1.45; }
 .card-line { margin: 0; font-size: 13px; color: var(--muted); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .card-line b { color: var(--ink); }
 .card-line i { color: var(--faint); font-size: 12px; }
