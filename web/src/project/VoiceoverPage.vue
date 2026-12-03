@@ -5,7 +5,7 @@
  */
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { api, del, post, putJson } from "../lib/api";
 import { usePolling } from "../lib/composables";
 import { duration as fmtDuration } from "../lib/format";
@@ -40,6 +40,8 @@ interface View {
   /** la sortie pour les plateformes : les formats du short et les textes à coller, dans un dossier du projet */
   export: { job: { status: string; running: boolean; error: string | null; progress: number; activity: string | null } | null;
     done: { at: number; folder: string; files: string[]; stale: boolean; texts: Record<string, PlatformText> } | null };
+  /** le short ouvert dans le monteur ; `stale` : refait depuis */
+  edit: { opened: boolean; stale: boolean };
   /** ce que l'auteur doit vérifier avant de publier : la mise en garde de la proposition, les doutes du script */
   checks: { id: string; text: string; origin: "proposal" | "script" | "support"; done: boolean }[];
   music_suggest: { status: string; running: boolean; error: string | null; wish: string; activity: string | null; proposals: Proposal[] | null; queries: string[] } | null;
@@ -50,6 +52,7 @@ interface View {
 
 const { t } = useI18n();
 const route = useRoute();
+const router = useRouter();
 const pid = computed(() => String(route.params.pid));
 const base = computed(() => `/api/projects/${pid.value}/voiceover`);
 const view = ref<View | null>(null);
@@ -170,6 +173,11 @@ async function saveCard(remove = false) {
   cardEdit.value = null;
 }
 const proposeCards = () => act(() => post<View>(`${base.value}/cards/propose`));
+/** Ouvre le short dans le monteur (ou y remet le short refait), puis y va. */
+async function openEditor(go: boolean) {
+  await act(() => post<View>(`${base.value}/edit`));
+  if (go && view.value?.edit.opened) router.push(`/p/${pid.value}/montage`);
+}
 const prepareExport = () => act(() => post<View>(`${base.value}/export`));
 const revealExport = () => post(`${base.value}/export/reveal`).catch((e) => toast((e as Error).message, true));
 /** Ce qu'on colle sur une plateforme : le titre s'il y en a un, le texte, les mots-clés. */
@@ -620,6 +628,22 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
         <p v-if="unchecked" class="warn">{{ t("voiceover.publish.unchecked", { n: unchecked }, unchecked) }}</p>
         <p v-if="view.publish.upload?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.publish.upload.error }) }}</p>
         <p v-if="view.publish.upload?.warning" class="warn">{{ view.publish.upload.warning }}</p>
+      </section>
+
+      <section v-if="view.render" class="block">
+        <div class="block-head">
+          <span class="h2">{{ t("voiceover.edit.title") }}</span>
+        </div>
+        <p class="hint">{{ t("voiceover.edit.hint") }}</p>
+        <div class="bar">
+          <button v-if="!view.edit.opened || view.edit.stale" class="btn lg dark" :disabled="busy || view.render.stale" @click="openEditor(true)">
+            {{ view.edit.opened ? t("voiceover.edit.refresh") : t("voiceover.edit.open") }}
+          </button>
+          <RouterLink v-if="view.edit.opened" class="btn md" :to="`/p/${pid}/montage`">{{ t("voiceover.edit.go") }}</RouterLink>
+          <RouterLink v-if="view.edit.opened" class="btn md" :to="`/p/${pid}/rendu`">{{ t("voiceover.edit.render") }}</RouterLink>
+          <span v-if="view.render.stale" class="muted small">{{ t("voiceover.publish.stale") }}</span>
+          <span v-else-if="view.edit.stale" class="muted small">{{ t("voiceover.edit.stale") }}</span>
+        </div>
       </section>
 
       <section v-if="view.render" class="block">

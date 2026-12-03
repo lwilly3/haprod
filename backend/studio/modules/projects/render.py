@@ -39,6 +39,13 @@ RENDER_DIR = "rendu"
 KIND = "project_long_render"
 QUALITIES = {"1080p": (1920, 1080), "4k": (3840, 2160)}
 AUDIO_RATE = 48000
+
+
+def size(project: dict, quality: str) -> tuple[int, int]:
+    """La taille du rendu : celle de la qualité, debout si la vidéo source l'est (un short ouvert dans le monteur)."""
+    width, height = QUALITIES[quality]
+    source = montage._source(project) or {}
+    return (height, width) if (source.get("height") or 0) > (source.get("width") or 0) else (width, height)
 # Le son d'un morceau de l'A-roll daté depuis 0, échantillon après échantillon : ffmpeg date le premier son d'un
 # fichier là où il le trouve après la recherche (21 ms après 0 dans un dérush dont le son garde son amorce AAC),
 # et l'A-roll recollé aurait un son décalé d'un morceau à l'autre.
@@ -100,6 +107,9 @@ def signature(pid: str, quality: str) -> str:
     # la voix traitée change le son sans toucher à la timeline (absente de la signature quand elle est coupée :
     # celle des rendus faits avant elle reste valable)
     extra = [mark] if (mark := voice.stamp(pid)) else []
+    # un short ouvert dans le monteur : refait, il change l'image sans toucher à la timeline
+    if short := (service.load(pid).get("source") or {}).get("short"):
+        extra.append(str(short))
     return hashlib.sha1(json.dumps([body, sorted(p.name for p in motions.values()), quality, *extra],
                                    sort_keys=True).encode()).hexdigest()[:12]
 
@@ -125,7 +135,7 @@ def plan(pid: str, quality: str) -> dict:
         raise ValueError(f"police des textes introuvable : {TEXT_FONT}")
     info = media.probe(Path(source["path"]))
     base = service.project_dir(pid)
-    width, height = QUALITIES[quality]
+    width, height = size(project, quality)
     source_length = info.get("duration") or source.get("duration") or 0.0
     # la voix traitée : chaque média de l'A-roll est lu dans sa copie (même image, son traité)
     voiced = voice.render_files(pid, project, timeline)
@@ -185,7 +195,7 @@ def view(project: dict, quality: str) -> dict:
     timeline = montage.load(pid)
     source = montage._source(project)
     total = sum(c["out"] - c["in"] for c in timeline["aroll"])
-    out = {"quality": quality, "size": QUALITIES.get(quality), "duration": total, "can_render": bool(source and total),
+    out = {"quality": quality, "size": size(project, quality) if quality in QUALITIES else None, "duration": total, "can_render": bool(source and total),
            "status": "none", "progress": 0.0, "stage": None, "error": None, "url": None, "current": False,
            # le niveau du son du dernier rendu : {before, after, target} en LUFS
            "loudness": None}

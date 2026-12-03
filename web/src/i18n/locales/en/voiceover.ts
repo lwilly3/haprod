@@ -140,6 +140,15 @@ export default {
     stale: "The short was made again since: prepare the output again.",
     platform: { youtube: "YouTube Shorts", facebook: "Facebook", instagram: "Instagram", tiktok: "TikTok", x: "X", linkedin: "LinkedIn" },
   },
+  edit: {
+    title: "Editing",
+    hint: "Open the short in the editor to rework it: cut, lay images, texts, sounds or zooms over it, then render it vertically at the Render step. The title, the cards and the captions are part of the short’s picture: change them here, then put the short back in the editor.",
+    open: "Open in the editor",
+    refresh: "Put the remade short in the editor",
+    go: "Go to the editor",
+    render: "Go to the render",
+    stale: "The short was made again: the editor still works on the old one. Your timeline is kept.",
+  },
   pace: {
     label: "Rhythm of the voice",
     tight: "Tight: almost no pause",

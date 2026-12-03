@@ -308,6 +308,13 @@ const brollLayers = computed(() => [...new Set(brolls.value.map((b) => b.lane ??
 // --- motion design
 const stage = ref<HTMLElement>();
 const stageW = ref(640);
+/** Le format de la scène : celui de la vidéo source (debout pour un short ouvert dans le monteur). */
+const frame = computed(() => ({ w: props.view.source?.width || 1920, h: props.view.source?.height || 1080 }));
+const stageStyle = computed(() => ({
+  aspectRatio: `${frame.value.w} / ${frame.value.h}`,
+  // debout, la scène est bornée par la hauteur de l'écran, pas par la largeur de la colonne
+  ...(frame.value.h > frame.value.w ? { width: `min(100%, calc(68vh * ${frame.value.w} / ${frame.value.h}))`, margin: "0 auto" } : {}),
+}));
 const ro = new ResizeObserver(([e]) => { stageW.value = e.contentRect.width; });
 onMounted(() => stage.value && ro.observe(stage.value));
 onUnmounted(() => ro.disconnect());
@@ -330,7 +337,7 @@ const motionPending = computed(() => {
 const texts = computed(() => props.tl.texts
   .filter((x) => t.value >= x.at && t.value < x.at + x.dur && (x.text.trim() || x.id === props.textSel))
   .map((x) => {
-    const sel = x.id === props.textSel, size = x.size * stageW.value * 9 / 16;
+    const sel = x.id === props.textSel, size = x.size * stageW.value * frame.value.h / frame.value.w;
     const fade = Math.min(TEXT_FADE, x.dur / 3);
     const k = Math.max(0, Math.min(1, (t.value - x.at) / fade, (x.at + x.dur - t.value) / fade));
     return {
@@ -448,7 +455,7 @@ async function capture(W = 1280): Promise<string | null> {
   for (const f of box.querySelectorAll("iframe")) {
     const doc = f.contentDocument;
     if (!doc?.documentElement) continue;
-    const m = await domToCanvas(doc.documentElement, { width: 1920, height: 1080 }).catch(() => null);
+    const m = await domToCanvas(doc.documentElement, { width: frame.value.w, height: frame.value.h }).catch(() => null);
     if (m) g.drawImage(m, 0, 0, W, H);
   }
   // les calques un par un, sans les boutons : capturer tout l'aperçu attendrait le chargement de ses vidéos
@@ -478,7 +485,7 @@ defineExpose({ capture });
         <feColorMatrix type="matrix" :values="g.matrix" />
       </filter>
     </svg>
-    <div ref="stage" class="stage hatch-dark">
+    <div ref="stage" class="stage hatch-dark" :style="stageStyle">
       <div class="aroll-box layer" :style="videoStyle" @click="player.toggle()">
         <video ref="el" class="aroll" preload="auto" playsinline :style="graded(arollFx?.main, clipNow?.color)" />
         <div v-if="arollFx?.veil" class="veil" :style="arollFx.veil" />

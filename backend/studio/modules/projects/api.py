@@ -1727,12 +1727,12 @@ def _voiceover(pid: str) -> dict:
     from . import voiceover_chain as chain
     from . import voiceover_music as music_ideas
 
-    from . import visuals, voiceover_export
+    from . import visuals, voiceover_edit, voiceover_export
 
     return {**voiceover.view(pid, service.load(pid)), "music_suggest": music_ideas.view(pid), "chain": chain.view(pid),
             "checks": grounding.checks(pid), "visuals": visuals.view(pid),
             "cards": {"items": visuals.cards(pid), "job": visuals.cards_job(pid)},
-            "export": voiceover_export.view(pid)}
+            "export": voiceover_export.view(pid), "edit": voiceover_edit.view(pid, service.load(pid))}
 
 
 def _voiceover_do(action) -> None:
@@ -1918,6 +1918,16 @@ def add_voiceover_visual(pid: str, file: UploadFile = File(...)):
     with received.open("wb") as f:
         shutil.copyfileobj(file.file, f, length=8 * 1024 * 1024)
     _voiceover_do(lambda: visuals.add(pid, file.filename or "", received))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/edit")
+def open_voiceover_in_editor(pid: str):
+    """Ouvre le short dans le monteur : il devient la vidéo source du projet, en format vertical."""
+    from . import voiceover_edit
+
+    _check(pid)
+    _voiceover_do(lambda: voiceover_edit.open_short(pid))
     return _voiceover(pid)
 
 

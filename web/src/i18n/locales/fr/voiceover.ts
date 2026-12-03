@@ -140,6 +140,15 @@ export default {
     stale: "Le short a été refait depuis : refais la sortie.",
     platform: { youtube: "YouTube Shorts", facebook: "Facebook", instagram: "Instagram", tiktok: "TikTok", x: "X", linkedin: "LinkedIn" },
   },
+  edit: {
+    title: "Montage",
+    hint: "Ouvre le short dans le monteur pour le retoucher : couper, poser des images, des textes, des sons ou des zooms par-dessus, puis le rendre en vertical à l’étape Rendu. Le titre, les cartes et les sous-titres sont dans l’image du short : ils se changent ici, puis tu remets le short dans le monteur.",
+    open: "Ouvrir dans le monteur",
+    refresh: "Remettre le short refait dans le monteur",
+    go: "Aller au monteur",
+    render: "Aller au rendu",
+    stale: "Le short a été refait : le monteur travaille encore sur l’ancien. Ta timeline est gardée.",
+  },
   pace: {
     label: "Rythme de la voix",
     tight: "Serré : presque sans pause",

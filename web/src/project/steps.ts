@@ -34,10 +34,13 @@ export const STEPS = ALL_STEPS.filter((s) => s.ready);
 
 /** Un projet sans tournage (voix de synthèse) s'arrête à la préproduction : la suite est la page « Sans tournage ». */
 const NO_SHOOT_STEPS = STEPS.filter((s) => s.g === "pre");
+/** Son short ouvert dans le monteur : le montage et le rendu s'ajoutent. */
+const NO_SHOOT_EDIT_STEPS = STEPS.filter((s) => s.g === "pre" || s.id === "montage" || s.id === "rendu");
 
 /** Les étapes d'un projet, selon son format. */
-export function stepsOf(p: { no_shoot?: boolean } | null | undefined): Step[] {
-  return p?.no_shoot ? NO_SHOOT_STEPS : STEPS;
+export function stepsOf(p: { no_shoot?: boolean; source?: { kind?: string } | null } | null | undefined): Step[] {
+  if (!p?.no_shoot) return STEPS;
+  return p.source?.kind === "short" ? NO_SHOOT_EDIT_STEPS : NO_SHOOT_STEPS;
 }
 
 const phase = (g: Phase) => t(`steps.phases.${g}`);
