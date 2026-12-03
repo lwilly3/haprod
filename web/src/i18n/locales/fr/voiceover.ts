@@ -98,6 +98,8 @@ export default {
   support: {
     title: "S’appuie sur :",
     bare: "sans appui",
+    plain: "sans fait",
+    plainHint: "D’après l’assistant, cette séquence n’avance aucun fait : il n’a cité aucun extrait pour elle, et son texte ne porte pas de nombre.",
     bareHint: "Aucun extrait des sources ne soutient cette séquence : vérifie ce qu’elle affirme avant de publier.",
     pasted: "texte collé",
     dropped: "{n} extrait donné par l’assistant ne se retrouve pas dans les sources. | {n} extraits donnés par l’assistant ne se retrouvent pas dans les sources.",

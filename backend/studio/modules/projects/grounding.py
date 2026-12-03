@@ -4,7 +4,7 @@ Ce sur quoi un épisode tiré de sources s'appuie, gardé dans le projet : scrip
     {sources: [{key, title, url, published, truncated, text}],   # le texte lu de chaque source retenue ; key T : texte collé
      facts:   [{text, source, quote}],                           # les faits de la proposition, avec leur extrait
      checks:  [{id, text, origin: "proposal" | "script" | "support", done}],  # à vérifier avant de publier
-     support: {<id de séquence>: {print, quotes: [{source, quote}], dropped}}}  # les appuis de chaque séquence
+     support: {<id de séquence>: {print, quotes: [{source, quote}], dropped, plain}}}  # les appuis de chaque séquence
 
 La proposition n'emporte qu'un résumé (l'angle, une ligne par fait) : sans le texte des sources, le script
 s'écrirait de seconde main. Les sources suivent donc l'épisode, et l'écriture du script les reçoit.
@@ -16,12 +16,15 @@ qui les a trouvés, et l'écran de publication les rappelle. Une réécriture du
 Chaque séquence du script s'appuie sur des extraits des sources, rendus par l'assistant à l'écriture et
 cherchés ici mot pour mot dans le texte lu (le script écrit les nombres en lettres : on ne peut pas y
 rechercher les chiffres des sources). Une séquence dont aucun extrait ne se retrouve est « sans appui » : un
-point à vérifier d'origine "support". `print` est l'empreinte du texte contrôlé : une séquence retouchée
+point à vérifier d'origine "support". Une séquence qui n'avance aucun fait (une accroche, une question au
+spectateur) n'a rien à citer : l'assistant ne rend aucun extrait pour elle et elle est dite `plain`, sans
+signalement, sauf si son texte porte un nombre : un nombre est un fait. `print` est l'empreinte du texte contrôlé : une séquence retouchée
 depuis n'est plus celle que ses extraits appuyaient.
 """
 import hashlib
 import json
 import os
+import re
 import uuid
 from pathlib import Path
 
@@ -112,6 +115,18 @@ def quoted(quote: str, source: str) -> bool:
     return len(wanted) >= MIN_QUOTE and wanted in _flat(source)
 
 
+# un nombre dans le texte d'une séquence : en chiffres, ou en lettres comme la voix le lit. Les petits nombres
+# du langage courant (« deux victoires ») n'en sont pas
+_NUMBER = re.compile(
+    r"\d|%|\bpour cent\b|\b(?:dix|onze|douze|treize|quatorze|quinze|seize|vingts?|trente|quarante|cinquante|soixante|"
+    r"cents?|mille|millions?|milliards?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|billions?|percent)\b", re.IGNORECASE)
+
+
+def states_number(text: str) -> bool:
+    return bool(_NUMBER.search(text))
+
+
 def text_print(text: str) -> str:
     """L'empreinte du texte d'une séquence, au moment où ses extraits ont été contrôlés."""
     return hashlib.sha1(" ".join(text.split()).encode("utf-8")).hexdigest()[:16]
@@ -120,7 +135,8 @@ def text_print(text: str) -> str:
 def set_support(pid: str, sequences: list[dict]) -> list[dict]:
     """Contrôle et garde les appuis des séquences qu'on vient d'écrire : [{id, title, text, quotes: [{source,
     quote}]}]. Un extrait n'est gardé que s'il se retrouve dans la source qu'il cite. Rend les séquences sans
-    appui : [{id, title, given}], `given` étant le nombre d'extraits rendus par l'assistant."""
+    appui : [{id, title, given}], `given` étant le nombre d'extraits rendus par l'assistant. Une séquence pour
+    laquelle il n'en rend aucun, et dont le texte ne porte pas de nombre, est sans fait : elle n'est pas signalée."""
     data = load(pid)
     texts = {s["key"]: s.get("text") or "" for s in data["sources"]}
     support, bare = {}, []
@@ -130,9 +146,10 @@ def set_support(pid: str, sequences: list[dict]) -> list[dict]:
         given = [q for q in given if q["quote"]]
         found = [q for q in given if quoted(q["quote"], texts.get(q["source"], ""))]
         found = list({(q["source"], _flat(q["quote"])): q for q in found}.values())
+        plain = not given and not states_number(sequence["text"])
         support[sequence["id"]] = {"print": text_print(sequence["text"]), "quotes": found,
-                                   "dropped": len(given) - len(found)}
-        if not found:
+                                   "dropped": len(given) - len(found), "plain": plain}
+        if not found and not plain:
             bare.append({"id": sequence["id"], "title": sequence["title"], "given": len(given)})
     data["support"] = support
     _write(pid, data)
@@ -140,7 +157,8 @@ def set_support(pid: str, sequences: list[dict]) -> list[dict]:
 
 
 def support(pid: str, sequences: list[dict]) -> dict[str, dict]:
-    """Les appuis à montrer à côté de chaque séquence : {id: {quotes: [{source, name, quote}], dropped, edited}}.
+    """Les appuis à montrer à côté de chaque séquence : {id: {quotes: [{source, name, quote}], dropped, edited,
+    plain}}.
     Une séquence écrite ou ajoutée à la main n'y figure pas : rien n'a été contrôlé pour elle."""
     data = load(pid)
     names = {s["key"]: s.get("title") or s.get("url") or "" for s in data["sources"]}
@@ -149,7 +167,7 @@ def support(pid: str, sequences: list[dict]) -> dict[str, dict]:
         kept = data["support"].get(sequence["id"])
         if kept:
             out[sequence["id"]] = {"quotes": [{**q, "name": names.get(q["source"], "")} for q in kept["quotes"]],
-                                   "dropped": kept.get("dropped", 0),
+                                   "dropped": kept.get("dropped", 0), "plain": bool(kept.get("plain")),
                                    "edited": kept["print"] != text_print(sequence["text"])}
     return out
 

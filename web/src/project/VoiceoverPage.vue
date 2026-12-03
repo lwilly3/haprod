@@ -15,7 +15,7 @@ import { open, refresh, store } from "./store";
 
 interface Sequence { id: string; title: string; text: string; words: number; status: "todo" | "ready" | "stale"; seconds: number | null; warnings: string[]; at: number | null; intent: string; target: number; done: string;
   /** les extraits des sources retrouvés pour cette séquence ; null : rien n'a été contrôlé (pas de sources, texte écrit à la main) */
-  support: { quotes: { source: string; name: string; quote: string }[]; dropped: number; edited: boolean } | null }
+  support: { quotes: { source: string; name: string; quote: string }[]; dropped: number; edited: boolean; plain: boolean } | null }
 interface Job { id: string; status: string; running: boolean; error: string | null; progress: number; activity: string | null; current: string | null }
 interface Render { at: number; seconds: number; missing: string[]; redone: string[]; shown: string[]; shown_error: string | null; stale: boolean }
 interface Publish {
@@ -271,7 +271,8 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
               <span v-if="s.target" class="tag" :class="{ over: s.seconds != null && s.seconds > s.target * 1.3 }" :title="t('voiceover.targetHint')">
                 {{ t("voiceover.target", { n: s.target }) }}
               </span>
-              <span v-if="s.support && !s.support.quotes.length" class="tag bare" :title="t('voiceover.support.bareHint')">{{ t("voiceover.support.bare") }}</span>
+              <span v-if="s.support?.plain" class="tag" :title="t('voiceover.support.plainHint')">{{ t("voiceover.support.plain") }}</span>
+              <span v-else-if="s.support && !s.support.quotes.length" class="tag bare" :title="t('voiceover.support.bareHint')">{{ t("voiceover.support.bare") }}</span>
               <span class="spacer" />
               <button class="btn sm" :disabled="s.status === 'todo'" @click="listen(s)">
                 {{ playing === s.id ? `■ ${t("common.stop")}` : `▶ ${t("common.play")}` }}

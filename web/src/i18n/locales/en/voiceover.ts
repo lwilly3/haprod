@@ -98,6 +98,8 @@ export default {
   support: {
     title: "Rests on:",
     bare: "unsupported",
+    plain: "no fact",
+    plainHint: "According to the assistant, this sequence states no fact: it cited no quote for it, and its text carries no number.",
     bareHint: "No quote from the sources backs this sequence: check what it states before publishing.",
     pasted: "pasted text",
     dropped: "{n} quote given by the assistant is not found in the sources. | {n} quotes given by the assistant are not found in the sources.",
