@@ -301,6 +301,35 @@ def default_description() -> str:
     return publish_settings()["description"]
 
 
+# --- Sites d'images : le nom sous lequel le studio s'annonce -------------------------
+# data/web.json : {"contact"}. Wikimedia refuse les logiciels qui ne donnent pas un moyen de les joindre
+# (une adresse e-mail ou une page web) : l'auteur le renseigne ici, et il part dans chaque requête vers Wikimedia.
+
+WEB_FILE = DATA_DIR / "web.json"
+WEB_CLIENT = "haprod-studio/1.0"
+_CONTACT = re.compile(r"^(https?://[^\s()]+\.[^\s()]+|[^\s@()]+@[^\s@()]+\.[^\s@()]+)$")
+
+
+def web_settings() -> dict:
+    data = json.loads(WEB_FILE.read_text(encoding="utf-8")) if WEB_FILE.is_file() else {}
+    return {"contact": str(data.get("contact") or "")}
+
+
+def save_web_settings(values: dict) -> dict:
+    contact = str(values.get("contact") or "").strip()
+    if contact and (len(contact) > 200 or not contact.isascii() or not _CONTACT.match(contact)):
+        raise ValueError("le contact est une adresse e-mail ou l'adresse d'une page web (https://…)")
+    WEB_FILE.parent.mkdir(parents=True, exist_ok=True)
+    WEB_FILE.write_text(json.dumps({"contact": contact}, indent=2), encoding="utf-8")
+    return web_settings()
+
+
+def web_client() -> str:
+    """Le nom annoncé aux sites d'images qui demandent qui les appelle, avec le contact s'il est renseigné."""
+    contact = web_settings()["contact"]
+    return f"{WEB_CLIENT} ({contact})" if contact else f"{WEB_CLIENT} (local video studio)"
+
+
 # --- Analyse de la chaine -----------------------------------------------------------
 # Un job : Claude lit les stats (MCP ytwatch) et quelques transcriptions, et propose une
 # version de chaque champ. Rien n'est ecrit dans le profil : l'auteur accepte champ par champ.

@@ -161,6 +161,33 @@ async function savePublish() {
   }
 }
 
+// --- contact annoncé aux sites d'images (Wikimedia l'exige) ---
+
+const web = reactive({ contact: "" });
+const webSaved = ref<string | null>(null);
+const webBusy = ref(false);
+
+onMounted(async () => {
+  try {
+    Object.assign(web, await api<typeof web>("/api/settings/web"));
+    webSaved.value = web.contact;
+  } catch (e) {
+    toast((e as Error).message, true);
+  }
+});
+
+async function saveWeb() {
+  webBusy.value = true;
+  try {
+    Object.assign(web, await putJson<typeof web>("/api/settings/web", web));
+    webSaved.value = web.contact;
+  } catch (e) {
+    toast((e as Error).message, true);
+  } finally {
+    webBusy.value = false;
+  }
+}
+
 // --- Compte YouTube : publication par l'API (étape Upload) ---
 
 type YoutubeAccount = {
@@ -694,6 +721,18 @@ function followers(n: number | null): string {
             </div>
             <span v-if="transcription.engine !== engine" class="state err">{{ t("settings.engineInactive") }}</span>
           </template>
+        </div>
+
+        <div v-if="webSaved !== null" class="field">
+          <label>{{ t("settings.webContact") }}</label>
+          <span class="hint">{{ t("settings.webContactHint") }}</span>
+          <div class="row">
+            <input v-model="web.contact" class="input" :placeholder="t('settings.webContactPlaceholder')"
+              @keydown.enter="web.contact !== webSaved && saveWeb()">
+            <button class="btn lg" :disabled="webBusy || web.contact === webSaved" @click="saveWeb">
+              {{ web.contact === webSaved && webSaved ? t("settings.savedState") : t("common.save") }}
+            </button>
+          </div>
         </div>
       </template>
 

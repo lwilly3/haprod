@@ -124,6 +124,8 @@ export default {
       hint: "L’assistant cherche des images réutilisables pour les séquences, les télécharge, les regarde et les met dans le panier. Tant que tu n’as pas gardé une image, le short ne la montre pas.",
       result: "{added} image(s) ajoutée(s) au panier, {rejected} écartée(s) (lien mort, trop petite ou hors sujet).",
       unseen: "L’assistant n’a pas pu regarder les images : vérifie-les toi-même.",
+      noContact: "Wikimedia Commons refusera ses images tant qu’aucun contact n’est renseigné.",
+      openSettings: "Ouvrir les Réglages",
       for: "Pour « {sequence} » :",
       page: "voir la page",
       noLicense: "licence non indiquée",

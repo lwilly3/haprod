@@ -126,6 +126,8 @@ def view(pid: str) -> dict:
     from . import visuals_search
 
     return {"items": items, "search": visuals_search.view(pid),
+            # sans contact dans les Réglages, Wikimedia refuse les téléchargements : l'écran le rappelle
+            "contact": bool(settings.web_settings()["contact"]),
             "job": {"status": job.status, "running": not job.finished, "error": job.error} if job else None}
 
 

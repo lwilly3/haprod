@@ -123,8 +123,6 @@ def _ask(ctx: TaskContext, prompt: str, cwd: Path, system: str, tools: str, sche
 _COMMONS = re.compile(r"^https://upload\.wikimedia\.org/wikipedia/commons/([0-9a-f])/([0-9a-f]{2})/([^/?#]+)$")
 # Wikimedia limite le téléchargement des originaux (429) et ne sert que quelques largeurs de vignette
 COMMONS_WIDTHS = (1920, 1280, 960)
-# Wikimedia refuse les clients qui se font passer pour un navigateur (« robot policy ») : on dit qui on est
-CLIENT = "haprod-studio/1.0 (local video studio)"
 COMMONS_API = "https://commons.wikimedia.org/w/api.php?action=query&prop=imageinfo&iiprop=extmetadata&format=json&titles=File:"
 
 
@@ -139,12 +137,12 @@ def _download(url: str, stem: Path) -> Path:
         time.sleep(1)
         try:
             return asset_tasks.fetch_image(
-                f"https://upload.wikimedia.org/wikipedia/commons/thumb/{a}/{ab}/{name}/{width}px-{name}", stem, CLIENT)
+                f"https://upload.wikimedia.org/wikipedia/commons/thumb/{a}/{ab}/{name}/{width}px-{name}", stem)
         except Exception as e:
             last = e
     # plus étroite que la plus petite vignette : l'original
     try:
-        return asset_tasks.fetch_image(url, stem, CLIENT)
+        return asset_tasks.fetch_image(url, stem)
     except Exception as e:
         raise last or e
 
@@ -157,7 +155,7 @@ def commons_rights(url: str) -> dict | None:
         return None
     try:
         req = urllib.request.Request(COMMONS_API + quote(unquote(match[3])),
-                                     headers={"User-Agent": CLIENT})
+                                     headers={"User-Agent": settings.web_client()})
         with urllib.request.urlopen(req, timeout=15, context=asset_tasks.SSL_CONTEXT) as res:
             pages = json.loads(res.read())["query"]["pages"]
         meta = next(iter(pages.values()))["imageinfo"][0]["extmetadata"]

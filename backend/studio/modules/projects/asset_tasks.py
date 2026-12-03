@@ -17,24 +17,33 @@ import certifi
 from ...core import jobs
 from ...core.system import browser
 from ...core.tasks import TaskContext
+from ..settings import service as settings
 from . import assets, prompts, service
 
 MAX_IMAGE = 25 * 1024 * 1024
 IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif",
                "image/svg+xml": ".svg", "image/avif": ".avif"}
-# certains sites (Wikimedia notamment) refusent les clients sans User-Agent
+# certains sites refusent les clients sans User-Agent
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 # les certificats de certifi (dépendance de yt-dlp) : ceux de Windows vus par Python peuvent être périmés
 SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+# Wikimedia refuse les logiciels qui se font passer pour un navigateur (« robot policy ») : on lui dit qui on
+# est, avec le contact des Réglages
+WIKIMEDIA = ("wikimedia.org", "wikipedia.org")
 CAPTURE_SIZE = (1920, 1080)
 CAPTURE_TIMEOUT = 60
 
 
-def fetch_image(url: str, dest_stem: Path, client: str = USER_AGENT) -> Path:
-    """Télécharge `url` si c'est bien une image ; rend le fichier (extension d'après le type). `client` : le
-    nom annoncé au site."""
+def is_wikimedia(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == site or host.endswith("." + site) for site in WIKIMEDIA)
+
+
+def fetch_image(url: str, dest_stem: Path) -> Path:
+    """Télécharge `url` si c'est bien une image ; rend le fichier (extension d'après le type)."""
     if urlparse(url).scheme not in ("http", "https"):
         raise ValueError("lien non web")
+    client = settings.web_client() if is_wikimedia(url) else USER_AGENT
     req = urllib.request.Request(url, headers={"User-Agent": client, "Accept": "image/*,*/*;q=0.5"})
     with urllib.request.urlopen(req, timeout=20, context=SSL_CONTEXT) as res:
         ctype = (res.headers.get("Content-Type") or "").split(";")[0].strip().lower()

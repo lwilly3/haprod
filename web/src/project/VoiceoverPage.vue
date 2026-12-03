@@ -35,6 +35,7 @@ interface View {
   visuals: { items: { id: string; name: string; caption: string; credit: string; sequence: string | null; pinned: boolean; v: number;
       /** trouvée sur internet par l'assistant : d'où, sous quelle licence, pourquoi ; `checked` : gardée par l'auteur */
       found?: { page: string; url: string; license: string; why: string; sequence: string }; checked?: boolean }[];
+    contact: boolean;
     search: { status: string; running: boolean; error: string | null; activity: string | null; added: number | null; rejected: number | null; unseen: boolean } | null;
     job: { status: string; running: boolean; error: string | null } | null };
   /** la carte de chaque séquence qui en porte une : un chiffre, une date ou une citation à l'écran */
@@ -466,6 +467,9 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
             </span>
             <span v-else class="hint">{{ t("voiceover.visuals.search.hint") }}</span>
           </div>
+          <p v-if="!view.visuals.contact" class="hint">
+            {{ t("voiceover.visuals.search.noContact") }} <RouterLink to="/settings/services">{{ t("voiceover.visuals.search.openSettings") }}</RouterLink>
+          </p>
           <p v-if="view.visuals.search?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.visuals.search.error }) }}</p>
           <div class="bar">
             <span class="muted">{{ t("voiceover.cards.title") }}</span>

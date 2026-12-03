@@ -124,6 +124,8 @@ export default {
       hint: "The assistant looks for reusable images for the sequences, downloads them, looks at them and puts them in the basket. Until you keep an image, the short does not show it.",
       result: "{added} image(s) added to the basket, {rejected} dropped (dead link, too small or off topic).",
       unseen: "The assistant could not look at the images: check them yourself.",
+      noContact: "Wikimedia Commons will refuse its images until a contact is filled in.",
+      openSettings: "Open Settings",
       for: "For “{sequence}”:",
       page: "see the page",
       noLicense: "licence not stated",

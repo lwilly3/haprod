@@ -185,6 +185,19 @@ def put_publish(values: dict):
     return service.save_publish_settings(values)
 
 
+@router.get("/web")
+def get_web():
+    return service.web_settings()
+
+
+@router.put("/web")
+def put_web(values: dict):
+    try:
+        return service.save_web_settings(values)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 class Ytwatch(BaseModel):
     url: str = ""
     token: str = ""

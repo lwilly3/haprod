@@ -185,6 +185,9 @@ export default {
   claudeDefault: "Par défaut",
   claudeModels: { haiku: "Haiku", sonnet: "Sonnet", opus: "Opus" },
   transcription: "Transcription",
+  webContact: "Contact pour les sites d’images",
+  webContactHint: "Wikimedia Commons refuse les logiciels qui ne disent pas comment joindre leur utilisateur. Mets ici une adresse e-mail ou l’adresse de ton site : elle est envoyée à Wikimedia, et seulement à Wikimedia, avec chaque image demandée. Vide : la recherche d’images fonctionne, mais perd la plupart des images libres.",
+  webContactPlaceholder: "contact@exemple.fr ou https://exemple.fr",
   engines: {
     whisper: { label: "Whisper", hint: "Local" },
     elevenlabs: { label: "ElevenLabs", placeholder: "Clé API ElevenLabs" },
