@@ -13,7 +13,7 @@ import { toast } from "../lib/toast";
 import { upload } from "../lib/upload";
 import { open, refresh, store } from "./store";
 
-type Backdrop = { style: string; category: string; by: "author" | "assistant" };
+type Backdrop = { mode: "auto" | "manual"; style: string; category: string | null; animated: boolean };
 type PlatformText = { title: string; text: string; tags: string[] };
 interface Sequence { id: string; title: string; text: string; words: number; status: "todo" | "ready" | "stale"; seconds: number | null; warnings: string[]; at: number | null; intent: string; target: number; done: string;
   /** les extraits des sources retrouvés pour cette séquence ; null : rien n'a été contrôlé (pas de sources, texte écrit à la main) */
@@ -28,7 +28,8 @@ interface Publish {
 interface Proposal { source: "library" | "free"; rel?: string; id?: string; title: string; creator?: string; license?: string; preview?: string; duration: number | null; why: string }
 interface View {
   publish: Publish;
-  settings: { voice: string | null; title: string; kicker: string; pace: "tight" | "normal" | "calm"; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null; backdrop: Backdrop | null };
+  settings: { voice: string | null; title: string; kicker: string; pace: "tight" | "normal" | "calm"; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null; backdrop: Backdrop | null; topic: string | null };
+  topic_job: { status: string; running: boolean; error: string | null } | null;
   backdrops: { styles: string[]; categories: { key: string; color: string }[] };
   speech: { installed: boolean; model: string | null; voices: { id: string; nom: string; prepared: boolean }[] };
   chain: { status: string; running: boolean; error: string | null; progress: number; stage: string | null; activity: string | null;
@@ -95,7 +96,7 @@ watch(pid, async (id) => {
 
 usePolling(async () => {
   receive(await api<View>(base.value));
-  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running || view.value?.chain?.running || view.value?.visuals.job?.running || view.value?.visuals.search?.running || view.value?.cards.job?.running || view.value?.export.job?.running ? 1000 : 5000;
+  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running || view.value?.topic_job?.running || view.value?.chain?.running || view.value?.visuals.job?.running || view.value?.visuals.search?.running || view.value?.cards.job?.running || view.value?.export.job?.running ? 1000 : 5000;
 });
 
 async function act(run: () => Promise<View>) {
@@ -195,20 +196,25 @@ const seqTitle = (id: string) => view.value?.sequences.find((s) => s.id === id)?
 const placeVisuals = () => act(() => post<View>(`${base.value}/visuals/place`));
 const removeBackground = () => act(() => del<View>(`${base.value}/background`));
 
-// les fonds du studio : un style et une rubrique (sa teinte). Tant que rien n'est choisi, la rubrique
-// cliquée ne sert qu'à montrer les styles dans sa teinte.
-const browsed = ref<string | null>(null);
-const backdropCategory = computed(() => browsed.value ?? view.value?.settings.backdrop?.category ?? view.value?.backdrops.categories[0]?.key ?? "");
-function pickCategory(category: string) {
-  browsed.value = category;
+// les fonds du studio : un style et une rubrique (sa teinte). En automatique, la rubrique est celle que
+// l'assistant donne au sujet ; en manuel, celle que l'auteur clique.
+type BackdropMode = "none" | "auto" | "manual";
+const backdropMode = computed<BackdropMode>(() => view.value?.settings.backdrop?.mode ?? "none");
+const backdropCategory = computed(() => {
+  const chosen = view.value?.settings.backdrop;
+  const fallback = view.value?.backdrops.categories[0]?.key ?? "";
+  return (chosen?.mode === "manual" ? chosen.category : view.value?.settings.topic) ?? fallback;
+});
+function setBackdrop(patch: Partial<Backdrop>) {
   const current = view.value?.settings.backdrop;
-  if (current) save({ backdrop: { style: current.style, category } });
+  save({ backdrop: { mode: "manual", style: view.value?.backdrops.styles[0], animated: false, ...current, ...patch } });
 }
-const pickStyle = (style: string) => save({ backdrop: { style, category: backdropCategory.value } });
-function clearBackdrop() {
-  browsed.value = null;
-  save({ backdrop: null });
+function setBackdropMode(mode: BackdropMode) {
+  if (mode === "none") save({ backdrop: null });
+  // en passant en manuel, on part de la teinte affichée
+  else setBackdrop(mode === "manual" ? { mode, category: backdropCategory.value } : { mode });
 }
+const askTopic = () => act(() => post<View>(`${base.value}/backdrop/topic`));
 const removeMusic = () => act(() => del<View>(`${base.value}/music`));
 
 /** Les musiques libres de droits cherchées en ligne (la recherche de la bibliothèque) : écoutées, puis prises. */
@@ -464,19 +470,42 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
         <div class="backdrops">
           <div class="bar">
             <span class="muted">{{ t("voiceover.backdrops.title") }}</span>
-            <button v-for="c in view.backdrops.categories" :key="c.key" class="swatch" :class="{ on: c.key === backdropCategory }"
-              :style="{ background: c.color }" :title="t(`voiceover.backdrops.categories.${c.key}`)" :disabled="busy" @click="pickCategory(c.key)" />
-            <span>{{ t(`voiceover.backdrops.categories.${backdropCategory}`) }}</span>
-            <span v-if="view.settings.backdrop?.by === 'assistant'" class="tag">{{ t("voiceover.backdrops.byAssistant") }}</span>
-            <button v-if="view.settings.backdrop" class="btn sm" :disabled="busy" @click="clearBackdrop">{{ t("voiceover.backdrops.none") }}</button>
+            <span class="modes">
+              <button v-for="m in (['none', 'auto', 'manual'] as BackdropMode[])" :key="m" :class="{ on: m === backdropMode }" :disabled="busy" @click="setBackdropMode(m)">
+                {{ t(`voiceover.backdrops.modes.${m}`) }}
+              </button>
+            </span>
+            <span class="hint">{{ t(`voiceover.backdrops.modeHints.${backdropMode}`) }}</span>
           </div>
-          <div class="bar">
-            <button v-for="s in view.backdrops.styles" :key="s" class="backdrop" :class="{ on: view.settings.backdrop?.style === s }" :disabled="busy" @click="pickStyle(s)">
-              <img :src="`${base}/backdrops/${s}/${backdropCategory}`" alt="" loading="lazy">
-              <span>{{ t(`voiceover.backdrops.styles.${s}`) }}</span>
-            </button>
-          </div>
-          <span class="hint">{{ view.settings.background && view.settings.backdrop ? t("voiceover.backdrops.hidden") : t("voiceover.backdrops.hint") }}</span>
+          <template v-if="view.settings.backdrop">
+            <div v-if="backdropMode === 'auto'" class="bar">
+              <span class="swatch on" :style="{ background: view.backdrops.categories.find((c) => c.key === backdropCategory)?.color }" />
+              <span v-if="view.topic_job?.running" class="muted">{{ t("voiceover.backdrops.asking") }}</span>
+              <span v-else-if="view.settings.topic">{{ t("voiceover.backdrops.topic", { topic: t(`voiceover.backdrops.categories.${view.settings.topic}`) }) }}</span>
+              <span v-else class="muted">{{ t("voiceover.backdrops.noTopic") }}</span>
+              <button class="btn sm" :disabled="busy || !!view.topic_job?.running || !view.sequences.length" @click="askTopic">
+                {{ view.settings.topic ? t("voiceover.backdrops.askAgain") : t("voiceover.backdrops.ask") }}
+              </button>
+              <span v-if="view.topic_job?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.topic_job.error }) }}</span>
+            </div>
+            <div v-else class="bar">
+              <button v-for="c in view.backdrops.categories" :key="c.key" class="swatch" :class="{ on: c.key === backdropCategory }"
+                :style="{ background: c.color }" :title="t(`voiceover.backdrops.categories.${c.key}`)" :disabled="busy" @click="setBackdrop({ category: c.key })" />
+              <span>{{ t(`voiceover.backdrops.categories.${backdropCategory}`) }}</span>
+            </div>
+            <div class="bar">
+              <button v-for="s in view.backdrops.styles" :key="s" class="backdrop" :class="{ on: view.settings.backdrop.style === s }" :disabled="busy" @click="setBackdrop({ style: s })">
+                <img :src="`${base}/backdrops/${s}/${backdropCategory}`" alt="" loading="lazy">
+                <span>{{ t(`voiceover.backdrops.styles.${s}`) }}</span>
+              </button>
+            </div>
+            <label class="check">
+              <input type="checkbox" :checked="view.settings.backdrop.animated" :disabled="busy" @change="setBackdrop({ animated: ($event.target as HTMLInputElement).checked })">
+              <span>{{ t("voiceover.backdrops.animated") }}</span>
+              <span class="hint">{{ t("voiceover.backdrops.animatedHint") }}</span>
+            </label>
+            <span v-if="view.settings.background" class="hint">{{ t("voiceover.backdrops.hidden") }}</span>
+          </template>
         </div>
         <div class="visuals">
           <div class="bar">
@@ -822,6 +851,10 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .why { margin: 0 0 0 38px; }
 .backdrops { display: flex; flex-direction: column; gap: 8px; }
 .swatch { width: 20px; height: 20px; border-radius: 999px; border: 2px solid transparent; padding: 0; cursor: pointer; }
+.modes { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.modes button { border: 0; background: none; padding: 4px 12px; font-size: 13px; cursor: pointer; color: inherit; }
+.modes button + button { border-left: 1px solid var(--line); }
+.modes button.on { background: var(--ink); color: #fff; }
 .swatch.on { border-color: var(--ink); box-shadow: 0 0 0 2px #fff inset; }
 .backdrop { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 3px; border: 2px solid transparent; border-radius: 6px; background: none; cursor: pointer; font-size: 12px; color: inherit; }
 .backdrop.on { border-color: var(--ink); }

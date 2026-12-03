@@ -214,7 +214,7 @@ def write_script(ctx: TaskContext, pid: str, project: dict) -> list[str]:
     _save(pid, output["sequences"])
     script.attach_outline(pid, _outline(project))
     _support(pid, output["sequences"])
-    voiceover.suggest_backdrop(pid, str(output.get("topic") or ""))
+    voiceover.set_topic(pid, str(output.get("topic") or ""))
     return [str(x).strip() for x in output.get("to_check") or [] if str(x).strip()]
 
 

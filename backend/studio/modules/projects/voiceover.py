@@ -13,8 +13,9 @@ Chaque séquence a son audio, qui s'écoute et se refait seul. L'audio est daté
   voiceover/voix.wav            la voix entière, les séquences bout à bout
   voiceover/music.<ext>         la musique déposée (sinon celle prise dans la bibliothèque, "music_lib", sinon une
                                 nappe de synthèse) ; "music_gain" la monte ou la baisse, "music_on" la coupe
-  voiceover/background.<ext>    le fond déposé, image ou vidéo ; sinon un fond du studio ("backdrop" : un style et
-                                une rubrique, animations/backdrops.py), sinon un dégradé de la charte
+  voiceover/background.<ext>    le fond déposé, image ou vidéo ; sinon un fond du studio ("backdrop" : un style, une
+                                rubrique, fixe ou animé, animations/backdrops.py), sinon un dégradé de la charte.
+                                En mode automatique, la rubrique est celle que l'assistant donne au sujet ("topic")
   voiceover/short/              le dossier de rendu ; renders/short.mp4 le fichier fini
 
 Le chemin de la voix au fichier est celui de animations/voiceover.py.
@@ -69,16 +70,40 @@ def _read(pid: str) -> dict:
             "numbers": data.get("numbers", True), "music_on": data.get("music_on", True),
             "music_lib": data.get("music_lib"), "music_gain": float(data.get("music_gain") or 0), "sequences": data.get("sequences") or {},
             "backdrop": _backdrop(data.get("backdrop")),
+            "topic": _topic(data),
+            "backdrop_off": bool(data.get("backdrop_off")),
             "render": data.get("render"), "publish": data.get("publish") or {}}
 
 
+def _topic(data: dict) -> str | None:
+    """La rubrique donnée par l'assistant ; dans la forme d'avant les modes, c'était la teinte qu'il avait posée."""
+    old = data.get("backdrop") if isinstance(data.get("backdrop"), dict) else {}
+    topic = data.get("topic") or (old.get("category") if old.get("by") == "assistant" else None)
+    return topic if topic in backdrops.TOPICS else None
+
+
 def _backdrop(value) -> dict | None:
-    """Le fond du studio choisi : {style, category, by}. `by` : "author", ou "assistant" tant que l'auteur n'y
-    a pas touché."""
-    if not isinstance(value, dict) or not backdrops.known(value.get("style"), value.get("category")):
+    """Le fond du studio choisi : {mode, style, category, animated}. Mode "auto" : la rubrique (la teinte) est
+    celle que l'assistant donne au sujet, et `category` ne compte pas ; "manual" : celle que l'auteur a choisie."""
+    if not isinstance(value, dict) or value.get("style") not in backdrops.STYLES:
         return None
-    return {"style": value["style"], "category": value["category"],
-            "by": "assistant" if value.get("by") == "assistant" else "author"}
+    # "by" : la forme d'avant les modes
+    auto = value.get("mode") == "auto" or value.get("by") == "assistant"
+    category = value.get("category") if value.get("category") in backdrops.TINTS else None
+    if not auto and not category:
+        return None
+    return {"mode": "auto" if auto else "manual", "style": value["style"], "category": category,
+            "animated": bool(value.get("animated"))}
+
+
+def _shown_backdrop(data: dict) -> dict | None:
+    """Le fond du studio tel que le short le montre : en automatique, à la teinte de la rubrique du sujet
+    (« infos » tant que l'assistant ne l'a pas donnée)."""
+    chosen = data["backdrop"]
+    if not chosen:
+        return None
+    category = (data["topic"] or backdrops.FALLBACK) if chosen["mode"] == "auto" else chosen["category"]
+    return {**chosen, "category": category}
 
 
 def _write(pid: str, data: dict) -> None:
@@ -224,21 +249,36 @@ def _uploaded_background(pid: str) -> Path | None:
     return found[0] if found else None
 
 
-def background(pid: str) -> Path | None:
-    """Le fond du short : celui que l'auteur a déposé, sinon le fond du studio choisi, sinon None (le dégradé)."""
-    chosen = _read(pid)["backdrop"]
-    return _uploaded_background(pid) or (backdrops.path(chosen["style"], chosen["category"]) if chosen else None)
+def background(pid: str, on_progress=None, check_cancel=None) -> Path | None:
+    """Le fond du short : celui que l'auteur a déposé, sinon le fond du studio choisi, sinon None (le dégradé).
+    Un fond animé est fabriqué ici la première fois : c'est le rendu qui appelle, pas l'écran."""
+    uploaded = _uploaded_background(pid)
+    shown = _shown_backdrop(_read(pid))
+    if uploaded or not shown:
+        return uploaded
+    if shown["animated"]:
+        return backdrops.video(shown["style"], shown["category"], on_progress, check_cancel)
+    return backdrops.path(shown["style"], shown["category"])
 
 
-def suggest_backdrop(pid: str, topic: str) -> None:
-    """La rubrique que l'assistant donne au sujet règle la teinte du fond, tant que l'auteur n'a pas choisi
-    lui-même ; le style déjà là est gardé."""
-    data = _read(pid)
-    current = data["backdrop"]
-    if topic not in backdrops.TOPICS or (current and current["by"] == "author"):
+def _background_stamp(pid: str) -> str:
+    """Ce qui date le fond dans l'empreinte du short, sans rien fabriquer."""
+    uploaded = _uploaded_background(pid)
+    if uploaded:
+        return f"{uploaded.name}:{uploaded.stat().st_mtime_ns}"
+    shown = _shown_backdrop(_read(pid))
+    return f"{shown['style']}-{shown['category']}-{shown['animated']}-v{backdrops.VERSION}" if shown else ""
+
+
+def set_topic(pid: str, topic: str) -> None:
+    """La rubrique que l'assistant donne au sujet. Elle règle la teinte du fond en mode automatique ; un épisode
+    qui n'a encore aucun choix de fond passe en automatique, dans le style par défaut."""
+    if topic not in backdrops.TOPICS:
         return
-    data["backdrop"] = {"style": current["style"] if current else backdrops.DEFAULT_STYLE, "category": topic,
-                        "by": "assistant"}
+    data = _read(pid)
+    data["topic"] = topic
+    if data["backdrop"] is None and not data["backdrop_off"]:
+        data["backdrop"] = {"mode": "auto", "style": backdrops.DEFAULT_STYLE, "category": None, "animated": False}
     _write(pid, data)
 
 
@@ -409,7 +449,7 @@ def _render_print(pid: str, data: dict, project: dict, items: list[dict], voice_
 
     stamp = lambda path: f"{path.name}:{path.stat().st_mtime_ns}" if path else ""  # noqa: E731
     parts = [*(_print(s["text"], voice_id, data["pace"]) for s in items), _title(data, project), _kicker(data, project),
-             str(data["numbers"]), stamp(music(pid)) if data["music_on"] else "sans musique", stamp(background(pid)),
+             str(data["numbers"]), stamp(music(pid)) if data["music_on"] else "sans musique", _background_stamp(pid),
              *([shown] if (shown := visuals.stamp(pid)) else []),
              *([posed] if (posed := visuals.cards_stamp(pid)) else []),
              str(short.MUSIC_LEVEL + data["music_gain"]), short.PAD if data["music_on"] and not music(pid) else ""]
@@ -447,7 +487,7 @@ def view(pid: str, project: dict) -> dict:
                      "numbers": data["numbers"], "music": _music_name(pid), "music_on": data["music_on"],
                      "music_lib": data["music_lib"] if _library_music(data["music_lib"]) else None,
                      "music_gain": data["music_gain"], "music_credit": (_music_credit(pid) or {}).get("line"),
-                     "background": _background_view(pid), "backdrop": data["backdrop"]},
+                     "background": _background_view(pid), "backdrop": data["backdrop"], "topic": data["topic"]},
         # les fonds du studio : les styles, et les rubriques avec leur teinte
         "backdrops": backdrops.catalog(),
         # le projet se fait sans tournage : l'interface n'en montre plus les étapes de tournage et de montage
@@ -484,9 +524,11 @@ def set_settings(pid: str, values: dict) -> None:
         data["music_on"] = bool(values["music_on"])
     if "backdrop" in values:
         chosen = values["backdrop"]
-        if chosen is not None and not (isinstance(chosen, dict) and backdrops.known(chosen.get("style"), chosen.get("category"))):
+        if chosen is not None and _backdrop(chosen) is None:
             raise ValueError("fond inconnu")
-        data["backdrop"] = {"style": chosen["style"], "category": chosen["category"], "by": "author"} if chosen else None
+        data["backdrop"] = _backdrop(chosen)
+        # « Aucun » est un choix : l'assistant ne remet pas de fond en écrivant le script
+        data["backdrop_off"] = chosen is None
     if "music_gain" in values:
         low, high = MUSIC_GAIN_RANGE
         data["music_gain"] = round(max(low, min(float(values["music_gain"] or 0), high)), 1)
@@ -679,10 +721,14 @@ def run_render(ctx: TaskContext) -> None:
             spans[piece["sequence"]] = (first, piece["end"])
         return [{**found[sid], "start": span[0], "end": span[1]} for sid, span in spans.items() if sid in found]
 
+    # un fond animé du studio se fabrique la première fois qu'un short le demande
+    ctx.state["activity"] = "prépare le fond"
+    ctx.save(force=True)
+    backdrop = background(pid, check_cancel=ctx.check_cancel)
     ctx.set_status("working")
     measures = short.produce(
         folder / "short", folder / "voix.wav", text, title=_title(data, project), kicker=_kicker(data, project),
-        music=music(pid) if data["music_on"] else False, music_gain=data["music_gain"], background=background(pid), language=settings.language(), numbers=data["numbers"], redo=redo,
+        music=music(pid) if data["music_on"] else False, music_gain=data["music_gain"], background=backdrop, language=settings.language(), numbers=data["numbers"], redo=redo,
         visuals=shown, cards=posed,
         engine=transcript._pick_engine(), on_stage=on_stage, on_progress=on_progress, check_cancel=ctx.check_cancel)
     data = _read(pid)

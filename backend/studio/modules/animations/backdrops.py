@@ -7,15 +7,20 @@ Tout est calculé (aucune image prise ailleurs), donc libre de droits. Un fond e
 qu'on le demande, puis gardé dans data/fonds/ ; VERSION change quand un dessin change, pour refaire les fichiers.
 Les fonds restent sombres : le short pose dessus des sous-titres et des cartes en clair.
 """
+import subprocess
 import threading
 from pathlib import Path
 
 from ...config import DATA_DIR
+from ...core.system import tool
 
 W, H = 1080, 1920
 RATIO = H / W
 THUMB = (216, 384)
-VERSION = 1
+VERSION = 2
+# la version animée : une boucle de tant de secondes, qui se referme sans saut
+LOOP_SECONDS = 8
+FPS = 30
 FOLDER = DATA_DIR / "fonds"
 
 # les teintes des rubriques des cartes info (module Social) ; « infos » sert quand aucune autre ne convient
@@ -26,6 +31,7 @@ TINTS = {
 }
 # « urgent » est réservé à l'auteur, comme sur les cartes : l'assistant ne le choisit pas
 TOPICS = tuple(key for key in TINTS if key != "urgent")
+FALLBACK = "infos"
 DEFAULT_STYLE = "encre"
 INK = "#0A1628"
 WHITE = "#FFFFFF"
@@ -70,73 +76,93 @@ class _Canvas:
         return self.np.clip(0.5 - signed / (2 * soft), 0, 1)
 
 
-def encre(c: _Canvas, tint: str):
-    # l'habillage « Encre » des cartes : fond encre, halo de la teinte en bas à droite
+# Chaque style se dessine à un instant `t` de sa boucle (de 0 à 1) ; tout mouvement est périodique en t, donc
+# la boucle se referme sans saut. L'image fixe est l'instant 0.
+
+def _turn(c: _Canvas, t: float, shift: float = 0.0) -> tuple[float, float]:
+    angle = 2 * c.np.pi * (t + shift)
+    return float(c.np.sin(angle)), float(c.np.cos(angle))
+
+
+def encre(c: _Canvas, tint: str, t: float):
+    # l'habillage « Encre » des cartes : fond encre, halo de la teinte en bas à droite ; le halo respire et dérive
+    s, co = _turn(c, t)
+    cx, cy = 1.0 - 0.16 * (1 - co) / 2, RATIO - 0.22 * (1 - co) / 2 + 0.07 * s
     image = c.flat(INK)
-    halo = c.np.clip(1 - c.dist(1.0, RATIO) / 1.45, 0, 1) ** 1.6
+    halo = c.np.clip(1 - c.dist(cx, cy) / (1.45 + 0.12 * s), 0, 1) ** 1.6
     image = c.over(image, tint, halo * 0.85)
-    return c.over(image, c.blend(tint, WHITE, 0.35), c.glow(1.0, RATIO, 0.35) * 0.35)
+    return c.over(image, c.blend(tint, WHITE, 0.35), c.glow(cx, cy, 0.35) * 0.35)
 
 
-def couleur(c: _Canvas, tint: str):
-    # l'habillage « Couleur pleine » : la teinte donne le fond, le bas s'assombrit
+def couleur(c: _Canvas, tint: str, t: float):
+    # l'habillage « Couleur pleine » : la teinte donne le fond, le bas s'assombrit ; une lueur traverse le haut
+    s, co = _turn(c, t)
     image = c.flat(c.blend(tint, INK, 0.12))
-    image = c.over(image, c.blend(tint, WHITE, 0.25), c.glow(0.1, 0.15, 0.9) * 0.4)
+    image = c.over(image, c.blend(tint, WHITE, 0.25), c.glow(0.1 + 0.7 * (1 - co) / 2, 0.15 + 0.3 * s, 0.9) * 0.4)
     return c.over(image, INK, (c.y / RATIO) ** 1.4 * 0.6)
 
 
-def aurore(c: _Canvas, tint: str):
-    # des nappes de couleur fondues les unes dans les autres
+def aurore(c: _Canvas, tint: str, t: float):
+    # des nappes de couleur fondues les unes dans les autres, qui tournent lentement chacune à son pas
+    def at(cx: float, cy: float, rx: float, ry: float, shift: float) -> tuple[float, float]:
+        s, co = _turn(c, t, shift)
+        return cx + rx * s, cy + ry * co
+
     image = c.flat(INK)
-    image = c.over(image, tint, c.glow(0.15, 0.3, 0.75) * 0.9)
-    image = c.over(image, c.blend(tint, WHITE, 0.4), c.glow(0.95, 0.75, 0.45) * 0.55)
-    image = c.over(image, c.blend(tint, "#2A3B99", 0.6), c.glow(0.25, 1.45, 0.7) * 0.8)
-    return c.over(image, INK, c.glow(0.85, 1.75, 0.5) * 0.6)
+    image = c.over(image, tint, c.glow(*at(0.15, 0.3, 0.18, 0.14, 0.0), 0.75) * 0.9)
+    image = c.over(image, c.blend(tint, WHITE, 0.4), c.glow(*at(0.95, 0.75, 0.2, 0.22, 0.33), 0.45) * 0.55)
+    image = c.over(image, c.blend(tint, "#2A3B99", 0.6), c.glow(*at(0.25, 1.45, 0.22, 0.16, 0.66), 0.7) * 0.8)
+    return c.over(image, INK, c.glow(*at(0.85, 1.75, 0.12, 0.1, 0.5), 0.5) * 0.6)
 
 
-def faisceaux(c: _Canvas, tint: str):
-    # des bandes de lumière en diagonale
+def faisceaux(c: _Canvas, tint: str, t: float):
+    # des bandes de lumière en diagonale, qui glissent les unes contre les autres
     image = c.over(c.flat(c.blend(INK, tint, 0.3)), INK, (c.y / RATIO) * 0.55)
     across = c.x * 0.82 + c.y * 0.57
     light = c.blend(tint, WHITE, 0.3)
-    for center, width, alpha in ((0.25, 0.10, 0.5), (0.52, 0.035, 0.35), (0.78, 0.17, 0.42), (1.12, 0.06, 0.3),
-                                 (1.42, 0.13, 0.36)):
-        band = c.edge(c.np.abs(across - center) - width / 2, 0.012)
-        image = c.over(image, light, band * alpha * (1 - c.y / RATIO * 0.5))
+    bands = ((0.25, 0.10, 0.5), (0.52, 0.035, 0.35), (0.78, 0.17, 0.42), (1.12, 0.06, 0.3), (1.42, 0.13, 0.36))
+    for index, (center, width, alpha) in enumerate(bands):
+        s, co = _turn(c, t, index * 0.23)
+        band = c.edge(c.np.abs(across - center - 0.07 * s) - width / 2, 0.012)
+        image = c.over(image, light, band * alpha * (0.85 + 0.15 * co) * (1 - c.y / RATIO * 0.5))
     return image
 
 
-def trame(c: _Canvas, tint: str):
-    # une trame de points qui grossissent vers un coin, comme une impression tramée
+def trame(c: _Canvas, tint: str, t: float):
+    # une trame de points qui grossissent vers un coin, comme une impression tramée ; une vague la parcourt
     image = c.over(c.flat(c.blend(INK, tint, 0.5)), INK, c.glow(0.0, 0.0, 1.1) * 0.75)
     step = 1 / 18
     gx, gy = (c.x % step) - step / 2, (c.y % step) - step / 2
     weight = c.np.clip(c.dist(0.0, 0.0) / 2.0, 0, 1) ** 1.3
     # le rayon se lit au centre de chaque maille, pas point par point : sinon les ronds se déforment
-    cell = c.np.clip(c.np.hypot(c.x - gx, c.y - gy) / 2.0, 0, 1) ** 1.3
-    dots = c.edge(c.np.hypot(gx, gy) - cell * step * 0.44, PX * 1.2)
+    far = c.np.hypot(c.x - gx, c.y - gy)
+    cell = c.np.clip(far / 2.0, 0, 1) ** 1.3 * (1 + 0.22 * c.np.sin(2 * c.np.pi * (t - far * 0.9)))
+    dots = c.edge(c.np.hypot(gx, gy) - c.np.clip(cell, 0, 1.1) * step * 0.44, PX * 1.2)
     return c.over(image, c.blend(tint, WHITE, 0.3), dots * (0.25 + weight * 0.5))
 
 
-def ondes(c: _Canvas, tint: str):
-    # des ondes qui partent d'un point, comme une antenne qui émet
+def ondes(c: _Canvas, tint: str, t: float):
+    # des ondes qui partent d'un point, comme une antenne qui émet : chaque cercle prend la place du suivant
+    s, co = _turn(c, t)
     cx, cy = 0.5, RATIO * 0.66
-    image = c.over(c.flat(INK), tint, c.glow(cx, cy, 0.8) * 0.75)
+    image = c.over(c.flat(INK), tint, c.glow(cx, cy, 0.8 + 0.04 * s) * 0.75)
     radius = c.dist(cx, cy)
     step = 0.085
-    rings = c.edge(c.np.abs((radius % step) - step / 2) - 0.0022, PX * 1.2)
+    rings = c.edge(c.np.abs(((radius - t * step) % step) - step / 2) - 0.0022, PX * 1.2)
     image = c.over(image, c.blend(tint, WHITE, 0.55), rings * c.np.clip(1 - radius / 1.25, 0, 1) ** 1.3 * 0.75)
-    return c.over(image, c.blend(tint, WHITE, 0.6), c.edge(radius - 0.018, PX * 1.5))
+    return c.over(image, c.blend(tint, WHITE, 0.6), c.edge(radius - 0.018 - 0.004 * (1 - co), PX * 1.5))
 
 
-def blocs(c: _Canvas, tint: str):
-    # de grandes formes en aplat, façon affiche
+def blocs(c: _Canvas, tint: str, t: float):
+    # de grandes formes en aplat, façon affiche ; les disques respirent, le filet glisse
+    s, co = _turn(c, t)
+    s2, _ = _turn(c, t, 0.25)
     image = c.flat(c.blend(INK, tint, 0.18))
-    image = c.over(image, c.blend(tint, INK, 0.1), c.edge(c.dist(1.05, 0.2) - 0.62))
-    image = c.over(image, c.blend(tint, WHITE, 0.22), c.edge(c.dist(1.05, 0.2) - 0.3))
-    image = c.over(image, c.blend(tint, INK, 0.35), c.edge(c.dist(-0.05, RATIO + 0.05) - 0.8))
-    image = c.over(image, tint, c.edge(c.dist(-0.05, RATIO + 0.05) - 0.5))
-    slant = (c.x * 0.6 + c.y * 0.8) - 0.98
+    image = c.over(image, c.blend(tint, INK, 0.1), c.edge(c.dist(1.05, 0.2) - 0.62 - 0.03 * s))
+    image = c.over(image, c.blend(tint, WHITE, 0.22), c.edge(c.dist(1.05, 0.2) - 0.3 - 0.03 * s2))
+    image = c.over(image, c.blend(tint, INK, 0.35), c.edge(c.dist(-0.05, RATIO + 0.05) - 0.8 + 0.03 * s2))
+    image = c.over(image, tint, c.edge(c.dist(-0.05, RATIO + 0.05) - 0.5 + 0.03 * s))
+    slant = (c.x * 0.6 + c.y * 0.8) - 0.98 - 0.06 * s
     return c.over(image, c.blend(tint, WHITE, 0.4), c.edge(c.np.abs(slant) - 0.008))
 
 
@@ -144,14 +170,20 @@ STYLES = {"encre": encre, "couleur": couleur, "aurore": aurore, "faisceaux": fai
           "ondes": ondes, "blocs": blocs}
 
 
+def _grain(c: _Canvas, category: str):
+    # un grain léger : sans lui, les dégradés montrent des paliers une fois en JPEG puis en vidéo
+    return c.np.random.default_rng(list(TINTS).index(category)).normal(0, 2.2, (H, W, 1)).astype(c.np.float32)
+
+
+def _frame(c: _Canvas, style: str, category: str, t: float, grain):
+    return c.np.clip(STYLES[style](c, TINTS[category], t) + grain, 0, 255).astype(c.np.uint8)
+
+
 def _draw(style: str, category: str):
     from PIL import Image
 
     c = _Canvas()
-    image = STYLES[style](c, TINTS[category])
-    # un grain léger : sans lui, les dégradés montrent des paliers une fois en JPEG puis en vidéo
-    grain = c.np.random.default_rng(list(TINTS).index(category)).normal(0, 2.2, (H, W, 1)).astype(c.np.float32)
-    return Image.fromarray(c.np.clip(image + grain, 0, 255).astype(c.np.uint8), "RGB")
+    return Image.fromarray(_frame(c, style, category, 0.0, _grain(c, category)), "RGB")
 
 
 def known(style, category) -> bool:
@@ -181,6 +213,47 @@ def path(style: str, category: str, thumb: bool = False) -> Path:
             Image.open(full).resize(THUMB, Image.LANCZOS).save(part, format="JPEG", quality=85)
             part.replace(small)
     return wanted
+
+
+def video_path(style: str, category: str) -> Path:
+    """Où se range la version animée d'un fond, fabriquée ou non."""
+    if not known(style, category):
+        raise ValueError("fond inconnu")
+    return FOLDER / style / f"{style}-{category}-v{VERSION}.mp4"
+
+
+def video(style: str, category: str, on_progress=None, check_cancel=None) -> Path:
+    """La version animée du fond, fabriquée si elle n'existe pas encore (une minute environ) : chaque image de
+    la boucle est dessinée puis donnée à ffmpeg."""
+    dest = video_path(style, category)
+    with _lock:
+        if dest.is_file():
+            return dest
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        part = dest.with_suffix(".part.mp4")
+        c = _Canvas()
+        grain, frames = _grain(c, category), LOOP_SECONDS * FPS
+        encoder = subprocess.Popen(
+            [tool("ffmpeg"), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
+             "-i", "-", "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+             "-movflags", "+faststart", str(part)], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            for index in range(frames):
+                if check_cancel:
+                    check_cancel()
+                encoder.stdin.write(_frame(c, style, category, index / frames, grain).tobytes())
+                if on_progress:
+                    on_progress((index + 1) / frames)
+            encoder.stdin.close()
+            if encoder.wait() != 0:
+                raise RuntimeError("le fond animé n'a pas pu être encodé : " + encoder.stderr.read().decode(errors="replace")[-300:])
+            part.replace(dest)
+        finally:
+            if encoder.poll() is None:
+                encoder.kill()
+                encoder.wait()
+            part.unlink(missing_ok=True)
+    return dest
 
 
 def catalog() -> dict:

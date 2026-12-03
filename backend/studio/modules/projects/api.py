@@ -20,6 +20,7 @@ from . import (angle, asset_tasks, assets, autoderush, retime, cleanup, derush, 
                proxy, service, storyboard, storyboard_chat, thumbs, timeline, transitions, voice, voiceover)
 from . import beat_anim
 from . import grounding
+from . import voiceover_topic
 
 router = APIRouter()
 migrate.run()
@@ -1730,6 +1731,7 @@ def _voiceover(pid: str) -> dict:
     from . import visuals, voiceover_edit, voiceover_export
 
     return {**voiceover.view(pid, service.load(pid)), "music_suggest": music_ideas.view(pid), "chain": chain.view(pid),
+            "topic_job": voiceover_topic.view(pid),
             "checks": grounding.checks(pid), "visuals": visuals.view(pid),
             "cards": {"items": visuals.cards(pid), "job": visuals.cards_job(pid)},
             "export": voiceover_export.view(pid), "edit": voiceover_edit.view(pid, service.load(pid))}
@@ -1753,6 +1755,18 @@ def put_voiceover(pid: str, values: dict):
     """La voix, le titre, le surtitre, les nombres en chiffres à l'écran."""
     _check(pid)
     _voiceover_do(lambda: voiceover.set_settings(pid, values))
+    # passer le fond en automatique sans rubrique connue : l'assistant la donne, si le script a du texte
+    chosen = values.get("backdrop") if isinstance(values.get("backdrop"), dict) else None
+    if chosen and chosen.get("mode") == "auto" and not voiceover._read(pid)["topic"] and voiceover.sequences(pid):
+        voiceover_topic.start(pid)
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/backdrop/topic")
+def ask_voiceover_topic(pid: str):
+    """« Demander à l'assistant » : il range le sujet dans une rubrique, qui donne la teinte du fond."""
+    _check(pid)
+    _voiceover_do(lambda: voiceover_topic.start(pid))
     return _voiceover(pid)
 
 
@@ -2033,7 +2047,7 @@ def delete_voiceover_background(pid: str):
 @router.get("/{pid}/voiceover/background")
 def voiceover_background(pid: str):
     _check(pid)
-    path = voiceover.background(pid)
+    path = voiceover._uploaded_background(pid)
     if not path:
         raise HTTPException(404, "pas de fond")
     return FileResponse(path)
