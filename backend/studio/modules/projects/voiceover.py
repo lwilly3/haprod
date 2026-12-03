@@ -13,7 +13,8 @@ Chaque séquence a son audio, qui s'écoute et se refait seul. L'audio est daté
   voiceover/voix.wav            la voix entière, les séquences bout à bout
   voiceover/music.<ext>         la musique déposée (sinon celle prise dans la bibliothèque, "music_lib", sinon une
                                 nappe de synthèse) ; "music_gain" la monte ou la baisse, "music_on" la coupe
-  voiceover/background.<ext>    le fond choisi, image ou vidéo (sinon un dégradé de la charte)
+  voiceover/background.<ext>    le fond déposé, image ou vidéo ; sinon un fond du studio ("backdrop" : un style et
+                                une rubrique, animations/backdrops.py), sinon un dégradé de la charte
   voiceover/short/              le dossier de rendu ; renders/short.mp4 le fichier fini
 
 Le chemin de la voix au fichier est celui de animations/voiceover.py.
@@ -33,6 +34,7 @@ from pathlib import Path
 from ...core import jobs
 from ...core.system import tool
 from ...core.tasks import TaskContext
+from ..animations import backdrops
 from ..animations import voiceover as short
 from ..settings import pronunciation, speech, voices
 from ..settings import service as settings
@@ -66,7 +68,17 @@ def _read(pid: str) -> dict:
             "pace": data.get("pace") if data.get("pace") in PACES else "normal",
             "numbers": data.get("numbers", True), "music_on": data.get("music_on", True),
             "music_lib": data.get("music_lib"), "music_gain": float(data.get("music_gain") or 0), "sequences": data.get("sequences") or {},
+            "backdrop": _backdrop(data.get("backdrop")),
             "render": data.get("render"), "publish": data.get("publish") or {}}
+
+
+def _backdrop(value) -> dict | None:
+    """Le fond du studio choisi : {style, category, by}. `by` : "author", ou "assistant" tant que l'auteur n'y
+    a pas touché."""
+    if not isinstance(value, dict) or not backdrops.known(value.get("style"), value.get("category")):
+        return None
+    return {"style": value["style"], "category": value["category"],
+            "by": "assistant" if value.get("by") == "assistant" else "author"}
 
 
 def _write(pid: str, data: dict) -> None:
@@ -207,9 +219,27 @@ def _music_name(pid: str) -> str | None:
         return music(pid).name
 
 
-def background(pid: str) -> Path | None:
+def _uploaded_background(pid: str) -> Path | None:
     found = [p for p in _dir(pid).glob("background.*") if p.suffix.lower() in BACKGROUND_TYPES]
     return found[0] if found else None
+
+
+def background(pid: str) -> Path | None:
+    """Le fond du short : celui que l'auteur a déposé, sinon le fond du studio choisi, sinon None (le dégradé)."""
+    chosen = _read(pid)["backdrop"]
+    return _uploaded_background(pid) or (backdrops.path(chosen["style"], chosen["category"]) if chosen else None)
+
+
+def suggest_backdrop(pid: str, topic: str) -> None:
+    """La rubrique que l'assistant donne au sujet règle la teinte du fond, tant que l'auteur n'a pas choisi
+    lui-même ; le style déjà là est gardé."""
+    data = _read(pid)
+    current = data["backdrop"]
+    if topic not in backdrops.TOPICS or (current and current["by"] == "author"):
+        return
+    data["backdrop"] = {"style": current["style"] if current else backdrops.DEFAULT_STYLE, "category": topic,
+                        "by": "assistant"}
+    _write(pid, data)
 
 
 def set_background(pid: str, name: str, received: Path) -> None:
@@ -237,7 +267,7 @@ def remove_background(pid: str) -> None:
 
 
 def _background_view(pid: str) -> dict | None:
-    path = background(pid)
+    path = _uploaded_background(pid)
     if not path:
         return None
     try:
@@ -417,7 +447,9 @@ def view(pid: str, project: dict) -> dict:
                      "numbers": data["numbers"], "music": _music_name(pid), "music_on": data["music_on"],
                      "music_lib": data["music_lib"] if _library_music(data["music_lib"]) else None,
                      "music_gain": data["music_gain"], "music_credit": (_music_credit(pid) or {}).get("line"),
-                     "background": _background_view(pid)},
+                     "background": _background_view(pid), "backdrop": data["backdrop"]},
+        # les fonds du studio : les styles, et les rubriques avec leur teinte
+        "backdrops": backdrops.catalog(),
         # le projet se fait sans tournage : l'interface n'en montre plus les étapes de tournage et de montage
         "no_shoot": bool(project.get("no_shoot")),
         # les musiques de la bibliothèque commune, à prendre telles quelles
@@ -450,6 +482,11 @@ def set_settings(pid: str, values: dict) -> None:
         data["pace"] = values["pace"]
     if "music_on" in values:
         data["music_on"] = bool(values["music_on"])
+    if "backdrop" in values:
+        chosen = values["backdrop"]
+        if chosen is not None and not (isinstance(chosen, dict) and backdrops.known(chosen.get("style"), chosen.get("category"))):
+            raise ValueError("fond inconnu")
+        data["backdrop"] = {"style": chosen["style"], "category": chosen["category"], "by": "author"} if chosen else None
     if "music_gain" in values:
         low, high = MUSIC_GAIN_RANGE
         data["music_gain"] = round(max(low, min(float(values["music_gain"] or 0), high)), 1)

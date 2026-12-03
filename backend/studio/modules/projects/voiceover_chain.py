@@ -28,6 +28,7 @@ import time
 
 from ...core import agent, jobs
 from ...core.tasks import TaskContext
+from ..animations import backdrops
 from ..settings import service as settings
 from . import grounding, script, service, voiceover
 
@@ -71,13 +72,16 @@ Rules:
 - A sequence that states no fact (a hook that only asks a question, a call to the viewer, a transition) has
   nothing to cite: give it an empty list. Do not pick a quote just to fill the list. Also give an empty list
   when there is no source material.
+- "topic": the news section the episode belongs to, among the ones allowed; it sets the colour of the video's
+  background. "infos" when none of the others fits.
 - "to_check": what the author should verify before publishing (uncertain facts, names hard to pronounce). Empty
   when there is nothing.
 - Write in {lang}."""
 
 SCHEMA = {
-    "type": "object", "required": ["sequences", "to_check"], "additionalProperties": False,
+    "type": "object", "required": ["sequences", "topic", "to_check"], "additionalProperties": False,
     "properties": {
+        "topic": {"type": "string", "enum": list(backdrops.TOPICS)},
         "sequences": {"type": "array", "minItems": 1, "maxItems": 12, "items": {
             "type": "object", "required": ["title", "text", "quotes"], "additionalProperties": False,
             "properties": {"title": {"type": "string"}, "text": {"type": "string"},
@@ -210,6 +214,7 @@ def write_script(ctx: TaskContext, pid: str, project: dict) -> list[str]:
     _save(pid, output["sequences"])
     script.attach_outline(pid, _outline(project))
     _support(pid, output["sequences"])
+    voiceover.suggest_backdrop(pid, str(output.get("topic") or ""))
     return [str(x).strip() for x in output.get("to_check") or [] if str(x).strip()]
 
 

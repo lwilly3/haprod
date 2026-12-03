@@ -105,6 +105,15 @@ export default {
     dropped: "{n} extrait donné par l’assistant ne se retrouve pas dans les sources. | {n} extraits donnés par l’assistant ne se retrouvent pas dans les sources.",
     edited: "Le texte a été modifié depuis ce contrôle : ces extraits appuyaient la version d’avant.",
   },
+  backdrops: {
+    title: "Fonds du studio :",
+    hint: "Choisis une teinte (la rubrique du sujet) puis un style. Quand l’assistant écrit le script, il choisit la rubrique d’après le sujet ; dès que tu choisis toi-même, il n’y touche plus.",
+    hidden: "Le fond que tu as déposé passe devant : retire-le pour voir le fond du studio.",
+    byAssistant: "rubrique choisie par l’assistant",
+    none: "Aucun",
+    styles: { encre: "Encre", couleur: "Couleur pleine", aurore: "Aurore", faisceaux: "Faisceaux", trame: "Trame", ondes: "Ondes", blocs: "Blocs" },
+    categories: { infos: "Infos", cameroun: "Cameroun", afrique: "Afrique", international: "International", politique: "Politique", economie: "Économie", societe: "Société", sport: "Sport", culture: "Culture", education: "Éducation", sante: "Santé", urgent: "Urgent" },
+  },
   visuals: {
     title: "Images",
     add: "Déposer des images",

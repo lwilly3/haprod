@@ -105,6 +105,15 @@ export default {
     dropped: "{n} quote given by the assistant is not found in the sources. | {n} quotes given by the assistant are not found in the sources.",
     edited: "The text has been changed since this check: these quotes backed the previous version.",
   },
+  backdrops: {
+    title: "Studio backgrounds:",
+    hint: "Pick a colour (the section the subject belongs to) then a style. When the assistant writes the script, it picks the section from the subject; once you choose yourself, it leaves it alone.",
+    hidden: "The background you uploaded comes first: remove it to see the studio background.",
+    byAssistant: "section picked by the assistant",
+    none: "None",
+    styles: { encre: "Ink", couleur: "Solid colour", aurore: "Aurora", faisceaux: "Beams", trame: "Halftone", ondes: "Waves", blocs: "Blocks" },
+    categories: { infos: "News", cameroun: "Cameroon", afrique: "Africa", international: "World", politique: "Politics", economie: "Economy", societe: "Society", sport: "Sport", culture: "Culture", education: "Education", sante: "Health", urgent: "Breaking" },
+  },
   visuals: {
     title: "Images",
     add: "Add images",

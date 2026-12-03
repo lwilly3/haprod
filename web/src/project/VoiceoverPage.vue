@@ -13,6 +13,7 @@ import { toast } from "../lib/toast";
 import { upload } from "../lib/upload";
 import { open, refresh, store } from "./store";
 
+type Backdrop = { style: string; category: string; by: "author" | "assistant" };
 type PlatformText = { title: string; text: string; tags: string[] };
 interface Sequence { id: string; title: string; text: string; words: number; status: "todo" | "ready" | "stale"; seconds: number | null; warnings: string[]; at: number | null; intent: string; target: number; done: string;
   /** les extraits des sources retrouvés pour cette séquence ; null : rien n'a été contrôlé (pas de sources, texte écrit à la main) */
@@ -27,7 +28,8 @@ interface Publish {
 interface Proposal { source: "library" | "free"; rel?: string; id?: string; title: string; creator?: string; license?: string; preview?: string; duration: number | null; why: string }
 interface View {
   publish: Publish;
-  settings: { voice: string | null; title: string; kicker: string; pace: "tight" | "normal" | "calm"; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null };
+  settings: { voice: string | null; title: string; kicker: string; pace: "tight" | "normal" | "calm"; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null; backdrop: Backdrop | null };
+  backdrops: { styles: string[]; categories: { key: string; color: string }[] };
   speech: { installed: boolean; model: string | null; voices: { id: string; nom: string; prepared: boolean }[] };
   chain: { status: string; running: boolean; error: string | null; progress: number; stage: string | null; activity: string | null;
     to_check: string[]; wrote: boolean; stopped_after_script: boolean } | null;
@@ -192,6 +194,21 @@ const searchVisuals = () => act(() => post<View>(`${base.value}/visuals/search`,
 const seqTitle = (id: string) => view.value?.sequences.find((s) => s.id === id)?.title || t("voiceover.untitled");
 const placeVisuals = () => act(() => post<View>(`${base.value}/visuals/place`));
 const removeBackground = () => act(() => del<View>(`${base.value}/background`));
+
+// les fonds du studio : un style et une rubrique (sa teinte). Tant que rien n'est choisi, la rubrique
+// cliquée ne sert qu'à montrer les styles dans sa teinte.
+const browsed = ref<string | null>(null);
+const backdropCategory = computed(() => browsed.value ?? view.value?.settings.backdrop?.category ?? view.value?.backdrops.categories[0]?.key ?? "");
+function pickCategory(category: string) {
+  browsed.value = category;
+  const current = view.value?.settings.backdrop;
+  if (current) save({ backdrop: { style: current.style, category } });
+}
+const pickStyle = (style: string) => save({ backdrop: { style, category: backdropCategory.value } });
+function clearBackdrop() {
+  browsed.value = null;
+  save({ backdrop: null });
+}
 const removeMusic = () => act(() => del<View>(`${base.value}/music`));
 
 /** Les musiques libres de droits cherchées en ligne (la recherche de la bibliothèque) : écoutées, puis prises. */
@@ -443,6 +460,23 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           </button>
           <button v-if="view.settings.background" class="btn sm" :disabled="busy" @click="removeBackground">{{ t("common.remove") }}</button>
           <span class="hint">{{ t("voiceover.backgroundHint") }}</span>
+        </div>
+        <div class="backdrops">
+          <div class="bar">
+            <span class="muted">{{ t("voiceover.backdrops.title") }}</span>
+            <button v-for="c in view.backdrops.categories" :key="c.key" class="swatch" :class="{ on: c.key === backdropCategory }"
+              :style="{ background: c.color }" :title="t(`voiceover.backdrops.categories.${c.key}`)" :disabled="busy" @click="pickCategory(c.key)" />
+            <span>{{ t(`voiceover.backdrops.categories.${backdropCategory}`) }}</span>
+            <span v-if="view.settings.backdrop?.by === 'assistant'" class="tag">{{ t("voiceover.backdrops.byAssistant") }}</span>
+            <button v-if="view.settings.backdrop" class="btn sm" :disabled="busy" @click="clearBackdrop">{{ t("voiceover.backdrops.none") }}</button>
+          </div>
+          <div class="bar">
+            <button v-for="s in view.backdrops.styles" :key="s" class="backdrop" :class="{ on: view.settings.backdrop?.style === s }" :disabled="busy" @click="pickStyle(s)">
+              <img :src="`${base}/backdrops/${s}/${backdropCategory}`" alt="" loading="lazy">
+              <span>{{ t(`voiceover.backdrops.styles.${s}`) }}</span>
+            </button>
+          </div>
+          <span class="hint">{{ view.settings.background && view.settings.backdrop ? t("voiceover.backdrops.hidden") : t("voiceover.backdrops.hint") }}</span>
         </div>
         <div class="visuals">
           <div class="bar">
@@ -786,6 +820,12 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .credit { padding-left: 18px; }
 .idea { display: flex; flex-direction: column; gap: 2px; }
 .why { margin: 0 0 0 38px; }
+.backdrops { display: flex; flex-direction: column; gap: 8px; }
+.swatch { width: 20px; height: 20px; border-radius: 999px; border: 2px solid transparent; padding: 0; cursor: pointer; }
+.swatch.on { border-color: var(--ink); box-shadow: 0 0 0 2px #fff inset; }
+.backdrop { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 3px; border: 2px solid transparent; border-radius: 6px; background: none; cursor: pointer; font-size: 12px; color: inherit; }
+.backdrop.on { border-color: var(--ink); }
+.backdrop img { width: 63px; height: 112px; object-fit: cover; border-radius: 3px; background: var(--line-soft); }
 .bg-thumb { width: 27px; height: 48px; object-fit: cover; border-radius: 3px; border: 1px solid var(--line); }
 .result { display: flex; gap: 18px; align-items: flex-start; }
 .video { width: 225px; aspect-ratio: 9 / 16; background: #000; border-radius: 4px; flex: none; }

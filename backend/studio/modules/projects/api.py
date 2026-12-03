@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from ...core import jobs, system
-from ..animations import kit
+from ..animations import backdrops, kit
 from ..youtube import service as youtube
 from . import (angle, asset_tasks, assets, autoderush, retime, cleanup, derush, free_audio, kit_adapt, library, migrate, montage, publish, quality, render, roast, runtime, script, rush_search, sound_ideas, sound_place,
                proxy, service, storyboard, storyboard_chat, thumbs, timeline, transitions, voice, voiceover)
@@ -2037,6 +2037,16 @@ def voiceover_background(pid: str):
     if not path:
         raise HTTPException(404, "pas de fond")
     return FileResponse(path)
+
+
+@router.get("/{pid}/voiceover/backdrops/{style}/{category}")
+def voiceover_backdrop(pid: str, style: str, category: str):
+    """La vignette d'un fond du studio, pour le choisir."""
+    _check(pid)
+    try:
+        return FileResponse(backdrops.path(style, category, thumb=True), headers={"Cache-Control": "max-age=86400"})
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
 
 
 @router.get("/{pid}/voiceover/audio/{sid}")
