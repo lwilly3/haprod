@@ -7,8 +7,9 @@ l'assistant propose des épisodes à faire. Chaque proposition se trie : créer 
 Une demande est un fichier data/series/proposals/<id>.json :
 
     {id, created_at, series: {id, name}, instructions, text,
-     sources:   [{key, url, status: "ok" | "failed", title, chars, error, published, truncated}]
-                                                             # key : S1, S2… ; T pour le texte collé
+     sources:   [{key, url, status: "waiting" | "ok" | "failed", title, chars, error, published, truncated, pasted}]
+                                                             # key : S1, S2… ; T pour le texte collé à la demande
+                                                             # pasted : le texte vient de l'auteur, pas de la page
      proposals: [{id, title, promise, angle, facts: [{text, source, quote}], why_now, duration, caution,
                   dropped, sources: [key], status: "new" | "kept" | "dismissed" | "created", project}],
      dropped}   # dropped : les faits (par proposition) et les propositions (par demande) retirés à la vérification
@@ -17,6 +18,11 @@ C'est le studio qui lit les pages, pas l'assistant : une page payante ou qui blo
 résultat de la lecture (PRO-07), et l'assistant ne reçoit que ce qui a été lu. Il n'a aucun outil : il ne
 peut citer que les sources qu'on lui donne. Chaque fait vient avec l'extrait de la source dont il est tiré,
 mot pour mot : le studio cherche cet extrait dans le texte lu, et retire le fait s'il ne l'y trouve pas.
+
+Une demande se reprend : le texte lu d'une source se consulte et se corrige, une page illisible se remplace
+par son texte collé, une source s'ajoute (un lien, ou un texte avec son titre, son lien et sa date), et la
+demande se relance avec d'autres consignes. Une relance ne relit que les pages pas encore lues, et ne remplace
+que les propositions pas encore triées.
 """
 import json
 import re
@@ -41,6 +47,10 @@ KIND = "series_proposals"
 DIR = service.SERIES_DIR / "proposals"
 _ID = re.compile(r"^[0-9a-f]{10}$")
 MAX_LINKS = 8
+# en comptant les sources ajoutées après coup
+MAX_SOURCES = 12
+# les épisodes de la série rappelés à l'assistant, pour qu'il ne les repropose pas
+MAX_KNOWN = 60
 MAX_TEXT = 40_000
 MAX_INSTRUCTIONS = 2000
 # ce qu'on garde d'une page : assez pour un article long, sans noyer l'assistant
@@ -69,6 +79,8 @@ Rules:
 - "duration": the estimated length once told, in the series' usual range.
 - "why_now": why this is worth making now, given today's date and the date each source was published (when
   known); say plainly when nothing makes it urgent or when the source is old.
+- Do not propose a subject the series has already covered (the list is given when there is one), unless the
+  sources bring something new to it: then say what is new in "why_now".
 - Follow the author's instructions when there are some.
 - Write everything in {lang}."""
 
@@ -336,6 +348,90 @@ def start(sid: str, links: list[str], text: str, instructions: str) -> dict:
     return _view(request)
 
 
+def _idle(rid: str) -> None:
+    job = _job(rid)
+    if job and not job.finished:
+        raise ValueError("la demande est en cours : attends qu'elle finisse, ou supprime-la")
+
+
+def _clean(text: str, title: str, published: str) -> tuple[str, str, str]:
+    text = str(text or "").strip()
+    if len(text) > MAX_TEXT:
+        raise ValueError(f"texte collé trop long ({len(text)} caractères, {MAX_TEXT} au plus)")
+    date = _DATE.search(str(published or ""))
+    return text, " ".join(str(title or "").split())[:200], date.group(0) if date else ""
+
+
+def source_text(rid: str, key: str) -> dict:
+    """Ce que le studio a lu d'une source : ce que l'assistant en reçoit, à relire ou à corriger."""
+    request = _read(rid)
+    if key == "T" and request["text"]:
+        return {"key": "T", "url": "", "title": "", "published": "", "text": request["text"]}
+    source = next((s for s in request["sources"] if s["key"] == key), None)
+    if not source:
+        raise KeyError(key)
+    return {"key": key, "url": source["url"], "title": source.get("title", ""), "published": source.get("published", ""),
+            "text": source.get("text", "")}
+
+
+def set_source_text(rid: str, key: str, text: str, title: str = "", published: str = "") -> dict:
+    """Le texte d'une source, donné par l'auteur : à la place d'une page illisible, incomplète ou mal lue."""
+    _idle(rid)
+    request = _read(rid)
+    text, title, published = _clean(text, title, published)
+    if not text:
+        raise ValueError("colle le texte de la source")
+    if key == "T" and request["text"]:
+        request["text"] = text
+    else:
+        source = next((s for s in request["sources"] if s["key"] == key), None)
+        if not source:
+            raise KeyError(key)
+        source.update(status="ok", text=text, chars=len(text), error=None, truncated=False, pasted=True,
+                      title=title or source.get("title", ""), published=published)
+    _write(request)
+    return _view(request)
+
+
+def add_source(rid: str, url: str = "", text: str = "", title: str = "", published: str = "") -> dict:
+    """Une source de plus : un lien, que la prochaine relance lira, ou un texte collé avec son titre, son lien
+    et sa date."""
+    _idle(rid)
+    request = _read(rid)
+    url = str(url or "").strip()
+    text, title, published = _clean(text, title, published)
+    if not url and not text:
+        raise ValueError("donne un lien ou colle un texte")
+    if len(request["sources"]) >= MAX_SOURCES:
+        raise ValueError(f"{MAX_SOURCES} sources au plus par demande")
+    if url and any(s["url"] == url for s in request["sources"]):
+        raise ValueError("ce lien est déjà dans la demande")
+    # un lien à lire est contrôlé à la lecture (read_page) ; ici, seulement que c'en est un
+    if url and not re.match(r"https?://\S+$", url):
+        raise ValueError("ce n'est pas une adresse web (http ou https)")
+    number = max([int(s["key"][1:]) for s in request["sources"]], default=0) + 1
+    source = {"key": f"S{number}", "url": url, "status": "waiting"}
+    if text:
+        source.update(status="ok", text=text, chars=len(text), title=title, published=published, error=None,
+                      truncated=False, pasted=True)
+    request["sources"].append(source)
+    _write(request)
+    return _view(request)
+
+
+def rerun(rid: str, instructions: str | None = None) -> dict:
+    """Relance la demande, avec d'autres consignes si on en donne. Les pages déjà lues ne sont pas relues."""
+    _idle(rid)
+    request = _read(rid)
+    if service.get(request["series"]["id"])["archived"]:
+        raise ValueError("cette série est archivée")
+    if instructions is not None:
+        request["instructions"] = str(instructions).strip()[:MAX_INSTRUCTIONS]
+        _write(request)
+    jobs.create(MODULE, KIND, {"request": request["id"]}, {})
+    return _view(request)
+
+
 def remove(rid: str) -> None:
     job = _job(rid)
     if job and not job.finished:
@@ -368,16 +464,16 @@ def create_episode(rid: str, pid: str, auto: bool = False) -> dict:
     if proposal.get("project") and projects.exists(proposal["project"]):
         raise ValueError("l'épisode de cette proposition existe déjà")
     by_key = {s["key"]: s for s in request["sources"]}
-    name = lambda key: by_key[key].get("title") or by_key[key]["url"] if key in by_key else "texte collé"  # noqa: E731
+    name = lambda key: (by_key[key].get("title") or by_key[key]["url"]) if key in by_key else ""  # noqa: E731
     notes = ["Proposition tirée de sources : les faits ci-dessous sont à vérifier avant de publier.", "",
              f"Angle : {proposal['angle']}", "", "Faits retenus :"]
-    notes += [f"- {f['text']} (source : {name(f['source'])})" + (f"\n  Extrait : « {f['quote']} »" if f.get("quote") else "")
+    notes += [f"- {f['text']} (source : {name(f['source']) or 'texte collé'})" + (f"\n  Extrait : « {f['quote']} »" if f.get("quote") else "")
               for f in proposal["facts"]]
     if proposal["caution"]:
         notes += ["", f"À vérifier : {proposal['caution']}"]
     if "T" in proposal["sources"] and request["text"]:
         notes += ["", "Texte collé par l'auteur :", request["text"][:6000]]
-    links = [by_key[k]["url"] for k in proposal["sources"] if k in by_key]
+    links = [by_key[k]["url"] for k in proposal["sources"] if k in by_key and by_key[k]["url"]]
     project = service.new_episode(request["series"]["id"], proposal["title"], proposal["promise"],
                                   notes="\n".join(notes), links=links)
     proposal.update(status="created", project=project["id"])
@@ -440,22 +536,32 @@ def _run(ctx: TaskContext) -> None:
     request = _read(ctx.payload["request"])
     series = service.get(request["series"]["id"])
     ctx.set_status("working")
-    for i, source in enumerate(request["sources"]):
-        _step(ctx, f"lit {source['url'][:70]}", 0.05 + 0.4 * i / max(len(request["sources"]), 1))
+    # une relance ne relit pas ce qui est déjà lu, ni ce que l'auteur a collé : seulement les pages en attente
+    # ou en échec
+    unread = [s for s in request["sources"] if s["status"] != "ok" and s["url"]]
+    for i, source in enumerate(unread):
+        _step(ctx, f"lit {source['url'][:70]}", 0.05 + 0.4 * i / len(unread))
         page = read_page(source["url"])
         source.update(status=page["status"], title=page.get("title", ""), error=page.get("error"),
                       chars=len(page.get("text", "")), text=page.get("text", ""),
-                      published=page.get("published", ""), truncated=bool(page.get("truncated")))
+                      published=page.get("published", ""), truncated=bool(page.get("truncated")), pasted=False)
         _write(request, existing=True)
     readable = [s for s in request["sources"] if s["status"] == "ok"]
     if not readable and not request["text"]:
         raise RuntimeError("aucune page n'a pu être lue : colle le texte de l'article dans la demande")
 
-    material = [f"=== Source {s['key']} : {s['title'] or s['url']} ({s['url']})"
+    material = [f"=== Source {s['key']} : {s.get('title') or s['url'] or 'text pasted by the author'}"
+                + (f" ({s['url']})" if s["url"] else "")
                 + (f", published {s['published']}" if s.get("published") else "") + f" ===\n{s['text']}" for s in readable]
     if request["text"]:
         material.append(f"=== Source T : text pasted by the author ===\n{request['text']}")
+    # ce que la série a déjà fait, et ce que l'auteur a déjà trié dans cette demande : à ne pas reproposer
+    sorted_before = [p for p in request["proposals"] if p["status"] != "new"]
+    known = [p.get("title") or "" for p in projects.list_projects()
+             if (p.get("series") or {}).get("id") == series["id"]][:MAX_KNOWN]
+    known = list(dict.fromkeys(x for x in known + [p["title"] for p in sorted_before] if x))
     prompt = ("\n\n".join(material)
+              + ("\n\n=== Subjects the series has already covered ===\n" + "\n".join(f"- {x}" for x in known) if known else "")
               + (f"\n\n=== The author's instructions ===\n{request['instructions']}" if request["instructions"] else "")
               + f"\n\nToday is {time.strftime('%Y-%m-%d')}. Propose the episodes worth making from this material.")
     system = SYSTEM.format(charter=projects.series_brief({"name": series["name"], "charter": series["charter"]}),
@@ -490,7 +596,8 @@ def _run(ctx: TaskContext) -> None:
                           "duration": raw["duration"].strip()[:100], "caution": raw["caution"].strip(),
                           "dropped": len(stated) - len(facts), "sources": used, "status": "new", "project": None})
     request = _read(request["id"])
-    request["proposals"] = proposals
+    # une relance garde ce que l'auteur a trié (gardé, écarté, épisode créé) et remplace le reste
+    request["proposals"] = [p for p in request["proposals"] if p["status"] != "new"] + proposals
     request["dropped"] = rejected
     _write(request, existing=True)
     ctx.state["activity"] = None

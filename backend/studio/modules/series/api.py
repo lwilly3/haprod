@@ -81,6 +81,46 @@ def sort_proposal(rid: str, pid: str, req: ProposalStatus):
     return proposals.all_requests()
 
 
+class SourceRequest(BaseModel):
+    url: str = ""
+    text: str = ""
+    title: str = ""
+    published: str = ""
+
+
+class RerunRequest(BaseModel):
+    instructions: str | None = None
+
+
+@router.get("/proposals/{rid}/sources/{key}")
+def read_source(rid: str, key: str):
+    """Le texte que le studio a lu d'une source, pour le relire ou le corriger."""
+    return _proposal_guard(lambda: proposals.source_text(rid, key))
+
+
+@router.put("/proposals/{rid}/sources/{key}")
+def put_source(rid: str, key: str, req: SourceRequest):
+    """Le texte d'une source, collé par l'auteur à la place de ce que le studio a lu ou n'a pas pu lire."""
+    _proposal_guard(lambda: proposals.set_source_text(rid, key, req.text, req.title, req.published))
+    return proposals.all_requests()
+
+
+@router.post("/proposals/{rid}/sources")
+def add_source(rid: str, req: SourceRequest, request: Request):
+    """Une source de plus dans la demande : un lien à lire à la prochaine relance, ou un texte collé."""
+    access.local_only(request, "l'ajout d'une source")
+    _proposal_guard(lambda: proposals.add_source(rid, req.url, req.text, req.title, req.published))
+    return proposals.all_requests()
+
+
+@router.post("/proposals/{rid}/rerun")
+def rerun_proposals(rid: str, req: RerunRequest, request: Request):
+    """Relancer la demande, avec d'autres consignes : seules les pages pas encore lues sont lues."""
+    access.local_only(request, "la relance d'une demande")
+    _proposal_guard(lambda: proposals.rerun(rid, req.instructions))
+    return proposals.all_requests()
+
+
 class EpisodeFromProposal(BaseModel):
     auto: bool = False
 

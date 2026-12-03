@@ -6,14 +6,14 @@
 import { computed, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
-import { api, del, post } from "../lib/api";
+import { api, del, post, putJson } from "../lib/api";
 import { usePolling } from "../lib/composables";
 import { toast } from "../lib/toast";
 import { receive } from "../project/store";
 import type { Project } from "../project/types";
 
 type Source = { key: string; url: string; status: "waiting" | "ok" | "failed"; title?: string; chars?: number; error?: string | null;
-  published?: string; truncated?: boolean };
+  published?: string; truncated?: boolean; pasted?: boolean };
 type Fact = { text: string; source: string; quote?: string };
 type Proposal = { id: string; title: string; promise: string; angle: string; facts: Fact[]; why_now: string; duration: string;
   caution: string; dropped?: number; sources: string[]; status: "new" | "kept" | "dismissed" | "created"; project: string | null };
@@ -77,11 +77,45 @@ async function createEpisode(r: Request, p: Proposal, auto = false) {
   }
 }
 
+/**
+ * Le panneau d'une source : son texte lu, à relire ou à remplacer par un collage (`key`), ou une source à
+ * ajouter (`key` null). Un seul panneau ouvert à la fois.
+ */
+const panel = ref<{ rid: string; key: string | null; url: string; title: string; published: string; text: string } | null>(null);
+async function openSource(r: Request, key: string) {
+  if (panel.value?.rid === r.id && panel.value.key === key) return void (panel.value = null);
+  try {
+    const s = await api<{ url: string; title: string; published: string; text: string }>(`/api/series/proposals/${r.id}/sources/${key}`);
+    panel.value = { rid: r.id, key, url: s.url, title: s.title, published: s.published, text: s.text };
+  } catch (e) {
+    toast((e as Error).message, true);
+  }
+}
+const newSource = (r: Request) => {
+  panel.value = panel.value?.rid === r.id && panel.value.key === null ? null : { rid: r.id, key: null, url: "", title: "", published: "", text: "" };
+};
+async function saveSource() {
+  const p = panel.value;
+  if (!p) return;
+  const body = { url: p.url, title: p.title, published: p.published, text: p.text };
+  const done = await act(() => p.key ? putJson<Request[]>(`/api/series/proposals/${p.rid}/sources/${p.key}`, body)
+    : post<Request[]>(`/api/series/proposals/${p.rid}/sources`, body));
+  if (done) panel.value = null;
+}
+const canSave = computed(() => !!panel.value && !busy.value && (panel.value.key ? !!panel.value.text.trim() : !!(panel.value.text.trim() || panel.value.url.trim())));
+
+/** Relancer une demande : les consignes se changent, les pages déjà lues ne sont pas relues. */
+const again = ref<{ rid: string; instructions: string } | null>(null);
+async function rerun() {
+  const a = again.value;
+  if (a && await act(() => post<Request[]>(`/api/series/proposals/${a.rid}/rerun`, { instructions: a.instructions }))) again.value = null;
+}
+
 const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const sourceName = (r: Request, key: string) => {
   if (key === "T") return t("series.proposals.pasted");
   const s = r.sources.find((x) => x.key === key);
-  return s ? s.title || s.url : key;
+  return s ? s.title || s.url || t("series.proposals.pasted") : key;
 };
 const noShoot = (r: Request) => !!series.value.find((s) => s.id === r.series.id)?.no_shoot;
 const shown = (r: Request) => r.proposals.filter((p) => showDismissed.value || p.status !== "dismissed");
@@ -136,17 +170,50 @@ const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed
         <div class="sources">
           <div v-for="s in r.sources" :key="s.key" class="source" :class="s.status">
             <span class="key">{{ s.key }}</span>
-            <a :href="s.url" target="_blank" rel="noopener">{{ s.title || s.url }}</a>
+            <a v-if="s.url" :href="s.url" target="_blank" rel="noopener">{{ s.title || s.url }}</a>
+            <span v-else>{{ s.title || t("series.proposals.pasted") }}</span>
             <span v-if="s.status === 'ok'" class="state">
-              {{ t("series.proposals.read", { n: s.chars }) }}<template v-if="s.published"> · {{ t("series.proposals.published", { date: s.published }) }}</template>
+              {{ t(s.pasted ? "series.proposals.pastedChars" : "series.proposals.read", { n: s.chars }) }}<template v-if="s.published"> · {{ t("series.proposals.published", { date: s.published }) }}</template>
               <span v-if="s.truncated" class="cut"> · {{ t("series.proposals.truncated") }}</span>
             </span>
             <span v-else-if="s.status === 'failed'" class="state">{{ t("series.proposals.unread") }} : {{ s.error }}</span>
             <span v-else class="state">{{ t("series.proposals.waiting") }}</span>
+            <button v-if="s.status !== 'waiting' && !r.job?.running" class="btn sm ghost act" :disabled="busy" @click="openSource(r, s.key)">
+              {{ t(s.status === "ok" ? "series.proposals.seeText" : "series.proposals.pasteInstead") }}
+            </button>
           </div>
           <div v-if="r.text_chars" class="source ok">
             <span class="key">T</span><span>{{ t("series.proposals.pasted") }}</span>
-            <span class="state">{{ t("series.proposals.read", { n: r.text_chars }) }}</span>
+            <span class="state">{{ t("series.proposals.pastedChars", { n: r.text_chars }) }}</span>
+            <button v-if="!r.job?.running" class="btn sm ghost act" :disabled="busy" @click="openSource(r, 'T')">{{ t("series.proposals.seeText") }}</button>
+          </div>
+          <div v-if="panel?.rid === r.id" class="panel">
+            <b>{{ panel.key ? t("series.proposals.sourceText", { key: panel.key }) : t("series.proposals.addSource") }}</b>
+            <span class="hint">{{ t(panel.key ? "series.proposals.sourceTextHint" : "series.proposals.addSourceHint") }}</span>
+            <div v-if="panel.key !== 'T'" class="row">
+              <input v-if="!panel.key" v-model="panel.url" class="input" placeholder="https://…">
+              <input v-model="panel.title" class="input" maxlength="200" :placeholder="t('series.proposals.sourceTitle')">
+              <input v-model="panel.published" type="date" class="input date" :title="t('series.proposals.sourceDate')">
+            </div>
+            <textarea v-model="panel.text" class="textarea" rows="10" maxlength="40000" :placeholder="t('series.proposals.sourcePaste')" />
+            <div class="bar">
+              <button class="btn md dark" :disabled="!canSave" @click="saveSource">{{ t(panel.key ? "series.proposals.saveText" : "series.proposals.addSource") }}</button>
+              <button class="btn md" @click="panel = null">{{ t("common.cancel") }}</button>
+              <span class="hint">{{ panel.text.length }} / 40000</span>
+            </div>
+          </div>
+          <div v-if="!r.job?.running" class="bar tools">
+            <button class="btn sm" :disabled="busy" @click="newSource(r)">{{ t("series.proposals.addSource") }}</button>
+            <button class="btn sm" :disabled="busy" @click="again = again?.rid === r.id ? null : { rid: r.id, instructions: r.instructions }">{{ t("series.proposals.rerun") }}</button>
+          </div>
+          <div v-if="again?.rid === r.id" class="panel">
+            <b>{{ t("series.proposals.rerun") }}</b>
+            <span class="hint">{{ t("series.proposals.rerunHint") }}</span>
+            <textarea v-model="again.instructions" class="textarea" rows="2" maxlength="2000" :placeholder="t('series.proposals.instructionsPlaceholder')" />
+            <div class="bar">
+              <button class="btn md red" :disabled="busy" @click="rerun">{{ t("series.proposals.rerunGo") }}</button>
+              <button class="btn md" @click="again = null">{{ t("common.cancel") }}</button>
+            </div>
           </div>
         </div>
         <p v-if="r.job?.running" class="muted small">{{ r.job.activity ?? t("series.proposals.queued") }}…</p>
@@ -231,6 +298,15 @@ const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed
 .quote { display: block; font-size: 12.5px; color: var(--faint); font-style: italic; }
 .dropped { display: block; margin-top: 4px; font-size: 12.5px; color: var(--faint); }
 .cut { color: var(--red-dark); }
+.act { flex: none; margin-left: auto; }
+.tools { margin-top: 4px; }
+.panel { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; margin: 6px 0; border: 1px solid var(--line); border-radius: 4px; }
+.panel b { font-size: 13.5px; }
+.panel .hint { margin-top: 0; }
+.panel .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.panel .row .input { flex: 1 1 200px; min-width: 0; }
+.panel .row .date { flex: 0 0 160px; }
+.panel .textarea { font-size: 13.5px; line-height: 1.5; }
 .caution { border-left: 2px solid var(--red); padding-left: 10px; }
 .tag { font-size: 11.5px; padding: 2px 8px; border-radius: 10px; background: var(--line-soft); color: var(--muted); }
 .tag.created { background: var(--ink); color: #fff; }
