@@ -95,6 +95,14 @@ export default {
     unchecked: "{n} point to check is not ticked: review it before sending. | {n} points to check are not ticked: review them before sending.",
     rule: "The short goes alone, without a long video. As “Private”, only you see it: you make it public in YouTube.",
   },
+  support: {
+    title: "Rests on:",
+    bare: "unsupported",
+    bareHint: "No quote from the sources backs this sequence: check what it states before publishing.",
+    pasted: "pasted text",
+    dropped: "{n} quote given by the assistant is not found in the sources. | {n} quotes given by the assistant are not found in the sources.",
+    edited: "The text has been changed since this check: these quotes backed the previous version.",
+  },
   chain: {
     runAll: "Do it all: script, voice and short",
     run: "Speak the voice and make the short",
@@ -103,7 +111,7 @@ export default {
     hint: "The assistant writes the script from the brief, the text of the sources when the episode has some, and the series outline, the voice speaks it, then the short is made. Nothing is published: you listen to the result first.",
     stopped: "The script is written. Review it, then run the voice and the short.",
     toCheck: "To check before publishing (tick what is done):",
-    from: { proposal: "from the proposal", script: "from the assistant, when writing the script" },
+    from: { proposal: "from the proposal", script: "from the assistant, when writing the script", support: "quotes looked up in the sources" },
     stage: { script: "1/3 Script", voice: "2/3 Voice", render: "3/3 Short", done: "Done" },
   },
 };

@@ -13,7 +13,9 @@ import { toast } from "../lib/toast";
 import { upload } from "../lib/upload";
 import { open, refresh, store } from "./store";
 
-interface Sequence { id: string; title: string; text: string; words: number; status: "todo" | "ready" | "stale"; seconds: number | null; warnings: string[]; at: number | null; intent: string; target: number; done: string }
+interface Sequence { id: string; title: string; text: string; words: number; status: "todo" | "ready" | "stale"; seconds: number | null; warnings: string[]; at: number | null; intent: string; target: number; done: string;
+  /** les extraits des sources retrouvés pour cette séquence ; null : rien n'a été contrôlé (pas de sources, texte écrit à la main) */
+  support: { quotes: { source: string; name: string; quote: string }[]; dropped: number; edited: boolean } | null }
 interface Job { id: string; status: string; running: boolean; error: string | null; progress: number; activity: string | null; current: string | null }
 interface Render { at: number; seconds: number; missing: string[]; redone: string[]; shown: string[]; shown_error: string | null; stale: boolean }
 interface Publish {
@@ -29,7 +31,7 @@ interface View {
   chain: { status: string; running: boolean; error: string | null; progress: number; stage: string | null; activity: string | null;
     to_check: string[]; wrote: boolean; stopped_after_script: boolean } | null;
   /** ce que l'auteur doit vérifier avant de publier : la mise en garde de la proposition, les doutes du script */
-  checks: { id: string; text: string; origin: "proposal" | "script"; done: boolean }[];
+  checks: { id: string; text: string; origin: "proposal" | "script" | "support"; done: boolean }[];
   music_suggest: { status: string; running: boolean; error: string | null; wish: string; activity: string | null; proposals: Proposal[] | null; queries: string[] } | null;
   library_music: { rel: string; name: string; duration: number | null }[];
   unwritten: string[]; target: number;
@@ -269,6 +271,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
               <span v-if="s.target" class="tag" :class="{ over: s.seconds != null && s.seconds > s.target * 1.3 }" :title="t('voiceover.targetHint')">
                 {{ t("voiceover.target", { n: s.target }) }}
               </span>
+              <span v-if="s.support && !s.support.quotes.length" class="tag bare" :title="t('voiceover.support.bareHint')">{{ t("voiceover.support.bare") }}</span>
               <span class="spacer" />
               <button class="btn sm" :disabled="s.status === 'todo'" @click="listen(s)">
                 {{ playing === s.id ? `■ ${t("common.stop")}` : `▶ ${t("common.play")}` }}
@@ -279,6 +282,14 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
             </div>
             <p v-if="s.intent" class="seq-intent">{{ s.intent }}</p>
             <p class="seq-text">{{ s.text }}</p>
+            <div v-if="s.support && (s.support.quotes.length || s.support.dropped || s.support.edited)" class="support">
+              <b v-if="s.support.quotes.length">{{ t("voiceover.support.title") }}</b>
+              <p v-for="q in s.support.quotes" :key="q.source + q.quote" class="quote">
+                « {{ q.quote }} » <i>{{ q.name || t("voiceover.support.pasted") }}</i>
+              </p>
+              <p v-if="s.support.dropped" class="warn">{{ t("voiceover.support.dropped", { n: s.support.dropped }, s.support.dropped) }}</p>
+              <p v-if="s.support.edited" class="warn">{{ t("voiceover.support.edited") }}</p>
+            </div>
             <p v-for="w in s.warnings" :key="w" class="warn">{{ w }}</p>
           </div>
           <p v-if="view.voice_job?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.voice_job.error }) }}</p>
@@ -515,6 +526,11 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .to-check .check input { margin-top: 3px; flex: none; }
 .to-check .check.done span { color: var(--faint); text-decoration: line-through; }
 .to-check i { color: var(--faint); font-size: 12px; }
+.tag.bare { background: var(--red-bg); color: var(--red-dark); border-color: var(--red-dark); }
+.support { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; line-height: 1.45; border-left: 2px solid var(--line); padding-left: 10px; }
+.support b { font-weight: 600; color: var(--muted); }
+.support .quote { margin: 0; color: var(--muted); }
+.support .quote i { color: var(--faint); }
 .tag.over { background: var(--red-bg); color: var(--red-dark); }
 .seq-intent { margin: 0; font-size: 12.5px; color: var(--muted); }
 .bar.sub { padding-left: 18px; }

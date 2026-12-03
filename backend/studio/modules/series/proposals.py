@@ -38,6 +38,7 @@ import certifi
 
 from ...core import access, agent, jobs
 from ...core.tasks import TaskContext
+from ..projects import grounding
 from ..projects import service as projects
 from ..settings import service as settings
 from . import service
@@ -479,8 +480,6 @@ def create_episode(rid: str, pid: str, auto: bool = False) -> dict:
     proposal.update(status="created", project=project["id"])
     _write(request)
     # le texte lu des sources suit l'épisode : le script s'écrit sur les articles, pas sur leur résumé
-    from ..projects import grounding
-
     kept = [{"key": k, "title": by_key[k].get("title", ""), "url": by_key[k]["url"], "text": by_key[k].get("text", ""),
              "published": by_key[k].get("published", ""), "truncated": bool(by_key[k].get("truncated"))}
             for k in proposal["sources"] if k in by_key]
@@ -499,23 +498,6 @@ def create_episode(rid: str, pid: str, auto: bool = False) -> dict:
 
 
 # --- Côté worker -----------------------------------------------------------------------------------
-
-# l'extrait d'un fait : assez long pour ne pas se retrouver par hasard dans la source
-MIN_QUOTE = 20
-_SAME = str.maketrans({"’": "'", "‘": "'", "ʼ": "'", "“": '"', "”": '"', "«": '"', "»": '"', "–": "-", "—": "-",
-                       "\u00a0": " ", "\u202f": " ", "\u2009": " "})
-
-
-def _flat(text: str) -> str:
-    """Un texte ramené à ses mots : sans les différences d'espaces, de guillemets, de tirets ni de casse."""
-    return " ".join(text.translate(_SAME).replace('"', " ").casefold().split())
-
-
-def quoted(quote: str, source: str) -> bool:
-    """L'extrait figure-t-il, mot pour mot, dans le texte de la source ?"""
-    wanted = _flat(quote)
-    return len(wanted) >= MIN_QUOTE and wanted in _flat(source)
-
 
 def _step(ctx: TaskContext, activity: str, progress: float) -> None:
     ctx.state["activity"] = activity
@@ -586,7 +568,7 @@ def _run(ctx: TaskContext) -> None:
         # ni citer une source qu'il n'a pas reçue, ni lui faire dire ce qu'elle ne dit pas
         stated = [{"text": f["text"].strip(), "source": f["source"].strip().upper(), "quote": " ".join(f["quote"].split())}
                   for f in raw["facts"] if f["text"].strip()]
-        facts = [f for f in stated if quoted(f["quote"], texts.get(f["source"], ""))]
+        facts = [f for f in stated if grounding.quoted(f["quote"], texts.get(f["source"], ""))]
         if not raw["title"].strip() or not facts:
             rejected += 1
             continue

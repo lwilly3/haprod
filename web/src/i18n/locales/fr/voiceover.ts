@@ -95,6 +95,14 @@ export default {
     unchecked: "{n} point à vérifier n’est pas coché : relis-le avant d’envoyer. | {n} points à vérifier ne sont pas cochés : relis-les avant d’envoyer.",
     rule: "Le short part seul, sans vidéo longue. En « Privée », toi seul le vois : tu le rends public dans YouTube.",
   },
+  support: {
+    title: "S’appuie sur :",
+    bare: "sans appui",
+    bareHint: "Aucun extrait des sources ne soutient cette séquence : vérifie ce qu’elle affirme avant de publier.",
+    pasted: "texte collé",
+    dropped: "{n} extrait donné par l’assistant ne se retrouve pas dans les sources. | {n} extraits donnés par l’assistant ne se retrouvent pas dans les sources.",
+    edited: "Le texte a été modifié depuis ce contrôle : ces extraits appuyaient la version d’avant.",
+  },
   chain: {
     runAll: "Tout faire : script, voix et short",
     run: "Dire la voix et fabriquer le short",
@@ -103,7 +111,7 @@ export default {
     hint: "L’assistant écrit le script d’après le brief, le texte des sources quand l’épisode en a, et la trame de la série, la voix le dit, puis le short est fabriqué. Rien n’est publié : tu écoutes le résultat avant.",
     stopped: "Le script est écrit. Relis-le, puis lance la voix et le short.",
     toCheck: "À vérifier avant de publier (coche ce qui est fait) :",
-    from: { proposal: "d’après la proposition", script: "d’après l’assistant, à l’écriture du script" },
+    from: { proposal: "d’après la proposition", script: "d’après l’assistant, à l’écriture du script", support: "extraits cherchés dans les sources" },
     stage: { script: "1/3 Script", voice: "2/3 Voix", render: "3/3 Short", done: "Terminé" },
   },
 };

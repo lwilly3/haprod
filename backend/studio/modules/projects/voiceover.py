@@ -372,6 +372,8 @@ def view(pid: str, project: dict) -> dict:
     # ce que la trame attend de chaque séquence (script.py) ; un épisode d'avant la trame la reçoit ici
     outline = ((project.get("series") or {}).get("charter") or {}).get("sections") or []
     expected = script.attach_outline(pid, outline)
+    # les extraits des sources sur lesquels chaque séquence s'appuie (grounding.py) ; None : rien de contrôlé
+    support = grounding.support(pid, items)
     for s in items:
         done = data["sequences"].get(s["id"])
         ready = bool(done) and _audio(pid, s["id"]).is_file()
@@ -381,7 +383,7 @@ def view(pid: str, project: dict) -> dict:
                      "at": done.get("at") if ready else None,
                      "intent": (expected.get(s["id"]) or {}).get("intent", ""),
                      "target": (expected.get(s["id"]) or {}).get("seconds", 0),
-                     "done": (expected.get(s["id"]) or {}).get("done", "")})
+                     "done": (expected.get(s["id"]) or {}).get("done", ""), "support": support.get(s["id"])})
     written = {" ".join(s["title"].split()).casefold() for s in items}
     rendered = data["render"] if data["render"] and (_dir(pid) / "short" / "renders" / "short.mp4").is_file() else None
     return {
