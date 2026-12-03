@@ -30,11 +30,12 @@ CAPTURE_SIZE = (1920, 1080)
 CAPTURE_TIMEOUT = 60
 
 
-def fetch_image(url: str, dest_stem: Path) -> Path:
-    """Télécharge `url` si c'est bien une image ; rend le fichier (extension d'après le type)."""
+def fetch_image(url: str, dest_stem: Path, client: str = USER_AGENT) -> Path:
+    """Télécharge `url` si c'est bien une image ; rend le fichier (extension d'après le type). `client` : le
+    nom annoncé au site."""
     if urlparse(url).scheme not in ("http", "https"):
         raise ValueError("lien non web")
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "image/*,*/*;q=0.5"})
+    req = urllib.request.Request(url, headers={"User-Agent": client, "Accept": "image/*,*/*;q=0.5"})
     with urllib.request.urlopen(req, timeout=20, context=SSL_CONTEXT) as res:
         ctype = (res.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         ext = IMAGE_TYPES.get(ctype)

@@ -123,7 +123,9 @@ def view(pid: str) -> dict:
     items = [{**v, "sequence": v["sequence"] if v["sequence"] in known else None,
               "v": (_dir(pid) / v["file"]).stat().st_mtime_ns if (_dir(pid) / v["file"]).is_file() else 0}
              for v in _read(pid)]
-    return {"items": items,
+    from . import visuals_search
+
+    return {"items": items, "search": visuals_search.view(pid),
             "job": {"status": job.status, "running": not job.finished, "error": job.error} if job else None}
 
 
@@ -168,6 +170,8 @@ def update(pid: str, vid: str, values: dict) -> None:
     for key, size in (("caption", 300), ("credit", 200)):
         if key in values:
             item[key] = " ".join(str(values[key] or "").split())[:size]
+    if values.get("checked") and item.get("found"):
+        item["checked"] = True
     if "sequence" in values:
         sid = values["sequence"] or None
         if sid and sid not in {s["id"] for s in voiceover.sequences(pid)}:
@@ -176,6 +180,9 @@ def update(pid: str, vid: str, values: dict) -> None:
             if sid and other is not item and other["sequence"] == sid:
                 other.update(sequence=None, pinned=False)
         item.update(sequence=sid, pinned=bool(sid))
+        # placer à la main une image trouvée par l'assistant, c'est la garder
+        if sid and item.get("found"):
+            item["checked"] = True
     _write(pid, items)
 
 
@@ -193,10 +200,15 @@ def path(pid: str, vid: str) -> Path:
     return file
 
 
+def _shown(v: dict) -> bool:
+    """Une image posée sur une séquence est montrée, sauf trouvée par l'assistant et pas encore gardée par l'auteur."""
+    return bool(v["sequence"]) and (not v.get("found") or bool(v.get("checked")))
+
+
 def by_sequence(pid: str) -> dict[str, Path]:
     """L'image de chaque séquence qui en a une : ce que le short montre."""
     return {v["sequence"]: _dir(pid) / v["file"] for v in _read(pid)
-            if v["sequence"] and (_dir(pid) / v["file"]).is_file()}
+            if _shown(v) and (_dir(pid) / v["file"]).is_file()}
 
 
 def stamp(pid: str) -> str:
@@ -258,7 +270,7 @@ def run(ctx: TaskContext) -> None:
 
 def credits(pid: str) -> list[str]:
     """Les crédits des images que le short montre, sans doublon : à citer dans la description."""
-    shown = [v["credit"] for v in _read(pid) if v["sequence"] and v["credit"]]
+    shown = [v["credit"] for v in _read(pid) if _shown(v) and v["credit"]]
     return list(dict.fromkeys(shown))
 
 

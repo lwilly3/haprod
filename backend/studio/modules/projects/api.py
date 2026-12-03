@@ -1973,6 +1973,16 @@ def put_voiceover_card(pid: str, sid: str, values: dict):
     return _voiceover(pid)
 
 
+@router.post("/{pid}/voiceover/visuals/search")
+def search_voiceover_visuals(pid: str, values: dict):
+    """L'assistant cherche des images sur internet pour les séquences ; `auto` : posées sans validation."""
+    from . import visuals_search
+
+    _check(pid)
+    _voiceover_do(lambda: visuals_search.start(pid, bool(values.get("auto"))))
+    return _voiceover(pid)
+
+
 @router.post("/{pid}/voiceover/visuals/place")
 def place_voiceover_visuals(pid: str):
     """L'assistant place les images que l'auteur n'a pas placées lui-même."""
