@@ -33,12 +33,15 @@ interface View {
   backdrops: { styles: string[]; categories: { key: string; color: string }[] };
   speech: { installed: boolean; model: string | null; voices: { id: string; nom: string; prepared: boolean }[] };
   chain: { status: string; running: boolean; error: string | null; progress: number; stage: string | null; activity: string | null;
-    to_check: string[]; wrote: boolean; stopped_after_script: boolean } | null;
+    to_check: string[]; wrote: boolean; stopped_after_script: boolean; full: boolean; notes: string[] } | null;
   /** les images de l'épisode : une par séquence au plus, placée à la main (épinglée) ou par l'assistant */
   visuals: { items: { id: string; name: string; caption: string; credit: string; sequence: string | null; pinned: boolean; v: number;
       /** trouvée sur internet par l'assistant : d'où, sous quelle licence, pourquoi ; `checked` : gardée par l'auteur */
-      found?: { page: string; url: string; license: string; why: string; sequence: string }; checked?: boolean }[];
+      found?: { page: string; url: string; license: string; why: string; sequence: string }; checked?: boolean;
+      /** posée par le mode automatique : montrée dans le short, mais pas encore gardée par l'auteur */
+      review?: boolean }[];
     contact: boolean;
+    to_review: number;
     search: {
       job: { status: string; running: boolean; error: string | null; activity: string | null; added: number | null; rejected: number | null; unseen: boolean; timed_out: boolean } | null;
       sequences: Record<string, { status: "found" | "none" | "timeout" | "skipped" | "error" | null; why: string; hint: string; running?: boolean; waiting?: boolean }>;
@@ -357,6 +360,10 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
         <p v-if="!chaining" class="hint">{{ t("voiceover.chain.hint") }}</p>
         <p v-if="view.chain?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.chain.error }) }}</p>
         <p v-if="view.chain?.stopped_after_script && !chaining" class="ok">{{ t("voiceover.chain.stopped") }}</p>
+        <div v-if="view.chain?.full && view.chain.notes.length" class="to-check clear">
+          <b>{{ t("voiceover.chain.notes") }}</b>
+          <span v-for="(n, i) in view.chain.notes" :key="i" class="small">{{ n }}</span>
+        </div>
         <div v-if="view.checks.length" class="to-check" :class="{ clear: !unchecked }">
           <b>{{ t("voiceover.chain.toCheck") }}</b>
           <label v-for="c in view.checks" :key="c.id" class="check" :class="{ done: c.done }">
@@ -621,8 +628,8 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
               </p>
             </div>
             <div class="visual-side">
-              <span v-if="v.found && !v.checked" class="tag warnTag">{{ t("voiceover.visuals.search.toCheck") }}</span>
-              <button v-if="v.found && !v.checked" class="btn sm dark" :disabled="busy" @click="setVisual(v.id, { checked: true })">{{ t("voiceover.visuals.search.keep") }}</button>
+              <span v-if="v.found && (!v.checked || v.review)" class="tag warnTag">{{ t("voiceover.visuals.search.toCheck") }}</span>
+              <button v-if="v.found && (!v.checked || v.review)" class="btn sm dark" :disabled="busy" @click="setVisual(v.id, { checked: true })">{{ t("voiceover.visuals.search.keep") }}</button>
               <span v-if="v.sequence" class="tag">{{ t(v.pinned ? "voiceover.visuals.pinned" : "voiceover.visuals.byAssistant") }}</span>
               <button class="btn sm" :disabled="busy" @click="removeVisual(v.id)">{{ t("common.remove") }}</button>
             </div>
@@ -768,6 +775,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           <input v-if="view.publish.vis === 'scheduled'" type="datetime-local" class="input when" :value="view.publish.sched"
                  @change="savePublish({ sched: ($event.target as HTMLInputElement).value })">
         </div>
+        <p v-if="view.visuals.to_review" class="warn">{{ t("voiceover.publish.toReview", { n: view.visuals.to_review }) }}</p>
         <div class="bar">
           <button v-if="view.publish.upload?.running" class="btn lg" @click="cancelPublish">{{ t("common.stop") }}</button>
           <button v-else class="btn lg dark" :disabled="busy || !view.publish.connected || view.render.stale || !!view.publish.sent?.current" @click="publish">

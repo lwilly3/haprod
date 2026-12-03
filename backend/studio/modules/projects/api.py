@@ -1814,6 +1814,9 @@ def delete_voiceover_music(pid: str):
 class ChainRequest(BaseModel):
     rewrite: bool = False
     stop_after_script: bool = False
+    # le mode automatique : images, cartes et musique aussi, d'après des consignes de montage
+    full: bool = False
+    montage: str = ""
 
 
 @router.post("/{pid}/voiceover/chain")
@@ -1822,7 +1825,7 @@ def start_voiceover_chain(pid: str, req: ChainRequest):
     from . import voiceover_chain
 
     _check(pid)
-    _voiceover_do(lambda: voiceover_chain.start(pid, req.rewrite, req.stop_after_script))
+    _voiceover_do(lambda: voiceover_chain.start(pid, req.rewrite, req.stop_after_script, req.full, req.montage))
     return _voiceover(pid)
 
 

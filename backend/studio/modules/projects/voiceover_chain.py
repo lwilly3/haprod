@@ -19,6 +19,13 @@ aussi les extraits des sources sur lesquels elle s'appuie : le studio les cherch
 séquence dont aucun extrait ne se retrouve est signalée « sans appui » dans les points à vérifier ; une
 séquence qui n'avance aucun fait n'a rien à citer et n'est pas signalée.
 
+En mode automatique (`full`), la chaîne fait aussi ce que l'auteur fait d'ordinaire à la main : elle lit ses
+consignes de montage (`montage`, un texte libre) et en tire les réglages du short (rythme, voix, fond, avec ou
+sans images, cartes, musique) et ce qui concerne l'écriture ; puis, pendant que la voix dit le script,
+l'assistant cherche les images, propose les cartes et choisit une musique. Les images trouvées sont montrées
+dans le short mais restent « à valider » : l'auteur les garde ou les retire avant de publier. Une de ces
+étapes qui échoue n'arrête pas la chaîne : elle est notée (`notes`) et le short se fait sans elle.
+
 Le script d'un épisode sans tournage n'est pas celui d'une vidéo filmée : pas d'indications de plan, pas de
 mise en forme, les nombres en lettres (la voix les lit ; l'écran les remet en chiffres). Il suit la trame de la
 série, une séquence par section, avec la durée que la trame vise pour chacune.
@@ -30,6 +37,7 @@ from ...core import agent, jobs
 from ...core.tasks import TaskContext
 from ..animations import backdrops
 from ..settings import service as settings
+from ..settings import voices
 from . import grounding, script, service, voiceover
 
 KIND = "project_voiceover_chain"
@@ -105,17 +113,20 @@ def view(pid: str) -> dict | None:
     return {"status": job.status, "running": not job.finished, "error": job.error, "progress": job.progress,
             "stage": job.state.get("stage"), "activity": job.state.get("activity"),
             "to_check": job.state.get("to_check") or [], "wrote": bool(job.state.get("wrote")),
+            # le mode automatique : ce qu'il a fait ou n'a pas pu faire, étape par étape
+            "full": bool(job.payload.get("full")), "notes": job.state.get("notes") or [],
             "stopped_after_script": bool(job.state.get("stopped_after_script"))}
 
 
-def start(pid: str, rewrite: bool = False, stop_after_script: bool = False) -> None:
+def start(pid: str, rewrite: bool = False, stop_after_script: bool = False, full: bool = False, montage: str = "") -> None:
     job = _job(pid)
     if job and not job.finished:
         raise ValueError("l'enchaînement est déjà en cours")
     if voiceover._busy(pid):
         raise ValueError("une génération est déjà en cours pour ce projet")
     jobs.create(service.MODULE, KIND, {"project": pid, "rewrite": bool(rewrite),
-                                       "stop_after_script": bool(stop_after_script)}, {})
+                                       "stop_after_script": bool(stop_after_script) and not full, "full": bool(full),
+                                       "montage": str(montage or "").strip()[:MAX_MONTAGE]}, {})
 
 
 def cancel(pid: str) -> None:
@@ -131,7 +142,7 @@ def _outline(project: dict) -> list[dict]:
     return ((project.get("series") or {}).get("charter") or {}).get("sections") or []
 
 
-def _write_prompt(pid: str, project: dict) -> str:
+def _write_prompt(pid: str, project: dict, notes: str = "") -> str:
     brief = service.read_doc(pid, service.BRIEF_FILE)
     outline = _outline(project)
     if outline:
@@ -148,7 +159,8 @@ def _write_prompt(pid: str, project: dict) -> str:
                 f"takeaway…), with short titles, for about {round(DEFAULT_SECONDS * WORDS_PER_SECOND)} words in all.")
     material = grounding.material(pid)
     sources = f"\n\n=== Source material ===\n{material}" if material else ""
-    return f"=== Brief of the episode ===\n{brief}{sources}\n\n=== What to write ===\n{plan}"
+    wishes = f"\n\n=== The author's instructions for this episode ===\n{notes}" if notes else ""
+    return f"=== Brief of the episode ===\n{brief}{sources}{wishes}\n\n=== What to write ===\n{plan}"
 
 
 def _save(pid: str, sequences: list[dict]) -> None:
@@ -200,10 +212,10 @@ def _flag_bare(pid: str) -> None:
            else "elle avance un nombre, et l'assistant ne cite aucun extrait des sources pour elle.") for s in bare])
 
 
-def write_script(ctx: TaskContext, pid: str, project: dict) -> list[str]:
+def write_script(ctx: TaskContext, pid: str, project: dict, notes: str = "") -> list[str]:
     output = None
     system = SYSTEM.format(wps=WORDS_PER_SECOND, lang=settings.language_name())
-    for event in agent.stream(_write_prompt(pid, project), service.project_dir(pid) / service.SCRIPT_DIR, system, None,
+    for event in agent.stream(_write_prompt(pid, project, notes), service.project_dir(pid) / service.SCRIPT_DIR, system, None,
                               settings.claude_model("heavy"), ctx.check_cancel, tools="", json_schema=SCHEMA):
         if event.get("type") == "result":
             if event.get("is_error"):
@@ -316,6 +328,157 @@ def rewrite_sequence(ctx: TaskContext, pid: str, project: dict, sid: str, instru
     ctx.state["to_check"] = asked
 
 
+# --- Le mode automatique ------------------------------------------------------------------------------
+
+MAX_MONTAGE = 2000
+
+PLAN_SYSTEM = """An author asks for a short vertical video to be made automatically, and gives loose instructions
+in their own words. Turn them into the settings below. Never invent a wish: when the instructions say nothing
+about a setting, leave it empty ("") so the studio keeps its default.
+
+- "script_notes": everything that concerns the writing (angle, tone, length, what to insist on or avoid), kept
+  in the author's words and language. Empty if nothing.
+- "pace": the rhythm of the voice: "tight", "normal" or "calm".
+- "voice": the id of one of the voices listed, when the author names or describes one.
+- "backdrop_style": the style of the studio background, among the ones listed, when the author describes one
+  (rings or waves: "ondes"; dots: "trame"; diagonal light: "faisceaux"; soft colour clouds: "aurore"; plain
+  colour: "couleur"; dark with a glow: "encre"; bold shapes: "blocs").
+- "backdrop_animated": "yes" for a moving background, "no" for a still one.
+- "images": "no" only when the author wants no pictures from the web. "image_notes": what kind of pictures to
+  look for or avoid, in the author's words.
+- "cards": "no" only when the author wants no on-screen cards (figures, dates, quotes).
+- "music": "no" only when the author wants no music. "music_wish": the mood or kind of music wanted."""
+
+
+def _plan_schema() -> dict:
+    text = {"type": "string"}
+    pick = lambda *values: {"type": "string", "enum": ["", *values]}  # noqa: E731
+    fields = {"script_notes": text, "pace": pick(*voiceover.PACES), "voice": pick(*(v["id"] for v in voices.voices())),
+              "backdrop_style": pick(*backdrops.STYLES), "backdrop_animated": pick("yes", "no"),
+              "images": pick("yes", "no"), "image_notes": text, "cards": pick("yes", "no"),
+              "music": pick("yes", "no"), "music_wish": text}
+    return {"type": "object", "required": list(fields), "additionalProperties": False, "properties": fields}
+
+
+def _plan(ctx: TaskContext, pid: str, montage: str) -> dict:
+    """Les consignes de montage de l'auteur, traduites en réglages et appliquées. Sans consigne : les réglages
+    du studio, avec images, cartes et musique."""
+    plan = {"script_notes": "", "images": True, "image_notes": "", "cards": True, "music": True, "music_wish": ""}
+    if not montage:
+        return plan
+    listing = "\n".join(f"- {v['id']} : {v.get('nom') or v['id']}" for v in voices.voices())
+    output = None
+    for event in agent.stream(f"=== Voices ===\n{listing}\n\n=== The author's instructions ===\n{montage}",
+                              service.project_dir(pid), PLAN_SYSTEM, None, settings.claude_model("light"),
+                              ctx.check_cancel, tools="", json_schema=_plan_schema()):
+        if event.get("type") == "result":
+            if event.get("is_error"):
+                raise RuntimeError(event.get("result") or f"{agent.name()} a renvoyé une erreur")
+            output = event.get("structured_output")
+    if not isinstance(output, dict):
+        raise RuntimeError(f"{agent.name()} n'a pas compris les consignes de montage")
+    clean = lambda key, size: " ".join(str(output.get(key) or "").split())[:size]  # noqa: E731
+    plan.update(script_notes=str(output.get("script_notes") or "").strip()[:MAX_MONTAGE], image_notes=clean("image_notes", 300),
+                music_wish=clean("music_wish", 400), images=output.get("images") != "no", cards=output.get("cards") != "no",
+                music=output.get("music") != "no")
+    values: dict = {"music_on": plan["music"]}
+    if output.get("pace") in voiceover.PACES:
+        values["pace"] = output["pace"]
+    if output.get("voice"):
+        values["voice"] = output["voice"]
+    if output.get("backdrop_style") or output.get("backdrop_animated"):
+        current = voiceover._read(pid)["backdrop"] or {"mode": "auto", "style": backdrops.DEFAULT_STYLE, "category": None,
+                                                         "animated": False}
+        values["backdrop"] = {**current, "style": output.get("backdrop_style") or current["style"],
+                              "animated": output["backdrop_animated"] == "yes" if output.get("backdrop_animated") else current["animated"]}
+    try:
+        voiceover.set_settings(pid, values)
+    except ValueError as e:
+        _note(ctx, f"Réglages : {e}")
+    return plan
+
+
+def _note(ctx: TaskContext, text: str) -> None:
+    ctx.state.setdefault("notes", []).append(text)
+    ctx.save(force=True)
+
+
+def _latest(pid: str, kind: str) -> jobs.Job | None:
+    found = [j for j in jobs.list_jobs(service.MODULE) if j.kind == kind and j.payload.get("project") == pid]
+    return found[-1] if found else None
+
+
+_EXTRAS = ("project_voiceover_images", "project_voiceover_cards", "project_voiceover_music")
+
+
+def _assets(ctx: TaskContext, pid: str, plan: dict, spoken: bool) -> None:
+    """Pendant que la voix dit le script : les images, les cartes et la musique. La voix doit aboutir ; le reste
+    est noté s'il échoue, et le short se fait sans."""
+    from . import free_audio, visuals, visuals_search, voiceover_music
+
+    _stage(ctx, "assets", "la voix dit le script, l'assistant cherche les images et la musique", 0.2)
+    waited = {voiceover.VOICE_KIND: "La voix"} if spoken else {}
+    wants_music = plan["music"] and not voiceover.music(pid)
+    for wanted, kind, label, begin in (
+            (plan["images"], visuals_search.KIND, "Images",
+             lambda: visuals_search.start(pid, auto=True, hint=plan["image_notes"], review=True)),
+            (plan["cards"], visuals.CARDS_KIND, "Cartes", lambda: visuals.start_cards(pid)),
+            (wants_music, voiceover_music.KIND, "Musique", lambda: voiceover_music.start(pid, plan["music_wish"]))):
+        if not wanted:
+            continue
+        try:
+            begin()
+            waited[kind] = label
+        except ValueError as e:
+            _note(ctx, f"{label} : {e}")
+
+    seen, moved = None, time.monotonic()
+    while True:
+        found = {kind: _latest(pid, kind) for kind in waited}
+        if any(job is None for job in found.values()):
+            raise RuntimeError("une tâche lancée a disparu")
+        voice = found.get(voiceover.VOICE_KIND)
+        if voice and voice.finished and voice.status != "done":
+            raise RuntimeError(voice.error or "la voix a été arrêtée")
+        if all(job.finished for job in found.values()):
+            break
+        mark = tuple((job.status, job.progress, job.state.get("activity"), job.state.get("current")) for job in found.values())
+        if mark != seen:
+            seen, moved = mark, time.monotonic()
+        elif time.monotonic() - moved > STALL:
+            raise RuntimeError(f"l'étape n'avance plus depuis {STALL // 60} minutes : elle a été arrêtée")
+        running = [waited[kind].lower() for kind, job in found.items() if not job.finished]
+        ctx.state["activity"] = "en cours : " + ", ".join(running)
+        ctx.progress = 0.2 + 0.4 * sum(1 if job.finished else (job.progress or 0) for job in found.values()) / len(found)
+        ctx.save()
+        ctx.check_cancel()
+        time.sleep(1)
+
+    for kind, job in found.items():
+        if kind != voiceover.VOICE_KIND and job.status != "done":
+            _note(ctx, f"{waited[kind]} : {job.error or 'étape arrêtée'}")
+    images = found.get(visuals_search.KIND)
+    if images and images.status == "done":
+        titles = {s["id"]: s["title"] or "sans titre" for s in voiceover.sequences(pid)}
+        shown = set(visuals.by_sequence(pid))
+        bare = [titles[sid] for sid in titles if sid not in shown]
+        _note(ctx, f"Images : {images.state.get('added') or 0} trouvée(s), à valider avant de publier."
+                   + (f" Sans image : {', '.join(bare)}." if bare else ""))
+    music = found.get(voiceover_music.KIND)
+    if music and music.status == "done":
+        # la première proposition de l'assistant est prise ; l'auteur peut en changer ensuite
+        first = next(iter(music.state.get("proposals") or []), None)
+        try:
+            if first:
+                rel = first["rel"] if first["source"] == "library" else free_audio.add("musique", first["id"])
+                voiceover.set_settings(pid, {"music_lib": rel})
+                _note(ctx, f"Musique : « {first['title']} », choisie par l'assistant sans l'entendre.")
+            else:
+                _note(ctx, "Musique : aucune piste proposée, le short garde la nappe du studio.")
+        except ValueError as e:
+            _note(ctx, f"Musique : {e}")
+
+
 # --- La chaîne -------------------------------------------------------------------------------------
 
 def _stage(ctx: TaskContext, stage: str, activity: str, progress: float) -> None:
@@ -358,11 +521,17 @@ def run(ctx: TaskContext) -> None:
         rewrite_sequence(ctx, pid, project, ctx.payload["sequence"], ctx.payload["instruction"])
         ctx.state.update(activity=None, wrote=True)
         return
+    full = bool(ctx.payload.get("full"))
     try:
+        plan = None
+        if full:
+            ctx.set_status("thinking")
+            _stage(ctx, "plan", "lit les consignes de montage", 0.01)
+            plan = _plan(ctx, pid, ctx.payload.get("montage") or "")
         if ctx.payload.get("rewrite") or not voiceover.sequences(pid):
             ctx.set_status("thinking")
             _stage(ctx, "script", "écrit le script", 0.03)
-            ctx.state["to_check"] = write_script(ctx, pid, project)
+            ctx.state["to_check"] = write_script(ctx, pid, project, plan["script_notes"] if plan else "")
             # gardés dans le projet : ils restent affichés tant que l'auteur ne les a pas cochés
             grounding.set_checks(pid, "script", ctx.state["to_check"])
             ctx.state["wrote"] = True
@@ -378,9 +547,14 @@ def run(ctx: TaskContext) -> None:
             # tout est déjà dit et à jour : on passe au short ; un script sans texte arrête la chaîne
             if not voiceover.sequences(pid):
                 raise RuntimeError(str(e)) from e
+            spoken = False
         except ValueError as e:
             raise RuntimeError(str(e)) from e
         else:
+            spoken = True
+        if full:
+            _assets(ctx, pid, plan, spoken)
+        elif spoken:
             _wait(ctx, pid, voiceover.VOICE_KIND, 0.2, 0.6)
         _stage(ctx, "render", "fabrique le short", 0.6)
         try:
@@ -390,6 +564,11 @@ def run(ctx: TaskContext) -> None:
         _wait(ctx, pid, voiceover.RENDER_KIND, 0.6, 1.0)
         ctx.state.update(stage="done", activity=None)
     except BaseException:
-        # arrêt ou erreur : la voix ou le rendu lancés par la chaîne ne continuent pas seuls
+        # arrêt ou erreur : la voix, le rendu et les recherches lancés par la chaîne ne continuent pas seuls
         voiceover.cancel(pid)
+        if full:
+            for kind in _EXTRAS:
+                job = _latest(pid, kind)
+                if job and not job.finished:
+                    jobs.cancel(job)
         raise

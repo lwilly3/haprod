@@ -23,7 +23,9 @@ relance prend la place de celle que l'assistant avait posée (jamais de celle qu
 Une image trouvée ainsi porte `found` {page, url, license, why, sequence} et `checked`. Tant que l'auteur ne
 l'a pas gardée (`checked` faux), le short ne la montre pas : l'assistant ne peut pas garantir qu'une image est
 libre de droits, il rapporte seulement ce que la page en dit. Lancée « sans validation », la recherche pose les
-images directement.
+images directement. Le mode automatique (voiceover_chain.py) les pose aussi, mais avec `review` : le short les
+montre, et elles restent « à valider » tant que l'auteur ne les a pas gardées, ce que l'écran rappelle avant
+la publication.
 """
 import html
 import json
@@ -154,9 +156,10 @@ def view(pid: str) -> dict:
             "sequences": sequences, "default_budget": DEFAULT_BUDGET}
 
 
-def start(pid: str, auto: bool, budget=None, sequence: str | None = None, hint: str = "") -> None:
-    """Lance la recherche : pour toutes les séquences sans image, ou pour `sequence` seule, avec la suggestion
-    de l'auteur. `budget` : le temps accordé, en secondes (0 : sans limite)."""
+def start(pid: str, auto: bool, budget=None, sequence: str | None = None, hint: str = "", review: bool = False) -> None:
+    """Lance la recherche : pour toutes les séquences sans image, ou pour `sequence` seule. `hint` : ce que
+    l'auteur suggère de chercher. `budget` : le temps accordé, en secondes (0 : sans limite). `review` : les
+    images sont posées et montrées, mais restent à valider."""
     job = _job(pid)
     if job and not job.finished:
         raise ValueError("l'assistant cherche déjà des images")
@@ -172,7 +175,7 @@ def start(pid: str, auto: bool, budget=None, sequence: str | None = None, hint: 
     except (TypeError, ValueError):
         raise ValueError("temps de recherche invalide") from None
     jobs.create(service.MODULE, KIND, {"project": pid, "auto": bool(auto), "budget": budget, "sequence": sequence or None,
-                                       "hint": " ".join(str(hint or "").split())[:MAX_HINT]}, {})
+                                       "hint": " ".join(str(hint or "").split())[:MAX_HINT], "review": bool(review)}, {})
 
 
 def _ask(check, prompt: str, cwd: Path, system: str, tools: str, schema: dict) -> dict:
@@ -278,7 +281,7 @@ def credit(author: str, license_: str, page: str) -> str:
 
 
 def run(ctx: TaskContext) -> None:
-    pid, auto = ctx.payload["project"], bool(ctx.payload.get("auto"))
+    pid, auto, review = ctx.payload["project"], bool(ctx.payload.get("auto")), bool(ctx.payload.get("review"))
     budget, only, hint = int(ctx.payload.get("budget") or 0), ctx.payload.get("sequence"), ctx.payload.get("hint") or ""
     sequences = voiceover.sequences(pid)
     project = service.load(pid)
@@ -326,7 +329,7 @@ def run(ctx: TaskContext) -> None:
         rejected, reasons, causes = 0, [], []
         try:
             prompt = (context + f"\n\n=== The sequence to illustrate ===\n{sequence['title'] or '(untitled)'}\n{sequence['text']}"
-                      + (f"\n\n=== The author's suggestion for this sequence ===\n{hint}" if only and hint else ""))
+                      + (f"\n\n=== The author's suggestion for {'this sequence' if only else 'the pictures of this video'} ===\n{hint}" if hint else ""))
             answer = _ask(check, prompt, voiceover._dir(pid), system, "WebSearch,WebFetch", SEARCH_SCHEMA)
             note = " ".join(str(answer.get("note") or "").split())
             with lock:
@@ -399,7 +402,8 @@ def run(ctx: TaskContext) -> None:
                     c["file"].replace(visuals._dir(pid) / f"{vid}.jpg")
                     items.append({"id": vid, "file": f"{vid}.jpg", "name": (c["title"] or "Image")[:120],
                                   "caption": (c["shows"] or c["title"])[:300], "credit": credit(c["author"], c["license"], c["page"]),
-                                  "sequence": sid if place and index == 0 else None, "pinned": False, "checked": auto,
+                                  "sequence": sid if place and index == 0 else None, "pinned": False, "checked": auto or review,
+                                  **({"review": True} if review else {}),
                                   "found": {"page": c["page"][:500], "url": c["url"][:500], "license": c["license"][:120],
                                             "why": c["why"][:300], "sequence": sid}})
                 visuals._write(pid, items)

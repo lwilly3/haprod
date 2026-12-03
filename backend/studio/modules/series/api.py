@@ -38,6 +38,9 @@ class ProposalsRequest(BaseModel):
     links: list[str] = []
     text: str = ""
     instructions: str = ""
+    # le mode automatique : le meilleur sujet devient un short, réglé d'après les consignes de montage
+    auto: bool = False
+    montage: str = ""
 
 
 class ProposalStatus(BaseModel):
@@ -64,7 +67,7 @@ def ask_proposals(req: ProposalsRequest, request: Request):
     """Des liens, un texte collé, une série, des consignes : l'assistant propose des épisodes."""
     # le studio va lire ces liens : seul son ordinateur peut le lui demander
     access.local_only(request, "une demande de propositions")
-    _proposal_guard(lambda: proposals.start(req.series, req.links, req.text, req.instructions))
+    _proposal_guard(lambda: proposals.start(req.series, req.links, req.text, req.instructions, req.auto, req.montage))
     return proposals.all_requests()
 
 

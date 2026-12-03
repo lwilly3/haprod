@@ -18,6 +18,8 @@ type Fact = { text: string; source: string; quote?: string };
 type Proposal = { id: string; title: string; promise: string; angle: string; facts: Fact[]; why_now: string; duration: string;
   caution: string; dropped?: number; sources: string[]; status: "new" | "kept" | "dismissed" | "created"; project: string | null };
 type Request = { id: string; created_at: number; series: { id: string; name: string }; instructions: string; text: string; text_chars: number;
+  /** le mode automatique : le meilleur sujet devient un short (`auto_project`), réglé d'après `montage` */
+  auto?: boolean; montage?: string; auto_project?: string | null;
   sources: Source[]; proposals: Proposal[]; dropped?: number; job: { status: string; running: boolean; error: string | null; activity: string | null } | null };
 type Series = { id: string; name: string; archived: boolean; no_shoot: boolean };
 
@@ -26,7 +28,9 @@ const router = useRouter();
 const series = ref<Series[]>([]);
 const requests = ref<Request[] | null>(null);
 const busy = ref(false);
-const form = reactive({ series: "", links: "", text: "", instructions: "" });
+const form = reactive({ series: "", links: "", text: "", instructions: "", auto: false, montage: "" });
+/** Le mode automatique fabrique un short sans tournage : il n'est offert que pour une série qui se fait ainsi. */
+const canAuto = computed(() => !!series.value.find((s) => s.id === form.series)?.no_shoot);
 const showDismissed = ref(false);
 
 const links = computed(() => form.links.split(/\s+/).map((x) => x.trim()).filter(Boolean));
@@ -57,7 +61,8 @@ async function act(call: () => Promise<Request[]>) {
 async function ask() {
   if (!canAsk.value) return;
   const sent = await act(() => post<Request[]>("/api/series/proposals",
-    { series: form.series, links: links.value, text: form.text, instructions: form.instructions }));
+    { series: form.series, links: links.value, text: form.text, instructions: form.instructions,
+      auto: form.auto && canAuto.value, montage: form.montage }));
   if (sent) Object.assign(form, { links: "", text: "" });
 }
 const sort = (r: Request, p: Proposal, status: string) => act(() => post<Request[]>(`/api/series/proposals/${r.id}/${p.id}/status`, { status }));
@@ -165,8 +170,16 @@ const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed
         <label>{{ t("series.proposals.instructions") }}</label>
         <textarea v-model="form.instructions" class="textarea" rows="2" maxlength="2000" :placeholder="t('series.proposals.instructionsPlaceholder')" />
       </div>
+      <div class="field">
+        <label class="auto">
+          <input v-model="form.auto" type="checkbox" :disabled="!canAuto">
+          <span>{{ t("series.proposals.auto") }}</span>
+        </label>
+        <span class="hint">{{ t(canAuto ? "series.proposals.autoHint" : "series.proposals.autoNoShoot") }}</span>
+        <textarea v-if="form.auto && canAuto" v-model="form.montage" class="textarea" rows="3" maxlength="2000" :placeholder="t('series.proposals.montagePlaceholder')" />
+      </div>
       <div class="bar">
-        <button class="btn red lg" :disabled="!canAsk" @click="ask">{{ t("series.proposals.ask") }}</button>
+        <button class="btn red lg" :disabled="!canAsk" @click="ask">{{ t(form.auto && canAuto ? "series.proposals.askAuto" : "series.proposals.ask") }}</button>
         <span class="hint">{{ t("series.proposals.rule") }}</span>
       </div>
     </div>
@@ -180,6 +193,12 @@ const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed
           </div>
           <button class="btn sm" :disabled="busy" @click="remove(r)">{{ t("common.remove") }}</button>
         </div>
+        <p v-if="r.auto" class="auto-line">
+          <b>{{ t("series.proposals.autoTag") }}</b>
+          <template v-if="r.montage"> · {{ r.montage }}</template>
+          <RouterLink v-if="r.auto_project" :to="`/p/${r.auto_project}/sans-tournage`" class="btn sm">{{ t("series.proposals.autoOpen") }}</RouterLink>
+          <span v-else-if="r.job?.running" class="muted">{{ t("series.proposals.autoWaiting") }}</span>
+        </p>
         <div class="sources">
           <div v-for="s in r.sources" :key="s.key" class="source" :class="s.status">
             <span class="key">{{ s.key }}</span>
@@ -307,6 +326,8 @@ const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed
 .pick { max-width: 360px; }
 .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .notice { border: 1px dashed var(--line); border-radius: 4px; padding: 12px 14px; font-size: 13.5px; }
+.auto { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.auto-line { margin: 0; font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .request { display: flex; flex-direction: column; gap: 12px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .names { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 200px; }

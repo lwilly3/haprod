@@ -76,6 +76,7 @@ export default {
   shownError: "Numbers left in words: {error}",
   listenRule: "No tool judges the voice for you: listen to the short before publishing it.",
   publish: {
+    toReview: "{n} image(s) found by the assistant are in this short and you have not kept them yet: check their rights under “Images” before publishing.",
     title: "Publish to YouTube",
     notConnected: "No YouTube account is connected to the studio.",
     openSettings: "Connect an account",
@@ -226,6 +227,7 @@ export default {
     stopped: "The script is written. Review it, then run the voice and the short.",
     toCheck: "To check before publishing (tick what is done):",
     from: { proposal: "from the proposal", script: "from the assistant, when writing the script", support: "quotes looked up in the sources" },
-    stage: { script: "1/3 Script", voice: "2/3 Voice", render: "3/3 Short", done: "Done", sequence: "Rewriting a sequence" },
+        notes: "What the automatic mode did:",
+    stage: { plan: "Instructions", script: "1/3 Script", voice: "2/3 Voice", assets: "2/3 Voice, images and music", render: "3/3 Short", done: "Done", sequence: "Rewriting a sequence" },
   },
 };

@@ -126,6 +126,8 @@ def view(pid: str) -> dict:
     from . import visuals_search
 
     return {"items": items, "search": visuals_search.view(pid),
+            # les images posées par le mode automatique que le short montre et que l'auteur n'a pas encore gardées
+            "to_review": sum(1 for v in items if v.get("review") and v["sequence"]),
             # sans contact dans les Réglages, Wikimedia refuse les téléchargements : l'écran le rappelle
             "contact": bool(settings.web_settings()["contact"]),
             "job": {"status": job.status, "running": not job.finished, "error": job.error} if job else None}
@@ -180,6 +182,7 @@ def update(pid: str, vid: str, values: dict) -> None:
             item[key] = " ".join(str(values[key] or "").split())[:size]
     if values.get("checked") and item.get("found"):
         item["checked"] = True
+        item.pop("review", None)
     if "sequence" in values:
         sid = values["sequence"] or None
         if sid and sid not in {s["id"] for s in voiceover.sequences(pid)}:
@@ -191,6 +194,7 @@ def update(pid: str, vid: str, values: dict) -> None:
         # placer à la main une image trouvée par l'assistant, c'est la garder
         if sid and item.get("found"):
             item["checked"] = True
+            item.pop("review", None)
     _write(pid, items)
 
 

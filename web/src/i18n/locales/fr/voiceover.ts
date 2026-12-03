@@ -76,6 +76,7 @@ export default {
   shownError: "Nombres laissés en lettres : {error}",
   listenRule: "Aucun outil ne juge la voix à ta place : écoute le short avant de le publier.",
   publish: {
+    toReview: "{n} image(s) trouvée(s) par l’assistant sont dans ce short sans que tu les aies gardées : vérifie leurs droits dans « Images » avant de publier.",
     title: "Publier sur YouTube",
     notConnected: "Aucun compte YouTube n’est connecté au studio.",
     openSettings: "Connecter un compte",
@@ -226,6 +227,7 @@ export default {
     stopped: "Le script est écrit. Relis-le, puis lance la voix et le short.",
     toCheck: "À vérifier avant de publier (coche ce qui est fait) :",
     from: { proposal: "d’après la proposition", script: "d’après l’assistant, à l’écriture du script", support: "extraits cherchés dans les sources" },
-    stage: { script: "1/3 Script", voice: "2/3 Voix", render: "3/3 Short", done: "Terminé", sequence: "Réécriture d’une séquence" },
+        notes: "Ce que le mode automatique a fait :",
+    stage: { plan: "Consignes", script: "1/3 Script", voice: "2/3 Voix", assets: "2/3 Voix, images et musique", render: "3/3 Short", done: "Terminé", sequence: "Réécriture d’une séquence" },
   },
 };

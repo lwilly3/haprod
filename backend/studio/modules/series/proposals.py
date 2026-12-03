@@ -7,6 +7,7 @@ l'assistant propose des épisodes à faire. Chaque proposition se trie : créer 
 Une demande est un fichier data/series/proposals/<id>.json :
 
     {id, created_at, series: {id, name}, instructions, text,
+     auto, montage, auto_project,   # le mode automatique : voir plus bas
      sources:   [{key, url, status: "waiting" | "ok" | "failed", title, chars, error, published, truncated, pasted}]
                                                              # key : S1, S2… ; T pour le texte collé à la demande
                                                              # pasted : le texte vient de l'auteur, pas de la page
@@ -18,6 +19,11 @@ C'est le studio qui lit les pages, pas l'assistant : une page payante ou qui blo
 résultat de la lecture (PRO-07), et l'assistant ne reçoit que ce qui a été lu. Il n'a aucun outil : il ne
 peut citer que les sources qu'on lui donne. Chaque fait vient avec l'extrait de la source dont il est tiré,
 mot pour mot : le studio cherche cet extrait dans le texte lu, et retire le fait s'il ne l'y trouve pas.
+
+En mode automatique (`auto`, pour une série sans tournage), l'auteur ne trie rien : l'assistant met en tête la
+proposition qu'il ferait d'abord, le studio en crée l'épisode et lance l'enchaînement complet jusqu'au short
+(voiceover_chain.py), réglé d'après les consignes de montage (`montage`, un texte libre). Les autres
+propositions restent dans la demande, à trier. Rien n'est publié.
 
 Une demande se reprend : le texte lu d'une source se consulte et se corrige, une page illisible se remplace
 par son texte collé, une source s'ajoute (un lien, ou un texte avec son titre, son lien et sa date), et la
@@ -369,10 +375,12 @@ def all_requests() -> list[dict]:
     return sorted(found, key=lambda r: r["created_at"], reverse=True)
 
 
-def start(sid: str, links: list[str], text: str, instructions: str) -> dict:
+def start(sid: str, links: list[str], text: str, instructions: str, auto: bool = False, montage: str = "") -> dict:
     series = service.get(sid)
     if series["archived"]:
         raise ValueError("cette série est archivée")
+    if auto and not series["no_shoot"]:
+        raise ValueError("le mode automatique fabrique un short sans tournage : choisis une série sans tournage")
     links = list(dict.fromkeys(x.strip() for x in links if x and x.strip()))
     text = str(text or "").strip()
     if not links and not text:
@@ -384,7 +392,8 @@ def start(sid: str, links: list[str], text: str, instructions: str) -> dict:
     request = {"id": uuid.uuid4().hex[:10], "created_at": time.time(), "series": {"id": series["id"], "name": series["name"]},
                "instructions": str(instructions or "").strip()[:MAX_INSTRUCTIONS], "text": text,
                "sources": [{"key": f"S{i}", "url": url, "status": "waiting"} for i, url in enumerate(links, 1)],
-               "proposals": []}
+               "proposals": [], "auto": bool(auto), "montage": str(montage or "").strip()[:MAX_INSTRUCTIONS] if auto else "",
+               "auto_project": None}
     _write(request)
     jobs.create(MODULE, KIND, {"request": request["id"]}, {})
     return _view(request)
@@ -518,8 +527,9 @@ def edit_proposal(rid: str, pid: str, title: str, promise: str, angle: str, fact
     return _view(request)
 
 
-def create_episode(rid: str, pid: str, auto: bool = False) -> dict:
-    """« Créer l'épisode » : un projet de la série, dont le sujet, les faits et les sources sont déjà posés."""
+def create_episode(rid: str, pid: str, auto: bool = False, full: bool = False, montage: str = "") -> dict:
+    """« Créer l'épisode » : un projet de la série, dont le sujet, les faits et les sources sont déjà posés.
+    `auto` : le script s'écrit aussitôt ; `full` : tout s'enchaîne jusqu'au short, d'après `montage`."""
     request = _read(rid)
     proposal = _proposal(request, pid)
     if proposal.get("project") and projects.exists(proposal["project"]):
@@ -548,7 +558,11 @@ def create_episode(rid: str, pid: str, auto: bool = False) -> dict:
     grounding.set_sources(project["id"], kept, proposal["facts"])
     if proposal["caution"]:
         grounding.set_checks(project["id"], "proposal", [proposal["caution"]])
-    if auto and project.get("no_shoot"):
+    if full and project.get("no_shoot"):
+        from ..projects import voiceover_chain
+
+        voiceover_chain.start(project["id"], full=True, montage=montage)
+    elif auto and project.get("no_shoot"):
         # « Créer et écrire le script » : le script part sans attendre, et la chaîne s'y arrête. La voix et le
         # short ne se lancent qu'une fois le script relu, depuis la page de l'épisode.
         from ..projects import voiceover_chain
@@ -620,10 +634,13 @@ def _run(ctx: TaskContext) -> None:
     known = [p.get("title") or "" for p in projects.list_projects()
              if (p.get("series") or {}).get("id") == series["id"]][:MAX_KNOWN]
     known = list(dict.fromkeys(x for x in known + [p["title"] for p in sorted_before] if x))
+    # le mode automatique ne joue qu'une fois : une relance de la demande ne refait pas d'épisode
+    automatic = bool(request.get("auto")) and not request.get("auto_project")
     prompt = ("\n\n".join(material)
               + ("\n\n=== Subjects the series has already covered ===\n" + "\n".join(f"- {x}" for x in known) if known else "")
               + (f"\n\n=== The author's instructions ===\n{request['instructions']}" if request["instructions"] else "")
-              + f"\n\nToday is {time.strftime('%Y-%m-%d')}. Propose the episodes worth making from this material.")
+              + f"\n\nToday is {time.strftime('%Y-%m-%d')}. Propose the episodes worth making from this material."
+              + (" Put first the one you would make first: it will be produced automatically." if automatic else ""))
     system = SYSTEM.format(charter=projects.series_brief({"name": series["name"], "charter": series["charter"]}),
                            lang=settings.language_name())
     _step(ctx, "cherche des idées d'épisodes", 0.5)
@@ -660,4 +677,13 @@ def _run(ctx: TaskContext) -> None:
     request["proposals"] = [p for p in request["proposals"] if p["status"] != "new"] + proposals
     request["dropped"] = rejected
     _write(request, existing=True)
+    if automatic:
+        # l'assistant a mis en tête la proposition à faire d'abord : son épisode se crée et tout s'enchaîne
+        if not proposals:
+            raise RuntimeError("aucune proposition ne tient sur ces sources : le mode automatique n'a rien à fabriquer")
+        _step(ctx, "crée l'épisode et lance le short", 0.95)
+        project = create_episode(request["id"], proposals[0]["id"], full=True, montage=request.get("montage") or "")
+        request = _read(request["id"])
+        request["auto_project"] = project["id"]
+        _write(request, existing=True)
     ctx.state["activity"] = None
