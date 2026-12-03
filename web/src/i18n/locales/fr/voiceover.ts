@@ -115,6 +115,8 @@ export default {
     runAll: "Tout faire : script, voix et short",
     run: "Dire la voix et fabriquer le short",
     rewrite: "Faire réécrire le script par l’assistant",
+    rewriteWarn: "Tout le script sera remplacé, y compris ce que tu as corrigé à la main. Pour changer une seule séquence, utilise « Réécrire… » sur elle.",
+    rewriteGo: "Oui, tout réécrire",
     stopAfterScript: "M’arrêter après le script, pour le relire",
     hint: "L’assistant écrit le script d’après le brief, le texte des sources quand l’épisode en a, et la trame de la série, la voix le dit, puis le short est fabriqué. Rien n’est publié : tu écoutes le résultat avant.",
     stopped: "Le script est écrit. Relis-le, puis lance la voix et le short.",

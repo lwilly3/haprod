@@ -11,7 +11,7 @@ Une demande est un fichier data/series/proposals/<id>.json :
                                                              # key : S1, S2… ; T pour le texte collé à la demande
                                                              # pasted : le texte vient de l'auteur, pas de la page
      proposals: [{id, title, promise, angle, facts: [{text, source, quote}], why_now, duration, caution,
-                  dropped, sources: [key], status: "new" | "kept" | "dismissed" | "created", project}],
+                  dropped, sources: [key], status: "new" | "kept" | "dismissed" | "created", project, edited}],
      dropped}   # dropped : les faits (par proposition) et les propositions (par demande) retirés à la vérification
 
 C'est le studio qui lit les pages, pas l'assistant : une page payante ou qui bloque est signalée d'après le
@@ -496,6 +496,25 @@ def set_status(rid: str, pid: str, status: str) -> dict:
     if proposal["status"] != "created":
         proposal["status"] = status
         _write(request)
+    return _view(request)
+
+
+def edit_proposal(rid: str, pid: str, title: str, promise: str, angle: str, facts: list[int]) -> dict:
+    """La proposition corrigée par l'auteur avant d'en faire un épisode : son titre, sa promesse, son angle, et
+    les faits qu'il garde (`facts` : leurs rangs). Un fait ne se réécrit pas : il tient à son extrait."""
+    request = _read(rid)
+    proposal = _proposal(request, pid)
+    if proposal["status"] == "created":
+        raise ValueError("l'épisode de cette proposition existe déjà : corrige-le dans le projet")
+    title, promise = " ".join(str(title or "").split())[:200], str(promise or "").strip()
+    if not title or not promise:
+        raise ValueError("le titre et la promesse sont nécessaires")
+    kept = [f for i, f in enumerate(proposal["facts"]) if i in set(facts)]
+    if not kept:
+        raise ValueError("garde au moins un fait : sans fait, la proposition ne s'appuie sur rien")
+    proposal.update(title=title, promise=promise, angle=str(angle or "").strip(), facts=kept,
+                    sources=list(dict.fromkeys(f["source"] for f in kept)), edited=True)
+    _write(request)
     return _view(request)
 
 

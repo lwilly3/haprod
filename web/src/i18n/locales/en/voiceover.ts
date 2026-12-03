@@ -115,6 +115,8 @@ export default {
     runAll: "Do it all: script, voice and short",
     run: "Speak the voice and make the short",
     rewrite: "Have the assistant rewrite the script",
+    rewriteWarn: "The whole script will be replaced, including what you fixed by hand. To change one sequence only, use “Rewrite…” on it.",
+    rewriteGo: "Yes, rewrite it all",
     stopAfterScript: "Stop after the script, so I can review it",
     hint: "The assistant writes the script from the brief, the text of the sources when the episode has some, and the series outline, the voice speaks it, then the short is made. Nothing is published: you listen to the result first.",
     stopped: "The script is written. Review it, then run the voice and the short.",

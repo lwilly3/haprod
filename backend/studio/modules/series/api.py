@@ -121,6 +121,20 @@ def rerun_proposals(rid: str, req: RerunRequest, request: Request):
     return proposals.all_requests()
 
 
+class ProposalEdit(BaseModel):
+    title: str
+    promise: str
+    angle: str = ""
+    facts: list[int]
+
+
+@router.put("/proposals/{rid}/{pid}")
+def edit_proposal(rid: str, pid: str, req: ProposalEdit):
+    """La proposition corrigée avant d'en faire un épisode : titre, promesse, angle, faits gardés."""
+    _proposal_guard(lambda: proposals.edit_proposal(rid, pid, req.title, req.promise, req.angle, req.facts))
+    return proposals.all_requests()
+
+
 class EpisodeFromProposal(BaseModel):
     auto: bool = False
 

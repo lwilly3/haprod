@@ -100,6 +100,8 @@ const stopAfterScript = ref(false);
 const chain = (rewrite = false) => { stop(); return act(() => post<View>(`${base.value}/chain`, { rewrite, stop_after_script: rewrite || stopAfterScript.value })); };
 const cancelChain = () => act(() => post<View>(`${base.value}/chain/cancel`));
 const chaining = computed(() => !!view.value?.chain?.running);
+/** Réécrire tout le script efface ce que l'auteur y a corrigé : on le lui dit avant. */
+const confirmRewrite = ref(false);
 /** Une séquence réécrite seule, d'après une consigne : le panneau ouvert sous elle. */
 const reword = ref<{ id: string; instruction: string } | null>(null);
 async function rewriteSequence() {
@@ -229,13 +231,20 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           <button v-else class="btn lg red" :disabled="busy || !canSpeak" @click="chain()">
             {{ view.sequences.length ? t("voiceover.chain.run") : t("voiceover.chain.runAll") }}
           </button>
-          <button v-if="!chaining && view.sequences.length" class="btn md" :disabled="busy" @click="chain(true)">{{ t("voiceover.chain.rewrite") }}</button>
+          <button v-if="!chaining && view.sequences.length" class="btn md" :disabled="busy" @click="confirmRewrite = !confirmRewrite">{{ t("voiceover.chain.rewrite") }}</button>
           <label v-if="!chaining && !view.sequences.length" class="check">
             <input v-model="stopAfterScript" type="checkbox"><span>{{ t("voiceover.chain.stopAfterScript") }}</span>
           </label>
           <span v-if="chaining" class="muted small">
             {{ t(`voiceover.chain.stage.${view.chain!.stage ?? "script"}`) }} · {{ view.chain!.activity ?? t("voiceover.queued") }} · {{ Math.round(view.chain!.progress * 100) }} %
           </span>
+        </div>
+        <div v-if="confirmRewrite && !chaining" class="to-check">
+          <b>{{ t("voiceover.chain.rewriteWarn") }}</b>
+          <div class="bar">
+            <button class="btn md red" :disabled="busy" @click="confirmRewrite = false; chain(true)">{{ t("voiceover.chain.rewriteGo") }}</button>
+            <button class="btn md" @click="confirmRewrite = false">{{ t("common.cancel") }}</button>
+          </div>
         </div>
         <p v-if="!chaining" class="hint">{{ t("voiceover.chain.hint") }}</p>
         <p v-if="view.chain?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.chain.error }) }}</p>

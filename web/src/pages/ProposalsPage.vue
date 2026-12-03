@@ -104,6 +104,19 @@ async function saveSource() {
 }
 const canSave = computed(() => !!panel.value && !busy.value && (panel.value.key ? !!panel.value.text.trim() : !!(panel.value.text.trim() || panel.value.url.trim())));
 
+/** Une proposition corrigée avant d'en faire un épisode : titre, promesse, angle, et les faits qu'on garde. */
+const edit = ref<{ rid: string; pid: string; title: string; promise: string; angle: string; keep: boolean[] } | null>(null);
+const openEdit = (r: Request, p: Proposal) => {
+  edit.value = { rid: r.id, pid: p.id, title: p.title, promise: p.promise, angle: p.angle, keep: p.facts.map(() => true) };
+};
+const canSaveEdit = computed(() => !!edit.value && !busy.value && !!edit.value.title.trim() && !!edit.value.promise.trim() && edit.value.keep.some(Boolean));
+async function saveEdit() {
+  const e = edit.value;
+  if (!e) return;
+  const facts = e.keep.flatMap((kept, i) => (kept ? [i] : []));
+  if (await act(() => putJson<Request[]>(`/api/series/proposals/${e.rid}/${e.pid}`, { title: e.title, promise: e.promise, angle: e.angle, facts }))) edit.value = null;
+}
+
 /** Relancer une demande : les consignes se changent, les pages déjà lues ne sont pas relues. */
 const again = ref<{ rid: string; instructions: string } | null>(null);
 async function rerun() {
@@ -229,6 +242,21 @@ const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed
             </div>
             <span v-if="p.status !== 'new'" class="tag" :class="p.status">{{ t(`series.proposals.status.${p.status}`) }}</span>
           </div>
+          <div v-if="edit?.pid === p.id" class="panel">
+            <b>{{ t("series.proposals.editTitle") }}</b>
+            <input v-model="edit.title" class="input" maxlength="200" :placeholder="t('series.proposals.editName')">
+            <textarea v-model="edit.promise" class="textarea" rows="2" :placeholder="t('series.proposals.editPromise')" />
+            <textarea v-model="edit.angle" class="textarea" rows="2" :placeholder="t('series.proposals.editAngle')" />
+            <span class="hint">{{ t("series.proposals.editFacts") }}</span>
+            <label v-for="(f, i) in p.facts" :key="i" class="fact" :class="{ off: !edit.keep[i] }">
+              <input v-model="edit.keep[i]" type="checkbox"><span>{{ f.text }} <span class="from">{{ f.source }}</span></span>
+            </label>
+            <div class="bar">
+              <button class="btn md dark" :disabled="!canSaveEdit" @click="saveEdit">{{ t("common.save") }}</button>
+              <button class="btn md" @click="edit = null">{{ t("common.cancel") }}</button>
+            </div>
+          </div>
+          <template v-else>
           <p class="promise">{{ p.promise }}</p>
           <p class="line"><b>{{ t("series.proposals.angle") }}</b> {{ p.angle }}</p>
           <div class="line">
@@ -243,11 +271,13 @@ const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed
           </div>
           <p v-if="p.why_now" class="line"><b>{{ t("series.proposals.whyNow") }}</b> {{ p.why_now }}</p>
           <p v-if="p.caution" class="line caution"><b>{{ t("series.proposals.caution") }}</b> {{ p.caution }}</p>
-          <div class="bar">
+          </template>
+          <div v-if="edit?.pid !== p.id" class="bar">
             <RouterLink v-if="p.status === 'created' && p.project" :to="`/p/${p.project}`" class="btn md dark">{{ t("series.proposals.open") }}</RouterLink>
             <template v-else>
               <button v-if="noShoot(r)" class="btn md red" :disabled="busy" @click="createEpisode(r, p, true)">{{ t("series.proposals.createAuto") }}</button>
               <button class="btn md dark" :disabled="busy" @click="createEpisode(r, p)">{{ t("series.proposals.create") }}</button>
+              <button class="btn md" :disabled="busy" @click="openEdit(r, p)">{{ t("series.proposals.edit") }}</button>
               <button v-if="p.status !== 'kept'" class="btn md" :disabled="busy" @click="sort(r, p, 'kept')">{{ t("series.proposals.keep") }}</button>
               <button v-if="p.status !== 'dismissed'" class="btn md" :disabled="busy" @click="sort(r, p, 'dismissed')">{{ t("series.proposals.dismiss") }}</button>
               <button v-if="p.status !== 'new'" class="btn md" :disabled="busy" @click="sort(r, p, 'new')">{{ t("series.proposals.restore") }}</button>
@@ -299,6 +329,9 @@ const hidden = (r: Request) => r.proposals.filter((p) => p.status === "dismissed
 .dropped { display: block; margin-top: 4px; font-size: 12.5px; color: var(--faint); }
 .cut { color: var(--red-dark); }
 .act { flex: none; margin-left: auto; }
+.fact { display: flex; align-items: flex-start; gap: 8px; font-size: 13.5px; line-height: 1.45; }
+.fact input { margin-top: 3px; flex: none; }
+.fact.off > span { color: var(--faint); text-decoration: line-through; }
 .tools { margin-top: 4px; }
 .panel { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; margin: 6px 0; border: 1px solid var(--line); border-radius: 4px; }
 .panel b { font-size: 13.5px; }
