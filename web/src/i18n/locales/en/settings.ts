@@ -187,7 +187,7 @@ export default {
   transcription: "Transcription",
   webContact: "Contact for image sites",
   webContactHint: "Wikimedia Commons turns away software that does not say how to reach its user. Put an e-mail address or the address of your site here: it is sent to Wikimedia, and only to Wikimedia, with each image requested. Empty: the image search works, but loses most of the free images.",
-  webContactPlaceholder: "contact@example.com or https://example.com",
+  webContactPlaceholder: "contact{'@'}example.com or https://example.com",
   engines: {
     whisper: { label: "Whisper", hint: "Local" },
     elevenlabs: { label: "ElevenLabs", placeholder: "ElevenLabs API key" },
