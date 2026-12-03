@@ -9,6 +9,7 @@ export const router = createRouter({
     { path: "/", name: "home", component: () => import("./pages/HomePage.vue"), meta: { title: "nav.projects" } },
     { path: "/nouveau", name: "new", component: () => import("./pages/NewProjectPage.vue"), meta: { title: "nav.newProject" } },
     { path: "/series/propositions", name: "proposals", component: () => import("./pages/ProposalsPage.vue"), meta: { title: "nav.series" } },
+    { path: "/production", name: "production", component: () => import("./pages/ProductionPage.vue"), meta: { title: "nav.production" } },
     { path: "/series", name: "series", component: () => import("./pages/SeriesPage.vue"), meta: { title: "nav.series" } },
     { path: "/bibliotheque", name: "library", component: () => import("./pages/LibraryPage.vue"), meta: { title: "nav.library" } },
     { path: "/settings/:tab(channel|publish|voices|pronunciation|services|interface)?", name: "settings", component: () => import("./pages/SettingsPage.vue"), meta: { title: "nav.settings" } },

@@ -22,6 +22,7 @@ export default {
   newProject: "New project",
   newProjectBtn: "+ New project",
   series: "Series",
+  production: "Production",
   library: "Library",
   settings: "Settings",
   brief: "Brief",

@@ -263,6 +263,14 @@ class CreateRequest(BaseModel):
     brief: Brief = Brief()
 
 
+@router.get("/production")
+def production_board():
+    """Le tableau de production : les épisodes sans tournage, chacun à son étape."""
+    from . import production
+
+    return production.board()
+
+
 @router.get("")
 def list_projects():
     out = []
