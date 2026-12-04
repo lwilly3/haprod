@@ -185,6 +185,24 @@ def put_publish(values: dict):
     return service.save_publish_settings(values)
 
 
+@router.get("/motion")
+def get_motion():
+    """Les profils de mouvement des shorts : leurs valeurs réglées et celles d'usine."""
+    from ..animations import motion_presets
+
+    return motion_presets.settings()
+
+
+@router.put("/motion/{key}")
+def put_motion(key: str, values: dict):
+    from ..animations import motion_presets
+
+    try:
+        return motion_presets.save(key, values)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @router.get("/web")
 def get_web():
     return service.web_settings()

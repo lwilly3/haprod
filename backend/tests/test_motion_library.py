@@ -6,6 +6,14 @@ from unittest.mock import patch
 from studio.modules.animations import backdrops, motion
 from studio.modules.projects import voiceover, voiceover_editorial
 
+from pathlib import Path as _Path
+import tempfile as _tempfile
+
+from studio.modules.animations import motion_presets as _presets
+
+# the tests read the factory values, whatever the author tuned in the Settings of this machine
+_presets.SETTINGS_FILE = _Path(_tempfile.gettempdir()) / 'haprod-tests' / 'no-motion.json'
+
 
 class MotionLibraryTests(unittest.TestCase):
     def test_twelve_templates_have_editorial_guidance(self):

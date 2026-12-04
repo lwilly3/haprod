@@ -35,7 +35,7 @@ interface View {
     mentions: boolean; motion_on: boolean; motion_profile: string; motion_profile_shown: string };
   motion_profiles: { key: string; label: string; label_en: string; description: string; description_en: string;
     /** les mouvements que le profil autorise : un choix de séquence hors de ces listes n'est pas appliqué */
-    enters: string[]; emphases: string[]; ambient: boolean }[];
+    enters: string[]; emphases: string[]; ambient: boolean; moves: string[] }[];
   motion: { catalog: MotionTemplate[]; choices: Record<string, string>; job: { running: boolean; status: string; error: string | null } | null;
     options: Record<string, Record<string, string | boolean>>; controls: Record<string, string[]>;
     items: Record<string, { template: string; media: "image" | "motion" | "either"; reason: string; by: "author" | "assistant" | "fallback";
@@ -49,6 +49,8 @@ interface View {
   visuals: { items: { id: string; name: string; caption: string; credit: string; sequence: string | null; pinned: boolean; v: number;
       /** comment l'image tient dans l'écran vertical ; `illustration` : elle ne montre pas la chose même */
       frame: "auto" | "full" | "framed"; illustration: boolean;
+      /** le mouvement de caméra sur l'image ; « auto » : ceux du profil du short, l'un après l'autre */
+      move: "auto" | "push" | "pull" | "pan_left" | "pan_right";
       /** trouvée sur internet par l'assistant : d'où, sous quelle licence, pourquoi ; `checked` : gardée par l'auteur */
       found?: { page: string; url: string; license: string; why: string; sequence: string }; checked?: boolean;
       /** posée par le mode automatique : montrée dans le short, mais pas encore gardée par l'auteur */
@@ -746,6 +748,10 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
               <input class="input" :value="v.credit" maxlength="200" :placeholder="t('voiceover.visuals.credit')" @change="setVisual(v.id, { credit: ($event.target as HTMLInputElement).value })">
               <select class="input frame" :value="v.frame" :disabled="busy" @change="setVisual(v.id, { frame: ($event.target as HTMLSelectElement).value })">
                 <option v-for="k in ['auto', 'full', 'framed']" :key="k" :value="k">{{ t(`voiceover.visuals.frame.${k}`) }}</option>
+              </select>
+              <select class="input frame" :value="v.move" :disabled="busy" @change="setVisual(v.id, { move: ($event.target as HTMLSelectElement).value })">
+                <option v-for="k in ['auto', 'push', 'pull', 'pan_left', 'pan_right']" :key="k" :value="k"
+                  :disabled="k !== 'auto' && shownProfile != null && !shownProfile.moves.includes(k)">{{ t(`voiceover.visuals.move.${k}`) }}</option>
               </select>
               <label class="check" :title="t('voiceover.visuals.illustrationHint')">
                 <input type="checkbox" :checked="v.illustration" :disabled="busy" @change="setVisual(v.id, { illustration: ($event.target as HTMLInputElement).checked })">

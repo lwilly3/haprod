@@ -1,5 +1,26 @@
 export default {
-  tabs: { channel: "Channel", publish: "Publishing", voices: "Voices", pronunciation: "Pronunciation", services: "Services", interface: "Interface" },
+  tabs: { channel: "Channel", publish: "Publishing", voices: "Voices", pronunciation: "Pronunciation", motion: "Motion", services: "Services", interface: "Interface" },
+  motion: {
+    intro: "Every short follows a motion profile, chosen on its page. A profile sets the rhythm of the animations, the camera moves on pictures and the way one shot gives way to the next. Tune its values here; the factory ones stay at hand.",
+    profile: "Profile to tune",
+    unsaved: "Unsaved changes: switching profile discards them.",
+    factory: "factory: {value}",
+    fields: {
+      tempo: { label: "Entry duration", hint: "Multiplies how long elements take to appear. 1: normal rhythm; higher: slower." },
+      distance: { label: "Entry travel (pixels)", hint: "How far a sliding element moves. 0: no travel." },
+      stagger: { label: "Delay between parts (seconds)", hint: "The time between the marker, the text and the figure of one block. 0: everything arrives together." },
+      exit_s: { label: "Exit duration (seconds)", hint: "How long an animation takes to disappear." },
+      travel: { label: "Camera range (%)", hint: "The share of the picture a push, a pull or a pan covers. 0: still picture." },
+      dissolve: { label: "Crossfade between two shots (seconds)", hint: "0: hard cut from one picture to the next." },
+    },
+    moves: "Camera moves",
+    movesHint: "In automatic mode, the ticked moves follow one another from picture to picture. On the short's page, a picture can be given a specific one.",
+    move: { push: "Push in", pull: "Pull back", pan_left: "Pan left", pan_right: "Pan right" },
+    noMove: "Tick at least one move.",
+    restore: "Back to factory values",
+    saved: "Profile saved",
+    effect: "Shorts already rendered with this profile become “to redo”: they keep their video until you render them again.",
+  },
   voices: {
     intro: "A synthetic voice is two files: a reference take of about 25 seconds, and its card, which records who gave their consent. Export a voice to back it up or move it to another machine; import it to get it back.",
     list: "Voices of the studio",

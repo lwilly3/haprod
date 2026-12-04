@@ -470,7 +470,8 @@ def _render_print(pid: str, data: dict, project: dict, items: list[dict], voice_
 
     stamp = lambda path: f"{path.name}:{path.stat().st_mtime_ns}" if path else ""  # noqa: E731
     parts = [short.RENDER_VERSION, f"motion:{motion.VERSION}", json.dumps(voiceover_editorial.effective_plans(pid, items), sort_keys=True),
-             str(data["motion_on"]), _motion_profile(data),
+             # le profil avec ses valeurs réglées : les changer dans les Réglages rend le short à refaire
+             str(data["motion_on"]), json.dumps(motion_presets.profile(_motion_profile(data)), sort_keys=True),
              *(_print(s["text"], voice_id, data["pace"]) for s in items), _title(data, project), _kicker(data, project),
              str(data["numbers"]), stamp(music(pid)) if data["music_on"] else "sans musique", _background_stamp(pid),
              *([shown] if (shown := visuals.stamp(pid)) else []),

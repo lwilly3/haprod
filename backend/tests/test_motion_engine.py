@@ -87,6 +87,34 @@ class MotionTimingTests(unittest.TestCase):
         self.assertNotIn('innerHTML =', page)
 
 
+# the tests read the factory values, whatever the author tuned in the Settings of this machine
+motion_presets.SETTINGS_FILE = Path(tempfile.gettempdir()) / 'haprod-tests' / 'no-motion.json'
+
+
+class MotionSettingsTests(unittest.TestCase):
+    def test_author_tunes_a_profile_and_comes_back_to_the_factory(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(motion_presets, 'SETTINGS_FILE', Path(folder) / 'motion.json'):
+            factory = motion_presets.profile('editorial')
+            shown = motion_presets.save('editorial', {'travel': .2, 'dissolve': 0, 'tempo': 1.0, 'moves': ['pull', 'push']})
+            tuned = motion_presets.profile('editorial')
+            self.assertEqual((tuned['travel'], tuned['dissolve'], tuned['moves']), (.2, 0, ['push', 'pull']))
+            self.assertEqual(json.loads(motion_presets.SETTINGS_FILE.read_text()), {'editorial': {'travel': .2, 'dissolve': 0, 'moves': ['push', 'pull']}})
+            self.assertEqual(motion_presets.profile('social'), {**motion_presets.profile('social')})
+            first = next(p for p in shown['profiles'] if p['key'] == 'editorial')
+            self.assertTrue(first['tuned'])
+            self.assertEqual(first['defaults']['travel'], .12)
+            self.assertEqual(motion_timing.schedule(7, 3, profile='editorial')['enter'], .35)
+            for bad in ({'travel': 3}, {'moves': []}, {'ease': 'x'}, {'tempo': 'vite'}):
+                with self.assertRaises(ValueError):
+                    motion_presets.save('editorial', bad)
+            with self.assertRaises(ValueError):
+                motion_presets.save('inconnu', {})
+            motion_presets.save('editorial', {})
+            self.assertEqual(motion_presets.profile('editorial'), factory)
+            motion_presets.SETTINGS_FILE.write_text('{"editorial": {"travel": 99, "tempo": 1.5}, "x": 1}')
+            self.assertEqual((motion_presets.profile('editorial')['travel'], motion_presets.profile('editorial')['tempo']), (.12, 1.5))
+
+
 class MotionProfileTests(unittest.TestCase):
     def test_default_profile_keeps_the_historic_rhythm(self):
         self.assertEqual(motion_timing.schedule(7, 3), motion_timing.schedule(7, 3, profile='editorial'))
@@ -129,6 +157,25 @@ class MotionProfileTests(unittest.TestCase):
         for value in motion_presets.PROFILES.values():
             self.assertLessEqual(set(value['enters']), set(motion_timing.ENTERS))
             self.assertLessEqual(set(value['emphases']), set(motion_timing.EMPHASES))
+
+    def test_camera_moves_follow_the_profile_and_cuts_stay_in_place(self):
+        editorial, corporate = motion_presets.profile('editorial'), motion_presets.profile('corporate')
+        self.assertEqual([motion_presets.move('auto', i, editorial) for i in range(5)], ['push', 'pan_right', 'pull', 'pan_left', 'push'])
+        self.assertEqual(motion_presets.move('pan_left', 0, editorial), 'pan_left')
+        self.assertEqual(motion_presets.move('pan_left', 3, corporate), 'push')
+        self.assertIn("z='1.12-0.12*on/90'", render._camera('pull', .12, 90))
+        self.assertIn("x='(iw-iw/zoom)*(1-on/90)'", render._camera('pan_left', .12, 90))
+        marks = [{'start': 0, 'path': Path('a.jpg'), 'move': 'pull'}, {'start': 4, 'path': Path('b.jpg')}, {'start': 9, 'path': None}]
+        parts = render.shots(None, 12, marks)
+        self.assertEqual([(p['start'], p['seconds'], p['move']) for p in parts], [(0.0, 4, 'pull'), (4, 5, 'auto'), (9, 3, 'auto')])
+        for key, cut in (('editorial', False), ('social', True)):
+            with self.subTest(profile=key), patch.object(render, 'run') as run, patch.object(render, 'framed', return_value=None):
+                shown = render.build_video(Path('voix.wav'), False, None, 12, Path('out.mp4'), visuals=[dict(m) for m in marks], profile=key)
+                graph = run.call_args[0][0][run.call_args[0][0].index('-filter_complex') + 1]
+                self.assertEqual([p['move'] for p in shown], ['pull', 'pan_right', None])
+                self.assertEqual('concat=n=3' in graph, cut)
+                self.assertEqual('xfade=transition=fade:duration=0.300:offset=3.850' in graph, not cut)
+                self.assertEqual('offset=8.850' in graph, not cut)
 
     def test_section_recommends_a_profile_and_author_choice_wins(self):
         from studio.modules.projects import voiceover

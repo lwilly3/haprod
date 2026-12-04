@@ -1,5 +1,26 @@
 export default {
-  tabs: { channel: "Chaîne", publish: "Publication", voices: "Voix", pronunciation: "Prononciation", services: "Services", interface: "Interface" },
+  tabs: { channel: "Chaîne", publish: "Publication", voices: "Voix", pronunciation: "Prononciation", motion: "Mouvement", services: "Services", interface: "Interface" },
+  motion: {
+    intro: "Chaque short suit un profil de mouvement, choisi sur sa page. Un profil donne le rythme des animations, les mouvements de caméra sur les images et le passage d’un plan au suivant. Règle ici ses valeurs ; celles d’usine restent à portée.",
+    profile: "Profil à régler",
+    unsaved: "Modifications non enregistrées : changer de profil les abandonne.",
+    factory: "d’usine : {value}",
+    fields: {
+      tempo: { label: "Durée des entrées", hint: "Multiplie la durée d’apparition des éléments. 1 : rythme normal ; plus grand : plus lent." },
+      distance: { label: "Déplacement à l’entrée (pixels)", hint: "La distance que parcourt un élément qui glisse. 0 : aucun déplacement." },
+      stagger: { label: "Décalage entre éléments (secondes)", hint: "Le temps entre la pastille, le texte et le chiffre d’un même bloc. 0 : tout arrive ensemble." },
+      exit_s: { label: "Durée de la sortie (secondes)", hint: "Le temps que met une animation à disparaître." },
+      travel: { label: "Ampleur de la caméra (%)", hint: "La part de l’image que parcourt une poussée, un recul ou un panoramique. 0 : image fixe." },
+      dissolve: { label: "Fondu entre deux plans (secondes)", hint: "0 : coupe franche d’une image à la suivante." },
+    },
+    moves: "Mouvements de caméra",
+    movesHint: "En automatique, les mouvements cochés s’enchaînent d’une image à l’autre. Sur la page du short, une image peut en recevoir un précis.",
+    move: { push: "Poussée", pull: "Recul", pan_left: "Panoramique vers la gauche", pan_right: "Panoramique vers la droite" },
+    noMove: "Coche au moins un mouvement.",
+    restore: "Revenir aux valeurs d’usine",
+    saved: "Profil enregistré",
+    effect: "Les shorts déjà rendus avec ce profil passent « à refaire » : ils gardent leur vidéo tant que tu ne les rends pas de nouveau.",
+  },
   voices: {
     intro: "Une voix de synthèse tient en deux fichiers : une prise de référence d’environ 25 secondes, et sa fiche, qui note qui a donné son accord. Exporte une voix pour la sauvegarder ou la passer à un autre poste ; importe-la pour la retrouver.",
     list: "Voix du studio",

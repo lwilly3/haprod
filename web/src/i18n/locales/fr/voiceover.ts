@@ -157,6 +157,7 @@ export default {
     caption: "Légende : ce que montre l’image",
     credit: "Crédit : auteur, source, licence",
     frame: { auto: "Cadrage automatique", full: "Plein écran (rognée)", framed: "En cadre (entière)" },
+    move: { auto: "Mouvement automatique", push: "Poussée", pull: "Recul", pan_left: "Panoramique vers la gauche", pan_right: "Panoramique vers la droite" },
     illustration: "Image d’illustration",
     illustrationHint: "L’image ne montre pas ce dont la séquence parle : le short l’annonce à l’écran.",
     pinned: "placée par toi",

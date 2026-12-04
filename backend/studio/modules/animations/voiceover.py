@@ -31,12 +31,14 @@ from . import render as montage
 
 SIZE = (1080, 1920)
 FPS = 30
-RENDER_VERSION = "motion-library-1"
+RENDER_VERSION = "motion-library-2"
 VIDEO_FILE = "video.mp4"
 # les fonds : une image avance lentement (de tant, sur toute la durée), une vidéo tourne en boucle
 IMAGE_TYPES = (".jpg", ".jpeg", ".png", ".webp")
 VIDEO_TYPES = (".mp4", ".mov", ".webm", ".mkv", ".m4v")
 ZOOM = 0.12
+# le mouvement de caméra sur une image fixe ; « auto » : ceux du profil, l'un après l'autre
+MOVES = ("auto", "push", "pull", "pan_left", "pan_right")
 # un plan dure au moins tant de secondes : en dessous, on n'a pas le temps de le voir
 MIN_SHOT = 2.5
 # une image en cadre : montrée entière dans une boîte de tant, centrée à cette hauteur de l'écran (au-dessus des
@@ -224,9 +226,23 @@ def framed(source: Path, frame: str) -> tuple[int, int] | None:
     return max(int(iw * fit) // 2 * 2, 2), max(int(ih * fit) // 2 * 2, 2)
 
 
-def _picture(index: int, source: Path | None, seconds: float, frame: str = "full") -> tuple[list[str], str]:
+def _camera(move: str, travel: float, frames: int) -> str:
+    """Les expressions zoompan d'un mouvement : poussée vers le centre, recul depuis le centre, ou panoramique à
+    zoom constant. `travel` : la part de l'image parcourue."""
+    progress = f"on/{frames}"
+    centre = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+    if move == "pull":
+        return f"z='{1 + travel}-{travel}*{progress}':{centre}"
+    if move in ("pan_left", "pan_right"):
+        along = progress if move == "pan_right" else f"(1-{progress})"
+        return f"z='{1 + travel}':x='(iw-iw/zoom)*{along}':y='ih/2-(ih/zoom/2)'"
+    return f"z='1+{travel}*{progress}':{centre}"
+
+
+def _picture(index: int, source: Path | None, seconds: float, frame: str = "full", move: str = "push",
+             travel: float = ZOOM) -> tuple[list[str], str]:
     """Une image du short pendant `seconds` : les options de son entrée ffmpeg, et le filtre qui la met au cadre.
-    `source` : une image (elle avance lentement vers son centre), une vidéo (en boucle, sans son), ou None pour
+    `source` : une image (la caméra y fait le mouvement `move`, voir `_camera`), une vidéo (en boucle, sans son), ou None pour
     le dégradé de la charte. `frame` : voir `framed` ; en cadre, l'image est montrée entière, bordée, sur
     elle-même agrandie et floutée."""
     width, height = SIZE
@@ -251,13 +267,13 @@ def _picture(index: int, source: Path | None, seconds: float, frame: str = "full
                     f"crop={width // 4}:{height // 4},boxblur=10:2,scale={width}:{height},"
                     f"eq=brightness=-0.22:saturation=0.75[fc{index}];"
                     f"[fb{index}]scale={fw * 2}:{fh * 2},"
-                    f"zoompan=z='1+{ZOOM / 2}*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:"
+                    f"zoompan={_camera(move, travel / 2, frames)}:d=1:"
                     f"s={fw}x{fh}:fps={FPS},pad={fw + 2 * edge}:{fh + 2 * edge}:{edge}:{edge}:color=white[fd{index}];"
                     f"[fc{index}][fd{index}]overlay=(W-w)/2:{int(height * FRAME_CENTER)}-h/2:shortest=1,fps={FPS}")
         return (inputs,
                 f"[{index}:v]scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase,"
                 f"crop={width * 2}:{height * 2},"
-                f"zoompan=z='1+{ZOOM}*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:"
+                f"zoompan={_camera(move, travel, frames)}:d=1:"
                 f"s={width}x{height}:fps={FPS},{dim}")
     design = kit.design()
     colors = ":".join(f"c{i}=0x{design[k].lstrip('#')}" for i, k in enumerate(("card", "card-2", "card", "line")))
@@ -286,11 +302,11 @@ def split(start: float, end: float, images: list[dict], breaths: list[float]) ->
 
 def shots(background: Path | None, duration: float, visuals: list[dict] | None) -> list[dict]:
     """Ce que le short montre, bout à bout : [{"source": image ou None, "start", "seconds", "frame", "mention"}].
-    `visuals` : les repères des plans dans l'ordre, {"start", "path", "frame", "mention"} (voir `split`) ; un
+    `visuals` : les repères des plans dans l'ordre, {"start", "path", "frame", "move", "mention"} (voir `split`) ; un
     repère sans image garde le fond. Sans `visuals`, le fond tient tout du long."""
     marks = sorted((v for v in visuals or [] if v["start"] < duration), key=lambda v: v["start"])
     if not any(v.get("path") for v in marks):
-        return [{"source": background, "start": 0.0, "seconds": duration, "frame": "full", "mention": False}]
+        return [{"source": background, "start": 0.0, "seconds": duration, "frame": "full", "move": "auto", "mention": False}]
     out: list[dict] = []
     for i, mark in enumerate(marks):
         start = 0.0 if i == 0 else mark["start"]
@@ -302,27 +318,47 @@ def shots(background: Path | None, duration: float, visuals: list[dict] | None) 
         elif end - start > 0.05:
             out.append({"source": source, "start": start, "seconds": end - start,
                         "frame": (mark.get("frame") or "auto") if mark.get("path") else "full",
+                        "move": (mark.get("move") or "auto") if mark.get("path") else "auto",
                         "mention": bool(mark.get("path") and mark.get("mention"))})
     return out
 
 
 def build_video(voice: Path, music: Path | None | bool, background: Path | None, duration: float, dest: Path,
-                music_gain: float = 0.0, visuals: list[dict] | None = None) -> list[dict]:
+                music_gain: float = 0.0, visuals: list[dict] | None = None, profile: str | None = None) -> list[dict]:
     # `music` : un fichier, None pour la nappe de synthèse, False pour la voix seule ; `music_gain` : des dB en
     # plus ou en moins sur le niveau ordinaire de la musique ; `visuals` : les repères des plans (shots)
     """Le fond, la voix et la musique baissée sous la voix : la « vidéo source » que le rendu attend. Rend les
-    plans montrés (shots)."""
+    plans montrés (shots). `profile` : le profil de mouvement du short, qui donne les mouvements de caméra, leur
+    ampleur et le fondu entre deux plans."""
+    from . import motion_presets
+
+    character = motion_presets.profile(profile)
     args = [tool("ffmpeg"), "-y", "-v", "error"]
     parts = shots(background, duration, visuals)
-    cuts = []
+    # le fondu entre deux plans, à cheval sur la coupe : jamais plus de 40 % du plus court des deux
+    fades = [min(character["dissolve"], .4 * min(a["seconds"], b["seconds"])) if character["dissolve"] else 0.0
+             for a, b in zip(parts, parts[1:])]
+    cuts, images = [], 0
     for index, part in enumerate(parts):
-        inputs, chain = _picture(index, part["source"], part["seconds"], part["frame"])
+        # un plan déborde de la moitié du fondu de chaque côté, pour que la coupe reste à sa place
+        seconds = part["seconds"] + (fades[index - 1] / 2 if index else 0) + (fades[index] / 2 if index < len(fades) else 0)
+        still = bool(part["source"]) and part["source"].suffix.lower() not in VIDEO_TYPES
+        part["move"] = motion_presets.move(part["move"], images, character) if still else None
+        images += still
+        inputs, chain = _picture(index, part["source"], seconds, part["frame"], part["move"] or "push", character["travel"])
         args += inputs
-        cuts.append(f"{chain},setsar=1,format=yuv420p,trim=duration={part['seconds']:.3f},setpts=PTS-STARTPTS[p{index}]")
+        cuts.append(f"{chain},setsar=1,format=yuv420p,trim=duration={seconds:.3f},setpts=PTS-STARTPTS[p{index}]")
     if len(parts) == 1:
         picture = "[p0]null"
-    else:
+    elif not character["dissolve"]:
         picture = "".join(f"[p{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=1:a=0"
+    else:
+        last = "p0"
+        for index, fade in enumerate(fades, 1):
+            cuts.append(f"[{last}][p{index}]xfade=transition=fade:duration={fade:.3f}:"
+                        f"offset={parts[index]['start'] - fade / 2:.3f}[x{index}]")
+            last = f"x{index}"
+        picture = f"[{last}]null"
     first = len(parts)
     args += ["-i", str(voice)]
     if music:
@@ -654,8 +690,9 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
     on_stage("video")
     t0 = time.monotonic()
     # `visuals()` : les plans des séquences, lus ici parce que la voix a pu être redite entre-temps
-    parts = build_video(voice, music, background, duration, directory / VIDEO_FILE, music_gain, visuals() if visuals else None)
+    parts = build_video(voice, music, background, duration, directory / VIDEO_FILE, music_gain, visuals() if visuals else None, motion_profile)
     measures["plans"] = len(parts)
+    measures["mouvements"] = [p["move"] for p in parts if p["move"]]
     timed("video_source_s", t0)
 
     on_stage("render")

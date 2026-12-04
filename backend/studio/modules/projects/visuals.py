@@ -134,7 +134,7 @@ def view(pid: str) -> dict:
     known = {s["id"] for s in voiceover.sequences(pid)}
     job = _job(pid)
     items = [{**v, "sequence": v["sequence"] if v["sequence"] in known else None,
-              "frame": _frame(v), "illustration": bool(v.get("illustration")),
+              "frame": _frame(v), "move": _move(v), "illustration": bool(v.get("illustration")),
               "v": (_dir(pid) / v["file"]).stat().st_mtime_ns if (_dir(pid) / v["file"]).is_file() else 0}
              for v in _read(pid)]
     from . import visuals_search
@@ -194,6 +194,10 @@ def _find(items: list[dict], vid: str) -> dict:
     return found
 
 
+def _move(v: dict) -> str:
+    return v.get("move") if v.get("move") in short.MOVES else "auto"
+
+
 def update(pid: str, vid: str, values: dict) -> None:
     """La légende, le crédit, le cadrage, la mention d'illustration ou la séquence d'une image. La placer à la
     main l'épingle ; elle s'ajoute aux images de la séquence."""
@@ -206,6 +210,10 @@ def update(pid: str, vid: str, values: dict) -> None:
         if values["frame"] not in short.FRAMES:
             raise ValueError("cadrage inconnu")
         item["frame"] = values["frame"]
+    if "move" in values:
+        if values["move"] not in short.MOVES:
+            raise ValueError("mouvement de caméra inconnu")
+        item["move"] = values["move"]
     if "illustration" in values:
         item["illustration"] = bool(values["illustration"])
     if values.get("checked") and item.get("found"):
@@ -246,13 +254,13 @@ def _shown(v: dict) -> bool:
 
 def by_sequence(pid: str) -> dict[str, list[dict]]:
     """Les images de chaque séquence qui en a, dans l'ordre où elles passent : ce que le short montre.
-    {séquence: [{"path", "frame", "mention"}]}, `mention` : le short la dit « image d'illustration »."""
+    {séquence: [{"path", "frame", "move", "mention"}]}, `mention` : le short la dit « image d'illustration »."""
     mentions = voiceover._read(pid)["mentions"]
     out: dict[str, list[dict]] = {}
     for v in _read(pid):
         if _shown(v) and (_dir(pid) / v["file"]).is_file() and len(out.get(v["sequence"], [])) < MAX_SHOTS:
             out.setdefault(v["sequence"], []).append(
-                {"path": _dir(pid) / v["file"], "frame": _frame(v), "mention": mentions and bool(v.get("illustration"))})
+                {"path": _dir(pid) / v["file"], "frame": _frame(v), "move": _move(v), "mention": mentions and bool(v.get("illustration"))})
     return out
 
 
@@ -275,6 +283,7 @@ def stamp(pid: str) -> str:
     """Ce que le short montre d'images, pour savoir s'il est à refaire (un épisode d'une image par séquence,
     sans cadrage choisi ni mention, garde l'empreinte d'avant)."""
     return "|".join(f"{sid}:{shot['path'].name}" + ("" if shot["frame"] == "auto" else f":{shot['frame']}")
+                    + ("" if shot["move"] == "auto" else f":{shot['move']}")
                     + (":m" if shot["mention"] else "")
                     for sid, found in sorted(by_sequence(pid).items()) for shot in found)
 

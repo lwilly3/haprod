@@ -157,6 +157,7 @@ export default {
     caption: "Caption: what the image shows",
     credit: "Credit: author, source, licence",
     frame: { auto: "Automatic framing", full: "Full screen (cropped)", framed: "Framed (whole picture)" },
+    move: { auto: "Automatic move", push: "Push in", pull: "Pull back", pan_left: "Pan left", pan_right: "Pan right" },
     illustration: "Illustrative image",
     illustrationHint: "The picture does not show what the sequence talks about: the short says so on screen.",
     pinned: "placed by you",
