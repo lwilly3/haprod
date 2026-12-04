@@ -13,7 +13,9 @@ import { toast } from "../lib/toast";
 import { upload } from "../lib/upload";
 import { open, refresh, store } from "./store";
 
-type Backdrop = { mode: "auto" | "manual"; style: string; category: string | null; animated: boolean };
+type Backdrop = { mode: "auto" | "manual"; style: string; category: string | null; animated: boolean;
+  direction: "auto" | "manual"; reason?: string };
+interface MotionTemplate { key: string; label: string; label_en: string; description: string; description_en: string; max_steps: number }
 type PlatformText = { title: string; text: string; tags: string[] };
 interface Sequence { id: string; title: string; text: string; words: number; status: "todo" | "ready" | "stale"; seconds: number | null; warnings: string[]; at: number | null; intent: string; target: number; done: string;
   /** les extraits des sources retrouvés pour cette séquence ; null : rien n'a été contrôlé (pas de sources, texte écrit à la main) */
@@ -28,14 +30,22 @@ interface Publish {
 interface Proposal { source: "library" | "free"; rel?: string; id?: string; title: string; creator?: string; license?: string; preview?: string; duration: number | null; why: string }
 interface View {
   publish: Publish;
-  settings: { voice: string | null; title: string; kicker: string; pace: "tight" | "normal" | "calm"; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null; backdrop: Backdrop | null; topic: string | null };
+  settings: { voice: string | null; title: string; kicker: string; pace: "tight" | "normal" | "calm"; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null; backdrop: Backdrop | null; topic: string | null;
+    /** annoncer à l'écran les images d'illustration */
+    mentions: boolean; motion_on: boolean };
+  motion: { catalog: MotionTemplate[]; choices: Record<string, string>; job: { running: boolean; status: string; error: string | null } | null;
+    options: Record<string, Record<string, string | boolean>>; controls: Record<string, string[]>;
+    items: Record<string, { template: string; media: "image" | "motion" | "either"; reason: string; by: "author" | "assistant" | "fallback";
+      options?: Record<string, string | boolean> }> };
   topic_job: { status: string; running: boolean; error: string | null } | null;
   backdrops: { styles: string[]; categories: { key: string; color: string }[] };
   speech: { installed: boolean; model: string | null; voices: { id: string; nom: string; prepared: boolean }[] };
   chain: { status: string; running: boolean; error: string | null; progress: number; stage: string | null; activity: string | null;
     to_check: string[]; wrote: boolean; stopped_after_script: boolean; full: boolean; notes: string[] } | null;
-  /** les images de l'épisode : une par séquence au plus, placée à la main (épinglée) ou par l'assistant */
+  /** les images de l'épisode : jusqu'à trois par séquence, placées à la main (épinglées) ou par l'assistant */
   visuals: { items: { id: string; name: string; caption: string; credit: string; sequence: string | null; pinned: boolean; v: number;
+      /** comment l'image tient dans l'écran vertical ; `illustration` : elle ne montre pas la chose même */
+      frame: "auto" | "full" | "framed"; illustration: boolean;
       /** trouvée sur internet par l'assistant : d'où, sous quelle licence, pourquoi ; `checked` : gardée par l'auteur */
       found?: { page: string; url: string; license: string; why: string; sequence: string }; checked?: boolean;
       /** posée par le mode automatique : montrée dans le short, mais pas encore gardée par l'auteur */
@@ -57,14 +67,14 @@ interface View {
   /** le short ouvert dans le monteur ; `stale` : refait depuis */
   edit: { opened: boolean; stale: boolean };
   /** ce que l'auteur doit vérifier avant de publier : la mise en garde de la proposition, les doutes du script */
-  checks: { id: string; text: string; origin: "proposal" | "script" | "support"; done: boolean }[];
+  checks: { id: string; text: string; origin: "proposal" | "script" | "support" | "length"; done: boolean }[];
   music_suggest: { status: string; running: boolean; error: string | null; wish: string; activity: string | null; proposals: Proposal[] | null; queries: string[] } | null;
   library_music: { rel: string; name: string; duration: number | null }[];
   unwritten: string[]; target: number;
   no_shoot: boolean; sequences: Sequence[]; seconds: number; voice_job: Job | null; render_job: Job | null; render: Render | null;
 }
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const pid = computed(() => String(route.params.pid));
@@ -80,7 +90,7 @@ const sending = ref<number | null>(null);
 
 const voiceJob = computed(() => (view.value?.voice_job?.running ? view.value.voice_job : null));
 const renderJob = computed(() => (view.value?.render_job?.running ? view.value.render_job : null));
-const busy = computed(() => !!voiceJob.value || !!renderJob.value);
+const busy = computed(() => !!voiceJob.value || !!renderJob.value || !!view.value?.motion.job?.running);
 const waiting = computed(() => view.value?.sequences.filter((s) => s.status !== "ready") ?? []);
 const canSpeak = computed(() => !!view.value?.speech.installed && !!view.value.speech.model && !!view.value.settings.voice);
 
@@ -221,7 +231,7 @@ async function pickForSequence(e: Event) {
   await act(() => upload<View>(`${base.value}/visuals`, [file], "file", { sequence: sequenceTarget }, (f) => { sending.value = Math.round(f * 100); }));
   sending.value = null;
 }
-const imageOf = (sid: string) => view.value?.visuals.items.find((v) => v.sequence === sid);
+const imagesOf = (sid: string) => view.value?.visuals.items.filter((v) => v.sequence === sid).slice(0, 3) ?? [];
 const seqTitle = (id: string) => view.value?.sequences.find((s) => s.id === id)?.title || t("voiceover.untitled");
 const placeVisuals = () => act(() => post<View>(`${base.value}/visuals/place`));
 const removeBackground = () => act(() => del<View>(`${base.value}/background`));
@@ -237,7 +247,8 @@ const backdropCategory = computed(() => {
 });
 function setBackdrop(patch: Partial<Backdrop>) {
   const current = view.value?.settings.backdrop;
-  save({ backdrop: { mode: "manual", style: view.value?.backdrops.styles[0], animated: false, ...current, ...patch } });
+  const direction = patch.style !== undefined || patch.animated !== undefined ? "manual" : current?.direction ?? "manual";
+  save({ backdrop: { mode: "manual", style: view.value?.backdrops.styles[0], animated: false, ...current, direction, ...patch } });
 }
 function setBackdropMode(mode: BackdropMode) {
   if (mode === "none") save({ backdrop: null });
@@ -245,6 +256,22 @@ function setBackdropMode(mode: BackdropMode) {
   else setBackdrop(mode === "manual" ? { mode, category: backdropCategory.value } : { mode });
 }
 const askTopic = () => act(() => post<View>(`${base.value}/backdrop/topic`));
+const motionPreview = ref<HTMLDialogElement>();
+const previewTemplate = ref<string | null>(null);
+const motionName = (m: MotionTemplate) => locale.value.startsWith("fr") ? m.label : m.label_en;
+const motionDescription = (m: MotionTemplate) => locale.value.startsWith("fr") ? m.description : m.description_en;
+const motionKeyName = (key: string) => {
+  const found = view.value?.motion.catalog.find((m) => m.key === key);
+  return found ? motionName(found) : key;
+};
+const setMotion = (sid: string, template: string) => act(() => putJson<View>(`${base.value}/motion/${sid}`, { template }));
+const setMotionOption = (sid: string, key: string, value: string | boolean) => act(() => putJson<View>(`${base.value}/motion/${sid}`,
+  { template: view.value?.motion.choices[sid] ?? "auto", options: { [key]: value } }));
+const composeMotion = () => act(() => post<View>(`${base.value}/motion/compose`));
+function previewMotion(key: string) {
+  previewTemplate.value = key;
+  motionPreview.value?.showModal();
+}
 const removeMusic = () => act(() => del<View>(`${base.value}/music`));
 
 /** Les musiques libres de droits cherchées en ligne (la recherche de la bibliothèque) : écoutées, puis prises. */
@@ -489,6 +516,10 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           <input type="checkbox" :checked="view.settings.numbers" :disabled="busy" @change="save({ numbers: ($event.target as HTMLInputElement).checked })">
           <span>{{ t("voiceover.numbers") }}</span>
         </label>
+        <label class="check">
+          <input type="checkbox" :checked="view.settings.mentions" :disabled="busy" @change="save({ mentions: ($event.target as HTMLInputElement).checked })">
+          <span>{{ t("voiceover.mentions") }}</span>
+        </label>
         <div class="bar">
           <span class="muted">{{ t("voiceover.background") }}</span>
           <img v-if="view.settings.background?.kind === 'image'" class="bg-thumb" :src="`${base}/background?v=${view.settings.background.v}`" alt="">
@@ -534,6 +565,12 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
               </button>
             </div>
             <label class="check">
+              <input type="checkbox" :checked="view.settings.backdrop.direction === 'auto'" :disabled="busy"
+                @change="setBackdrop({ direction: ($event.target as HTMLInputElement).checked ? 'auto' : 'manual' })">
+              <span>{{ t("voiceover.backdrops.autoDirection") }}</span>
+            </label>
+            <p v-if="view.settings.backdrop.direction === 'auto' && view.settings.backdrop.reason" class="hint">{{ view.settings.backdrop.reason }}</p>
+            <label class="check">
               <input type="checkbox" :checked="view.settings.backdrop.animated" :disabled="busy" @change="setBackdrop({ animated: ($event.target as HTMLInputElement).checked })">
               <span>{{ t("voiceover.backdrops.animated") }}</span>
               <span class="hint">{{ t("voiceover.backdrops.animatedHint") }}</span>
@@ -541,6 +578,71 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
             <span v-if="view.settings.background" class="hint">{{ t("voiceover.backdrops.hidden") }}</span>
           </template>
         </div>
+        <div class="motion-library">
+          <div class="bar">
+            <span class="muted">{{ t("voiceover.motion.title") }}</span>
+            <button class="btn sm" :disabled="busy || !!view.chain?.running || !view.sequences.length" @click="composeMotion">
+              {{ view.motion.job?.running ? t("voiceover.motion.composing") : t("voiceover.motion.compose") }}
+            </button>
+            <label class="check">
+              <input type="checkbox" :checked="view.settings.motion_on" :disabled="busy"
+                @change="save({ motion_on: ($event.target as HTMLInputElement).checked })">
+              <span>{{ t("voiceover.motion.enabled") }}</span>
+            </label>
+          </div>
+          <p class="hint">{{ t("voiceover.motion.hint") }}</p>
+          <p v-if="view.motion.job?.status === 'error'" class="warn">{{ view.motion.job.error }}</p>
+          <details>
+            <summary>{{ t("voiceover.motion.browse", { n: view.motion.catalog.length }) }}</summary>
+            <div class="motion-grid">
+              <article v-for="m in view.motion.catalog" :key="m.key" class="motion-tile">
+                <div class="motion-thumb">
+                  <iframe :src="`${base}/motion/preview/${m.key}`" :title="motionName(m)" loading="lazy" sandbox="allow-scripts" tabindex="-1" />
+                </div>
+                <strong>{{ motionName(m) }}</strong>
+                <p class="hint">{{ motionDescription(m) }}</p>
+                <button class="btn sm" @click="previewMotion(m.key)">{{ t("voiceover.motion.preview") }}</button>
+              </article>
+            </div>
+          </details>
+          <div v-if="view.settings.motion_on" class="motion-sequences">
+            <div v-for="s in view.sequences" :key="s.id" class="motion-sequence">
+              <label :for="`motion-${s.id}`">{{ s.title || t("voiceover.untitled") }}</label>
+              <select :id="`motion-${s.id}`" :value="view.motion.choices[s.id] ?? 'auto'" :disabled="busy"
+                @change="setMotion(s.id, ($event.target as HTMLSelectElement).value)">
+                <option value="auto">{{ t("voiceover.motion.auto") }}</option>
+                <option v-for="m in view.motion.catalog" :key="m.key" :value="m.key">{{ motionName(m) }}</option>
+                <option value="none">{{ t("voiceover.motion.none") }}</option>
+              </select>
+              <template v-if="view.motion.items[s.id]">
+                <span class="hint">{{ motionKeyName(view.motion.items[s.id]!.template) }} · {{ t(`voiceover.motion.media.${view.motion.items[s.id]!.media}`) }}</span>
+                <span class="hint">{{ view.motion.items[s.id]!.reason }}</span>
+                <details class="motion-controls">
+                  <summary>{{ t("voiceover.motion.optionsTitle") }}</summary>
+                  <div class="motion-controls-grid">
+                    <label v-for="key in ['motion_style', 'enter', 'emphasis', 'surface']" :key="key">
+                      <span>{{ t(`voiceover.motion.controls.${key}`) }}</span>
+                      <select :value="view.motion.options[s.id]?.[key] ?? 'auto'" :disabled="busy"
+                        @change="setMotionOption(s.id, key, ($event.target as HTMLSelectElement).value)">
+                        <option value="auto">{{ t("voiceover.motion.auto") }}</option>
+                        <option v-for="value in view.motion.controls[key]" :key="value" :value="value">{{ t(`voiceover.motion.values.${value}`) }}</option>
+                      </select>
+                    </label>
+                    <label class="check">
+                      <input type="checkbox" :checked="!!view.motion.items[s.id]?.options?.ambient" :disabled="busy"
+                        @change="setMotionOption(s.id, 'ambient', ($event.target as HTMLInputElement).checked)">
+                      <span>{{ t("voiceover.motion.ambient") }}</span>
+                    </label>
+                  </div>
+                </details>
+              </template>
+            </div>
+          </div>
+        </div>
+        <dialog ref="motionPreview" class="motion-dialog" @close="previewTemplate = null">
+          <div class="bar"><strong>{{ t("voiceover.motion.title") }}</strong><button class="btn sm" @click="motionPreview?.close()">{{ t("voiceover.motion.close") }}</button></div>
+          <div class="motion-large"><iframe v-if="previewTemplate" :key="previewTemplate" :src="`${base}/motion/preview/${previewTemplate}`" :title="t('voiceover.motion.title')" sandbox="allow-scripts" /></div>
+        </dialog>
         <div class="visuals">
           <div class="bar">
             <span class="muted">{{ t("voiceover.visuals.title") }}</span>
@@ -578,8 +680,10 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           <input ref="sequenceInput" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="pickForSequence">
           <div v-if="view.sequences.length" class="by-sequence">
             <div v-for="s in view.sequences" :key="s.id" class="seq-image">
-              <img v-if="imageOf(s.id)" :src="`${base}/visuals/${imageOf(s.id)!.id}?v=${imageOf(s.id)!.v}`" alt="">
-              <span v-else class="no-image" />
+              <span class="seq-shots">
+                <img v-for="v in imagesOf(s.id)" :key="v.id" :src="`${base}/visuals/${v.id}?v=${v.v}`" alt="">
+                <span v-if="!imagesOf(s.id).length" class="no-image" />
+              </span>
               <div class="seq-image-text">
                 <span class="visual-name">{{ s.title || t("voiceover.untitled") }}</span>
                 <span v-if="view.visuals.search.sequences[s.id]?.running" class="muted small">{{ t("voiceover.visuals.search.seq.running") }}</span>
@@ -588,12 +692,12 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
                   {{ t(`voiceover.visuals.search.seq.${view.visuals.search.sequences[s.id].status}`) }} {{ view.visuals.search.sequences[s.id].why }}
                 </span>
                 <span v-else-if="view.visuals.search.sequences[s.id]?.why" class="muted small">{{ view.visuals.search.sequences[s.id].why }}</span>
-                <span v-else-if="!imageOf(s.id)" class="muted small">{{ t("voiceover.visuals.search.seq.empty") }}</span>
+                <span v-else-if="!imagesOf(s.id).length" class="muted small">{{ t("voiceover.visuals.search.seq.empty") }}</span>
               </div>
               <input class="input" :value="hints[s.id] ?? view.visuals.search.sequences[s.id]?.hint ?? ''" maxlength="300" :placeholder="t('voiceover.visuals.search.seq.hint')"
                 @input="hints[s.id] = ($event.target as HTMLInputElement).value" @keydown.enter="!view.visuals.search.job?.running && searchSequence(s.id)">
               <button class="btn sm" :disabled="busy || !!view.visuals.search.job?.running" @click="searchSequence(s.id)">
-                {{ imageOf(s.id) ? t("voiceover.visuals.search.seq.other") : t("voiceover.visuals.search.seq.go") }}
+                {{ imagesOf(s.id).length ? t("voiceover.visuals.search.seq.other") : t("voiceover.visuals.search.seq.go") }}
               </button>
               <button class="btn sm" :disabled="busy || sending != null" @click="chooseForSequence(s.id)">{{ t("voiceover.visuals.search.seq.upload") }}</button>
             </div>
@@ -621,6 +725,13 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
               </select>
               <input class="input" :value="v.caption" maxlength="300" :placeholder="t('voiceover.visuals.caption')" @change="setVisual(v.id, { caption: ($event.target as HTMLInputElement).value })">
               <input class="input" :value="v.credit" maxlength="200" :placeholder="t('voiceover.visuals.credit')" @change="setVisual(v.id, { credit: ($event.target as HTMLInputElement).value })">
+              <select class="input frame" :value="v.frame" :disabled="busy" @change="setVisual(v.id, { frame: ($event.target as HTMLSelectElement).value })">
+                <option v-for="k in ['auto', 'full', 'framed']" :key="k" :value="k">{{ t(`voiceover.visuals.frame.${k}`) }}</option>
+              </select>
+              <label class="check" :title="t('voiceover.visuals.illustrationHint')">
+                <input type="checkbox" :checked="v.illustration" :disabled="busy" @change="setVisual(v.id, { illustration: ($event.target as HTMLInputElement).checked })">
+                <span>{{ t("voiceover.visuals.illustration") }}</span>
+              </label>
               <p v-if="v.found" class="found">
                 {{ t("voiceover.visuals.search.for", { sequence: seqTitle(v.found.sequence) }) }} {{ v.found.why }}
                 <a v-if="v.found.page" :href="v.found.page" target="_blank" rel="noopener">{{ t("voiceover.visuals.search.page") }}</a>
@@ -889,7 +1000,8 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .visuals { display: flex; flex-direction: column; gap: 8px; }
 .budget { width: auto; padding: 2px 6px; font-size: 13px; }
 .by-sequence { display: flex; flex-direction: column; gap: 6px; }
-.seq-image { display: grid; grid-template-columns: 36px minmax(0, 1.4fr) minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; }
+.seq-image { display: grid; grid-template-columns: auto minmax(0, 1.4fr) minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; }
+.seq-shots { display: flex; gap: 3px; }
 .seq-image img, .seq-image .no-image { width: 36px; height: 48px; object-fit: cover; border-radius: 3px; background: var(--line-soft); }
 .seq-image-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; line-height: 1.35; }
 .found { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.4; }
@@ -901,6 +1013,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .visual-fields { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .visual-name { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .visual-fields select { grid-column: 1 / -1; }
+.visual-fields select.frame { grid-column: auto; }
 .visual-side { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; flex: none; }
 .reword { display: flex; flex-direction: column; gap: 8px; }
 .reword .textarea { font-size: 13.5px; min-height: 48px; }
@@ -920,6 +1033,25 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .idea { display: flex; flex-direction: column; gap: 2px; }
 .why { margin: 0 0 0 38px; }
 .backdrops { display: flex; flex-direction: column; gap: 8px; }
+.motion-library { border-top: 1px solid var(--line-soft); padding-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+.motion-library summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.motion-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; margin: 12px 0; }
+.motion-tile { padding: 10px; border: 1px solid var(--line-soft); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
+.motion-tile p { margin: 0; flex: 1; }
+.motion-thumb { width: 151.2px; height: 268.8px; overflow: hidden; border-radius: 6px; background: #0A1628; align-self: center; }
+.motion-thumb iframe { width: 1080px; height: 1920px; border: 0; transform: scale(.14); transform-origin: top left; pointer-events: none; }
+.motion-sequences { display: flex; flex-direction: column; gap: 10px; }
+.motion-sequence { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(160px, 1fr); gap: 6px 12px; align-items: center; }
+.motion-sequence > .hint { grid-column: 1 / -1; }
+.motion-controls { grid-column: 1 / -1; }
+.motion-controls-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;padding:10px 0; }
+.motion-controls-grid > label { display:flex;flex-direction:column;gap:5px; }
+.motion-controls-grid > .check { flex-direction:row;align-items:center; }
+.motion-dialog { padding: 16px; border: 1px solid var(--line-soft); border-radius: 12px; max-height: calc(100vh - 32px); overflow: auto; }
+.motion-dialog::backdrop { background: #0009; }
+.motion-large { width: 345.6px; height: 614.4px; margin-top: 12px; overflow: hidden; background: #0A1628; }
+.motion-large iframe { width: 1080px; height: 1920px; border: 0; transform: scale(.32); transform-origin: top left; }
+@media (max-width: 420px) { .motion-large { width: 280.8px; height: 499.2px; } .motion-large iframe { transform: scale(.26); } }
 .swatch { width: 20px; height: 20px; border-radius: 999px; border: 2px solid transparent; padding: 0; cursor: pointer; }
 .modes { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .modes button { border: 0; background: none; padding: 4px 12px; font-size: 13px; cursor: pointer; color: inherit; }

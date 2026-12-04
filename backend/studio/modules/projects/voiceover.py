@@ -35,7 +35,7 @@ from pathlib import Path
 from ...core import jobs
 from ...core.system import tool
 from ...core.tasks import TaskContext
-from ..animations import backdrops
+from ..animations import backdrops, motion
 from ..animations import voiceover as short
 from ..settings import pronunciation, speech, voices
 from ..settings import service as settings
@@ -68,8 +68,12 @@ def _read(pid: str) -> dict:
     return {"voice": data.get("voice"), "title": data.get("title"), "kicker": data.get("kicker"),
             "pace": data.get("pace") if data.get("pace") in PACES else "normal",
             "numbers": data.get("numbers", True), "music_on": data.get("music_on", True),
+            # la mention « image d'illustration » sur les images qui la demandent (visuals.py)
+            "mentions": data.get("mentions", True),
             "music_lib": data.get("music_lib"), "music_gain": float(data.get("music_gain") or 0), "sequences": data.get("sequences") or {},
             "backdrop": _backdrop(data.get("backdrop")),
+            "art_direction": data.get("art_direction") if isinstance(data.get("art_direction"), dict) else {},
+            "motion_on": bool(data.get("motion_on", True)),
             "topic": _topic(data),
             "backdrop_off": bool(data.get("backdrop_off")),
             "render": data.get("render"), "publish": data.get("publish") or {}}
@@ -93,7 +97,9 @@ def _backdrop(value) -> dict | None:
     if not auto and not category:
         return None
     return {"mode": "auto" if auto else "manual", "style": value["style"], "category": category,
-            "animated": bool(value.get("animated"))}
+            "animated": bool(value.get("animated")),
+            # Older projects keep their manually selected style and animation state.
+            "direction": "auto" if value.get("direction") == "auto" else "manual"}
 
 
 def _shown_backdrop(data: dict) -> dict | None:
@@ -103,7 +109,13 @@ def _shown_backdrop(data: dict) -> dict | None:
     if not chosen:
         return None
     category = (data["topic"] or backdrops.FALLBACK) if chosen["mode"] == "auto" else chosen["category"]
-    return {**chosen, "category": category}
+    result = {**chosen, "category": category}
+    if chosen.get("direction") == "auto":
+        direction = data.get("art_direction") or backdrops.recommend(category)
+        if direction.get("style") in backdrops.STYLES:
+            result.update(style=direction["style"], animated=bool(direction.get("animated")),
+                          reason=str(direction.get("reason") or '')[:300])
+    return result
 
 
 def _write(pid: str, data: dict) -> None:
@@ -278,7 +290,8 @@ def set_topic(pid: str, topic: str) -> None:
     data = _read(pid)
     data["topic"] = topic
     if data["backdrop"] is None and not data["backdrop_off"]:
-        data["backdrop"] = {"mode": "auto", "style": backdrops.DEFAULT_STYLE, "category": None, "animated": False}
+        data["backdrop"] = {"mode": "auto", "style": backdrops.DEFAULT_STYLE, "category": None, "animated": False,
+                            "direction": "auto"}
     _write(pid, data)
 
 
@@ -445,13 +458,15 @@ def _kicker(data: dict, project: dict) -> str:
 def _render_print(pid: str, data: dict, project: dict, items: list[dict], voice_id: str | None) -> str:
     """L'empreinte de ce que le short montre : les séquences dites, le titre, la musique, le texte affiché, les
     images des séquences (un épisode sans image garde l'empreinte d'avant les images)."""
-    from . import visuals
+    from . import visuals, voiceover_editorial
 
     stamp = lambda path: f"{path.name}:{path.stat().st_mtime_ns}" if path else ""  # noqa: E731
-    parts = [*(_print(s["text"], voice_id, data["pace"]) for s in items), _title(data, project), _kicker(data, project),
+    parts = [short.RENDER_VERSION, f"motion:{motion.VERSION}", json.dumps(voiceover_editorial.effective_plans(pid, items), sort_keys=True),
+             str(data["motion_on"]),
+             *(_print(s["text"], voice_id, data["pace"]) for s in items), _title(data, project), _kicker(data, project),
              str(data["numbers"]), stamp(music(pid)) if data["music_on"] else "sans musique", _background_stamp(pid),
              *([shown] if (shown := visuals.stamp(pid)) else []),
-             *([posed] if (posed := visuals.cards_stamp(pid)) else []),
+             json.dumps(visuals.render_cards(pid, items), sort_keys=True, ensure_ascii=False),
              str(short.MUSIC_LEVEL + data["music_gain"]), short.PAD if data["music_on"] and not music(pid) else ""]
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
 
@@ -484,10 +499,12 @@ def view(pid: str, project: dict) -> dict:
         "target": sum(int(s.get("seconds") or 0) for s in outline),
         "settings": {"voice": voice_id, "title": _title(data, project), "kicker": _kicker(data, project),
                      "pace": data["pace"],
-                     "numbers": data["numbers"], "music": _music_name(pid), "music_on": data["music_on"],
+                     "numbers": data["numbers"], "mentions": data["mentions"],
+                     "music": _music_name(pid), "music_on": data["music_on"],
                      "music_lib": data["music_lib"] if _library_music(data["music_lib"]) else None,
                      "music_gain": data["music_gain"], "music_credit": (_music_credit(pid) or {}).get("line"),
-                     "background": _background_view(pid), "backdrop": data["backdrop"], "topic": data["topic"]},
+                     "background": _background_view(pid), "backdrop": _shown_backdrop(data), "topic": data["topic"],
+                     "motion_on": data["motion_on"]},
         # les fonds du studio : les styles, et les rubriques avec leur teinte
         "backdrops": backdrops.catalog(),
         # le projet se fait sans tournage : l'interface n'en montre plus les étapes de tournage et de montage
@@ -514,8 +531,11 @@ def set_settings(pid: str, values: dict) -> None:
     for key in ("title", "kicker"):
         if key in values:
             data[key] = " ".join(str(values[key] or "").split())[:120]
-    if "numbers" in values:
-        data["numbers"] = bool(values["numbers"])
+    for key in ("numbers", "mentions"):
+        if key in values:
+            data[key] = bool(values[key])
+    if "motion_on" in values:
+        data["motion_on"] = bool(values["motion_on"])
     if "pace" in values:
         if values["pace"] not in PACES:
             raise ValueError("rythme inconnu")
@@ -550,7 +570,8 @@ class NothingToSay(ValueError):
 
 
 def _busy(pid: str) -> bool:
-    return any(job and not job.finished for job in (_job(pid, VOICE_KIND), _job(pid, RENDER_KIND)))
+    return any(job and not job.finished for job in (_job(pid, VOICE_KIND), _job(pid, RENDER_KIND),
+                                                   _job(pid, "project_voiceover_direction")))
 
 
 def start_voice(pid: str, ids: list[str] | None) -> None:
@@ -703,23 +724,59 @@ def run_render(ctx: TaskContext) -> None:
         return True
 
     def shown() -> list[dict]:
-        """Pour chaque séquence dans l'ordre, l'instant où elle commence dans la voix et son image, s'il y en a une."""
+        """Les plans du short : pour chaque séquence dans l'ordre, ses images réparties sur le temps où elle est
+        dite, les coupes posées sur les respirations de la voix ; une séquence sans image garde le fond."""
         from . import visuals
 
-        images, starts = visuals.by_sequence(pid), {}
+        images, spans, breaths = selected_images(), {}, {}
         for piece in pieces[0]:
-            starts.setdefault(piece["sequence"], piece["start"])
-        return [{"start": starts[s["id"]], "path": images.get(s["id"])} for s in items if s["id"] in starts]
+            first, _ = spans.get(piece["sequence"], (piece["start"], 0))
+            spans[piece["sequence"]] = (first, piece["end"])
+            breaths.setdefault(piece["sequence"], []).append(piece["start"])
+        return [mark for s in items if s["id"] in spans
+                for mark in short.split(*spans[s["id"]], images.get(s["id"]) or [], breaths[s["id"]])]
 
     def posed() -> list[dict]:
         """Les cartes des séquences, avec les bornes de leur séquence dans la voix."""
         from . import visuals
 
-        found, spans = visuals.cards(pid), {}
+        found, spans = visuals.render_cards(pid, items), {}
         for piece in pieces[0]:
             first, _ = spans.get(piece["sequence"], (piece["start"], 0))
             spans[piece["sequence"]] = (first, piece["end"])
         return [{**found[sid], "start": span[0], "end": span[1]} for sid, span in spans.items() if sid in found]
+
+    def selected_images() -> dict:
+        from . import visuals, voiceover_editorial
+
+        images = visuals.by_sequence(pid)
+        if data["motion_on"]:
+            plans = voiceover_editorial.effective_plans(pid, items)
+            pinned = {v['sequence'] for v in visuals._read(pid) if v.get('pinned')}
+            images = {sid: found for sid, found in images.items()
+                      if sid in pinned or plans.get(sid, {}).get('media') != 'motion'}
+        return images
+
+    def explanations() -> list[dict]:
+        from . import visuals, voiceover_editorial
+
+        if not data["motion_on"]:
+            return []
+        plans = voiceover_editorial.effective_plans(pid, items)
+        images = selected_images()
+        spans = {}
+        for piece in pieces[0]:
+            first, _ = spans.get(piece["sequence"], (piece["start"], 0))
+            spans[piece["sequence"]] = (first, piece["end"])
+        result = []
+        for seq in items:
+            if seq["id"] in images or seq["id"] not in spans:
+                continue
+            plan = plans.get(seq["id"])
+            if plan:
+                start, end = spans[seq["id"]]
+                result.append({**plan, "start": start, "end": end})
+        return result
 
     # un fond animé du studio se fabrique la première fois qu'un short le demande
     ctx.state["activity"] = "prépare le fond"
@@ -729,7 +786,8 @@ def run_render(ctx: TaskContext) -> None:
     measures = short.produce(
         folder / "short", folder / "voix.wav", text, title=_title(data, project), kicker=_kicker(data, project),
         music=music(pid) if data["music_on"] else False, music_gain=data["music_gain"], background=backdrop, language=settings.language(), numbers=data["numbers"], redo=redo,
-        visuals=shown, cards=posed,
+        visuals=shown, cards=posed, explanations=explanations,
+        motion_accent=backdrops.accent((_shown_backdrop(data) or {}).get("category") or data["topic"] or backdrops.FALLBACK),
         engine=transcript._pick_engine(), on_stage=on_stage, on_progress=on_progress, check_cancel=ctx.check_cancel)
     data = _read(pid)
     data["render"] = {"print": _render_print(pid, data, project, items, voice_id), "at": time.time(),

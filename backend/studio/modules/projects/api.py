@@ -1728,12 +1728,13 @@ def _voiceover(pid: str) -> dict:
     from . import voiceover_chain as chain
     from . import voiceover_music as music_ideas
 
-    from . import visuals, voiceover_edit, voiceover_export
+    from . import visuals, voiceover_edit, voiceover_export, voiceover_editorial
 
     return {**voiceover.view(pid, service.load(pid)), "music_suggest": music_ideas.view(pid), "chain": chain.view(pid),
             "topic_job": voiceover_topic.view(pid),
             "checks": grounding.checks(pid), "visuals": visuals.view(pid),
             "cards": {"items": visuals.cards(pid), "job": visuals.cards_job(pid)},
+            "motion": voiceover_editorial.view(pid, voiceover.sequences(pid)),
             "export": voiceover_export.view(pid), "edit": voiceover_edit.view(pid, service.load(pid))}
 
 
@@ -1760,6 +1761,47 @@ def put_voiceover(pid: str, values: dict):
     if chosen and chosen.get("mode") == "auto" and not voiceover._read(pid)["topic"] and voiceover.sequences(pid):
         voiceover_topic.start(pid)
     return _voiceover(pid)
+
+
+class MotionChoice(BaseModel):
+    template: str
+    options: dict | None = None
+
+
+@router.post("/{pid}/voiceover/motion/compose")
+def compose_voiceover_motion(pid: str):
+    from . import voiceover_editorial
+
+    _check(pid)
+    _voiceover_do(lambda: voiceover_editorial.start_direction(pid))
+    return _voiceover(pid)
+
+
+@router.put("/{pid}/voiceover/motion/{sid}")
+def put_voiceover_motion(pid: str, sid: str, req: MotionChoice):
+    from . import voiceover_editorial
+
+    _check(pid)
+    if voiceover._busy(pid):
+        raise HTTPException(400, "une génération est en cours")
+    _voiceover_do(lambda: voiceover_editorial.set_template(pid, sid, req.template, voiceover.sequences(pid), req.options))
+    return _voiceover(pid)
+
+
+@router.get("/{pid}/voiceover/motion/preview/{template}")
+def preview_voiceover_motion(pid: str, template: str):
+    from ..animations import motion
+    from ..settings import service as settings
+
+    _check(pid)
+    if template not in motion.TEMPLATES:
+        raise HTTPException(404, "modèle inconnu")
+    sample = motion.demo_payload(template, settings.language())
+    state = voiceover._read(pid)
+    category = (voiceover._shown_backdrop(state) or {}).get('category') or state['topic'] or backdrops.FALLBACK
+    return Response(motion.render_html('preview', sample['heading'], sample['steps'], 7, template, backdrops.accent(category), True,
+                                       data=sample['data'], options=sample['options']),
+                    media_type='text/html')
 
 
 @router.post("/{pid}/voiceover/backdrop/topic")

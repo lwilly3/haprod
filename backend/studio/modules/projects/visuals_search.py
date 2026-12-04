@@ -9,7 +9,10 @@ images dans le panier : l'auteur a de quoi commencer sans attendre la fin. Pour 
      petite : écartés) ;
   3. l'assistant regarde les images téléchargées (outil Read) et dit, pour chacune, si elle montre bien ce
      qu'elle annonce et si elle est utilisable ; celles qu'il refuse sont écartées ;
-  4. les images gardées entrent dans le panier, la meilleure posée sur la séquence si elle est libre.
+  4. les images gardées entrent dans le panier, la meilleure posée sur la séquence si elle est libre, et la
+     suivante aussi quand la séquence est longue (deux plans valent mieux qu'une image tenue quinze secondes).
+     Ce regard dit aussi si l'image montre la chose même ou une chose du même genre : dans ce cas elle porte
+     `illustration`, et le short l'annonce à l'écran.
 
 La recherche a un temps accordé (`budget`, réglable au lancement) : passé ce temps, les recherches en cours
 s'arrêtent et les séquences pas encore abordées restent sans image, et le disent. Une recherche d'ensemble ne
@@ -48,6 +51,8 @@ from . import asset_tasks, grounding, service, visuals, voiceover
 
 KIND = "project_voiceover_images"
 PER_SEQUENCE = 3
+# une séquence d'au moins tant de mots (une dizaine de secondes) reçoit deux plans plutôt qu'un
+LONG_WORDS = 28
 MIN_SIDE = 600
 MAX_SIDE = 2160
 WORK = ".found"
@@ -59,12 +64,23 @@ MAX_BUDGET = 1800
 PARALLEL = 3
 MAX_HINT = 300
 
-SEARCH_SYSTEM = """You find pictures for a short vertical video (9:16). Each sequence of its script can show ONE
-still picture full screen while it is spoken. You are given the whole script for context and ONE sequence to
-illustrate. Search the web (WebSearch, WebFetch) for pictures that show what that sequence talks about: the
-person, the place, the event, the object.
+SEARCH_SYSTEM = """You find pictures for a short vertical video (9:16). Each sequence of its script shows still
+pictures while it is spoken: one, or two in a row when the sequence is long. You are given the whole script for
+context and ONE sequence to illustrate. Search the web (WebSearch, WebFetch) for pictures that show what that
+sequence talks about: the person, the place, the event, the object.
 
 Rules:
+- First decide what the viewer must SEE at that moment for the sequence to be understood, then look for exactly
+  that. A picture has a job: locate (a map of the region named, the place itself), identify (the person, the
+  building, the company), prove (the document, the object, the scene the sequence reports), or explain (a
+  diagram, a chart from the source). A picture that merely goes with the words explains nothing: prefer the map
+  of the region to a generic photo of a similar place. Say the job in "why".
+- Candidates must differ from one another (another subject or another job, not three views of the same thing):
+  two of them may be shown one after the other.
+- A chart must match the narration's place, period and measured variable. An anomaly map is not proof of an
+  absolute temperature. Do not substitute June or October for November, a global mean for a local value, or
+  a forecast for an observation. Return no picture rather than misleading evidence: the studio has a text
+  explanation fallback and does not need you to fill every sequence with a photograph.
 - Prefer pictures the author may reuse: Wikimedia Commons (give the upload.wikimedia.org link of the original
   file, not the "File:" page), official and institutional sites, press kits, public-domain or Creative Commons
   material. Agency and newspaper photos are protected: propose one only when nothing reusable exists, and say so
@@ -101,14 +117,22 @@ and look at it. For each one, say whether it can be shown full screen for the se
 "ok" is false when the picture does not show what its title announces, shows the wrong person or event, is a
 placeholder, an icon, a chart too small to read, carries a visible watermark, or is too blurred. "shows": what
 you actually see, as a caption of at most twelve words, in {lang}. "rank": 1 for the best picture, 2 for the next.
+For a chart or map used as evidence, ok is ALSO false if the visible date, geographic scope or variable does
+not support the sequence (anomaly versus absolute value, forecast versus observation). Read its title and
+legend. If they cannot be read or the period cannot be established, reject it. A map is not automatically
+evidence just because it is a map.
+"illustration": true when the picture does not show the very person, place, object or event the sequence talks
+about, but something of the same kind (another site, another town, a generic or stock scene): the video then
+labels it as an illustrative picture. False for a map, a diagram, or a picture of the thing itself. When what
+you see does not let you tell, say true.
 Judge only what you see; you cannot check the rights from the picture."""
 
 LOOK_SCHEMA = {
     "type": "object", "required": ["checks"], "additionalProperties": False,
     "properties": {"checks": {"type": "array", "items": {
-        "type": "object", "required": ["file", "ok", "shows", "rank"], "additionalProperties": False,
+        "type": "object", "required": ["file", "ok", "shows", "rank", "illustration"], "additionalProperties": False,
         "properties": {"file": {"type": "string"}, "ok": {"type": "boolean"}, "shows": {"type": "string"},
-                       "rank": {"type": "integer"}}}}},
+                       "rank": {"type": "integer"}, "illustration": {"type": "boolean"}}}}},
 }
 
 
@@ -294,6 +318,12 @@ def run(ctx: TaskContext) -> None:
     # une recherche d'ensemble laisse les séquences qui ont déjà une image ; une relance vise la sienne
     taken = {v["sequence"] for v in visuals._read(pid) if v["sequence"]}
     todo = [s for s in sequences if (s["id"] == only if only else s["id"] not in taken)]
+    # Spend the bounded search time on concrete places/people first; explanatory diagrams have a fallback.
+    from . import voiceover_editorial
+
+    planned = voiceover_editorial.effective_plans(pid, sequences)
+    priority = {"image": 0, "either": 1, "motion": 2}
+    todo.sort(key=lambda s: priority.get(planned.get(s["id"], {}).get("media", "either"), 1))
     deadline = time.monotonic() + budget if budget else None
     # les fils ne touchent ni à la tâche ni à la base : ils lisent `stop`, et écrivent le panier sous `lock`
     stop, lock, polite = threading.Event(), threading.Lock(), threading.Lock()
@@ -361,7 +391,8 @@ def run(ctx: TaskContext) -> None:
             unseen = False
             if candidates:
                 listing = (f"The sequence « {sequence['title']} »: {sequence['text']}\n\n"
-                           + "\n\n".join(f"file: {c['file'].name}\nannounced as: {c['title']}" for c in candidates))
+                           + "\n\n".join(f"file: {c['file'].name}\nannounced as: {c['title']}\n"
+                                          f"intended use: {c['why']}\nsource page: {c['page']}" for c in candidates))
 
                 def cancelled() -> None:
                     if stop.is_set():
@@ -384,25 +415,31 @@ def run(ctx: TaskContext) -> None:
                         causes.append(_cause(c["url"], "refusée à la vue"))
                         continue
                     if verdict:
-                        c.update(shows=" ".join(str(verdict.get("shows") or "").split()), rank=int(verdict.get("rank") or c["rank"]))
+                        c.update(shows=" ".join(str(verdict.get("shows") or "").split()), rank=int(verdict.get("rank") or c["rank"]),
+                                 illustration=bool(verdict.get("illustration")))
                     kept.append(c)
                 candidates = sorted(kept, key=lambda c: c["rank"])
 
             with lock:
                 items = visuals._read(pid)
                 candidates = candidates[:max(visuals.MAX_IMAGES - len(items), 0)]
-                holder = next((v for v in items if v["sequence"] == sid), None)
-                # la meilleure image prend la séquence : si elle est libre, ou, pour une relance, à la place de
-                # celle que l'assistant y avait posée (jamais de celle que l'auteur a placée)
-                place = bool(candidates) and (holder is None or (bool(only) and not holder.get("pinned")))
-                if place and holder:
-                    holder.update(sequence=None, pinned=False)
+                holders = [v for v in items if v["sequence"] == sid]
+                # les meilleures images prennent la séquence : si elle est libre, ou, pour une relance, à la place
+                # de celles que l'assistant y avait posées (jamais de celles que l'auteur a placées)
+                if candidates and only:
+                    for holder in holders:
+                        if not holder.get("pinned"):
+                            holder.update(sequence=None, pinned=False)
+                    holders = [v for v in holders if v["sequence"] == sid]
+                wanted = 2 if len(sequence["text"].split()) >= LONG_WORDS else 1
+                placed = 0 if holders and not only else max(min(wanted, visuals.MAX_SHOTS - len(holders)), 0)
                 for index, c in enumerate(candidates):
                     vid = uuid.uuid4().hex[:8]
                     c["file"].replace(visuals._dir(pid) / f"{vid}.jpg")
                     items.append({"id": vid, "file": f"{vid}.jpg", "name": (c["title"] or "Image")[:120],
                                   "caption": (c["shows"] or c["title"])[:300], "credit": credit(c["author"], c["license"], c["page"]),
-                                  "sequence": sid if place and index == 0 else None, "pinned": False, "checked": auto or review,
+                                  "sequence": sid if index < placed else None, "pinned": False, "checked": auto or review,
+                                  "illustration": bool(c.get("illustration")),
                                   **({"review": True} if review else {}),
                                   "found": {"page": c["page"][:500], "url": c["url"][:500], "license": c["license"][:120],
                                             "why": c["why"][:300], "sequence": sid}})

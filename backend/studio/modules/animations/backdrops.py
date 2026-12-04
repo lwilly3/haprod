@@ -258,3 +258,21 @@ def video(style: str, category: str, on_progress=None, check_cancel=None) -> Pat
 
 def catalog() -> dict:
     return {"styles": list(STYLES), "categories": [{"key": key, "color": color} for key, color in TINTS.items()]}
+
+
+def accent(category: str) -> str:
+    """A lighter version of the fixed newsroom tint, readable over a dark motion template."""
+    color = TINTS.get(category, TINTS[FALLBACK])
+    rgb = [round(int(color[i:i + 2], 16) * 0.45 + 255 * 0.55) for i in (1, 3, 5)]
+    return '#' + ''.join(f'{v:02X}' for v in rgb)
+
+
+def recommend(category: str) -> dict:
+    """Conservative direction when no editorial model choice has been recorded."""
+    if category == 'sport':
+        return {"style": "faisceaux", "animated": True, "reason": "Un mouvement léger accompagne le rythme du sport."}
+    if category == 'culture':
+        return {"style": "aurore", "animated": True, "reason": "Des nappes lentes accompagnent un sujet culturel."}
+    if category in ('economie', 'education'):
+        return {"style": "trame", "animated": False, "reason": "Un fond fixe laisse la priorité aux chiffres et aux explications."}
+    return {"style": "encre", "animated": False, "reason": "Un fond sobre et fixe laisse la priorité au récit et aux visuels."}

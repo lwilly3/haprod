@@ -3,7 +3,7 @@ Ce sur quoi un épisode tiré de sources s'appuie, gardé dans le projet : scrip
 
     {sources: [{key, title, url, published, truncated, text}],   # le texte lu de chaque source retenue ; key T : texte collé
      facts:   [{text, source, quote}],                           # les faits de la proposition, avec leur extrait
-     checks:  [{id, text, origin: "proposal" | "script" | "support", done}],  # à vérifier avant de publier
+     checks:  [{id, text, origin: "proposal" | "script" | "support" | "length", done}],  # à vérifier avant de publier
      support: {<id de séquence>: {print, quotes: [{source, quote}], dropped, plain}}}  # les appuis de chaque séquence
 
 La proposition n'emporte qu'un résumé (l'angle, une ligne par fait) : sans le texte des sources, le script
@@ -17,9 +17,11 @@ Chaque séquence du script s'appuie sur des extraits des sources, rendus par l'a
 cherchés ici mot pour mot dans le texte lu (le script écrit les nombres en lettres : on ne peut pas y
 rechercher les chiffres des sources). Une séquence dont aucun extrait ne se retrouve est « sans appui » : un
 point à vérifier d'origine "support". Une séquence qui n'avance aucun fait (une accroche, une question au
-spectateur) n'a rien à citer : l'assistant ne rend aucun extrait pour elle et elle est dite `plain`, sans
-signalement, sauf si son texte porte un nombre : un nombre est un fait. `print` est l'empreinte du texte contrôlé : une séquence retouchée
-depuis n'est plus celle que ses extraits appuyaient.
+spectateur) n'a rien à citer : l'assistant ne rend aucun extrait pour elle, la déclare sans fait (`factual`
+faux) et elle est dite `plain`, sans signalement, sauf si son texte porte un nombre : un nombre est un fait.
+Une séquence que l'assistant déclare porteuse d'un fait et pour laquelle il ne cite rien est sans appui.
+`print` est l'empreinte du texte contrôlé : une séquence retouchée depuis n'est plus celle que ses extraits
+appuyaient.
 """
 import hashlib
 import json
@@ -135,9 +137,10 @@ def text_print(text: str) -> str:
 
 
 def set_support(pid: str, sequences: list[dict], only: bool = False) -> None:
-    """Contrôle et garde les appuis des séquences qu'on vient d'écrire : [{id, title, text, quotes: [{source,
-    quote}]}]. Un extrait n'est gardé que s'il se retrouve dans la source qu'il cite. Une séquence pour laquelle
-    l'assistant n'en rend aucun, et dont le texte ne porte pas de nombre, est sans fait (`plain`).
+    """Contrôle et garde les appuis des séquences qu'on vient d'écrire : [{id, title, text, factual, quotes:
+    [{source, quote}]}]. Un extrait n'est gardé que s'il se retrouve dans la source qu'il cite. Une séquence
+    pour laquelle l'assistant n'en rend aucun est sans fait (`plain`) s'il la déclare telle (`factual` faux) et
+    que son texte ne porte pas de nombre ; sans cette déclaration (None), seul le nombre compte.
 
     `only` : ces séquences seulement ont été réécrites, les appuis des autres restent."""
     data = load(pid)
@@ -149,7 +152,7 @@ def set_support(pid: str, sequences: list[dict], only: bool = False) -> None:
         given = [q for q in given if q["quote"]]
         found = [q for q in given if quoted(q["quote"], texts.get(q["source"], ""))]
         found = list({(q["source"], _flat(q["quote"])): q for q in found}.values())
-        plain = not given and not states_number(sequence["text"])
+        plain = not given and not sequence.get("factual") and not states_number(sequence["text"])
         support[sequence["id"]] = {"print": text_print(sequence["text"]), "quotes": found,
                                    "dropped": len(given) - len(found), "plain": plain}
     data["support"] = support

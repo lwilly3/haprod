@@ -1,11 +1,18 @@
 """
-Les images d'un épisode sans tournage : un panier que l'auteur remplit, et une image par séquence dans le short.
+Les images d'un épisode sans tournage : un panier que l'auteur remplit, et les plans de chaque séquence du short.
 
     voiceover/visuals/<id>.<ext>   les images déposées
-    voiceover/visuals.json         [{id, file, name, caption, credit, sequence, pinned}]
+    voiceover/visuals.json         [{id, file, name, caption, credit, sequence, pinned, frame, illustration}]
 
-`sequence` : la séquence du script pendant laquelle l'image est à l'écran (une seule image par séquence), ou
-None tant qu'elle n'est pas placée. Une séquence sans image garde le fond du short.
+`sequence` : la séquence du script pendant laquelle l'image est à l'écran, ou None tant qu'elle n'est pas
+placée. Une séquence porte jusqu'à MAX_SHOTS images : elles se suivent dans l'ordre du panier et se partagent
+le temps de la séquence (animations/voiceover.py, `split`). Une séquence sans image garde le fond du short.
+
+`frame` : comment l'image tient dans l'écran vertical. "full" : elle le remplit, rognée ; "framed" : elle est
+montrée entière, dans un cadre ; "auto" (ou absent) : le rendu choisit, en cadre pour une photo en largeur ou
+une petite archive. `illustration` : l'image ne montre pas ce dont la séquence parle (un autre lieu du même
+genre, une scène générique) ; le short le dit alors à l'écran, « Image d'illustration », tant que le réglage
+`mentions` de l'épisode ne l'éteint pas.
 
 L'auteur place une image à la main (elle est alors `pinned` : l'assistant n'y touche plus), ou laisse
 l'assistant placer celles qui restent. L'assistant ne voit pas les images : il les range d'après leur nom et la
@@ -36,14 +43,17 @@ from ...core.tasks import TaskContext
 from ..animations import voiceover as short
 from ..settings import service as settings
 from . import grounding, service, voiceover
+from . import short_text
 
 KIND = "project_voiceover_visuals"
 FILE = "visuals.json"
 MAX_IMAGES = 40
+# une séquence montre au plus tant d'images, l'une après l'autre
+MAX_SHOTS = 3
 MAX_BYTES = 30 * 1024 * 1024
 
 SYSTEM = """You place still images over the narration of a short vertical video. Each sequence of the script can
-show one image while it is spoken. You cannot see the images: you only have, for each, its file name and the
+show an image while it is spoken. You cannot see the images: you only have, for each, its file name and the
 caption its author gave it.
 
 Rules:
@@ -81,6 +91,9 @@ Rules:
   brings one in.
 - Take figures, dates and quotes only from the quotes listed under each sequence: the studio checks every card
   against the sources and drops the ones it cannot find there.
+- Every figure and quote must ALSO be spoken in THAT sequence. Never bring back a figure that the narration
+  omitted, even if it is in a source quote. Preserve its unit, scope, date, condition and uncertainty. Omit a
+  card when it needs more explanation than the voice gives. The caption must be intelligible on its own.
 - Write captions in {lang}."""
 
 CARDS_SCHEMA = {
@@ -121,6 +134,7 @@ def view(pid: str) -> dict:
     known = {s["id"] for s in voiceover.sequences(pid)}
     job = _job(pid)
     items = [{**v, "sequence": v["sequence"] if v["sequence"] in known else None,
+              "frame": _frame(v), "illustration": bool(v.get("illustration")),
               "v": (_dir(pid) / v["file"]).stat().st_mtime_ns if (_dir(pid) / v["file"]).is_file() else 0}
              for v in _read(pid)]
     from . import visuals_search
@@ -133,9 +147,18 @@ def view(pid: str) -> dict:
             "job": {"status": job.status, "running": not job.finished, "error": job.error} if job else None}
 
 
+def _frame(v: dict) -> str:
+    return v.get("frame") if v.get("frame") in short.FRAMES else "auto"
+
+
+def _room(items: list[dict], sid: str, but: dict | None = None) -> None:
+    if sum(1 for v in items if v["sequence"] == sid and v is not but) >= MAX_SHOTS:
+        raise ValueError(f"{MAX_SHOTS} images au plus par séquence : retires-en une de cette séquence")
+
+
 def add(pid: str, name: str, received: Path, sequence: str | None = None) -> None:
     """`received` : le fichier envoyé, déjà sur le disque ; il entre dans le panier s'il se lit comme une image.
-    `sequence` : la séquence sur laquelle l'auteur la dépose ; elle y prend la place de l'image qui y était."""
+    `sequence` : la séquence sur laquelle l'auteur la dépose ; elle s'y ajoute aux images qui y sont."""
     suffix = Path(name).suffix.lower()
     try:
         if sequence and sequence not in {s["id"] for s in voiceover.sequences(pid)}:
@@ -147,6 +170,8 @@ def add(pid: str, name: str, received: Path, sequence: str | None = None) -> Non
         items = _read(pid)
         if len(items) >= MAX_IMAGES:
             raise ValueError(f"{MAX_IMAGES} images au plus par épisode")
+        if sequence:
+            _room(items, sequence)
         # l'extension ne prouve rien : le fichier doit se décoder comme une image
         decoded = subprocess.run([tool("ffmpeg"), "-v", "error", "-i", str(received), "-frames:v", "1", "-f", "null", "-"],
                                  capture_output=True, text=True)
@@ -155,9 +180,6 @@ def add(pid: str, name: str, received: Path, sequence: str | None = None) -> Non
         vid = uuid.uuid4().hex[:8]
         _dir(pid).mkdir(parents=True, exist_ok=True)
         received.replace(_dir(pid) / f"{vid}{suffix}")
-        for other in items:
-            if sequence and other["sequence"] == sequence:
-                other.update(sequence=None, pinned=False)
         items.append({"id": vid, "file": f"{vid}{suffix}", "name": Path(name).name[:120], "caption": "", "credit": "",
                       "sequence": sequence or None, "pinned": bool(sequence)})
         _write(pid, items)
@@ -173,13 +195,19 @@ def _find(items: list[dict], vid: str) -> dict:
 
 
 def update(pid: str, vid: str, values: dict) -> None:
-    """La légende, le crédit, ou la séquence d'une image. La placer à la main l'épingle, et libère la séquence
-    de l'image qui y était."""
+    """La légende, le crédit, le cadrage, la mention d'illustration ou la séquence d'une image. La placer à la
+    main l'épingle ; elle s'ajoute aux images de la séquence."""
     items = _read(pid)
     item = _find(items, vid)
     for key, size in (("caption", 300), ("credit", 200)):
         if key in values:
             item[key] = " ".join(str(values[key] or "").split())[:size]
+    if "frame" in values:
+        if values["frame"] not in short.FRAMES:
+            raise ValueError("cadrage inconnu")
+        item["frame"] = values["frame"]
+    if "illustration" in values:
+        item["illustration"] = bool(values["illustration"])
     if values.get("checked") and item.get("found"):
         item["checked"] = True
         item.pop("review", None)
@@ -187,9 +215,8 @@ def update(pid: str, vid: str, values: dict) -> None:
         sid = values["sequence"] or None
         if sid and sid not in {s["id"] for s in voiceover.sequences(pid)}:
             raise ValueError("séquence inconnue")
-        for other in items:
-            if sid and other is not item and other["sequence"] == sid:
-                other.update(sequence=None, pinned=False)
+        if sid:
+            _room(items, sid, item)
         item.update(sequence=sid, pinned=bool(sid))
         # placer à la main une image trouvée par l'assistant, c'est la garder
         if sid and item.get("found"):
@@ -217,15 +244,39 @@ def _shown(v: dict) -> bool:
     return bool(v["sequence"]) and (not v.get("found") or bool(v.get("checked")))
 
 
-def by_sequence(pid: str) -> dict[str, Path]:
-    """L'image de chaque séquence qui en a une : ce que le short montre."""
-    return {v["sequence"]: _dir(pid) / v["file"] for v in _read(pid)
-            if _shown(v) and (_dir(pid) / v["file"]).is_file()}
+def by_sequence(pid: str) -> dict[str, list[dict]]:
+    """Les images de chaque séquence qui en a, dans l'ordre où elles passent : ce que le short montre.
+    {séquence: [{"path", "frame", "mention"}]}, `mention` : le short la dit « image d'illustration »."""
+    mentions = voiceover._read(pid)["mentions"]
+    out: dict[str, list[dict]] = {}
+    for v in _read(pid):
+        if _shown(v) and (_dir(pid) / v["file"]).is_file() and len(out.get(v["sequence"], [])) < MAX_SHOTS:
+            out.setdefault(v["sequence"], []).append(
+                {"path": _dir(pid) / v["file"], "frame": _frame(v), "mention": mentions and bool(v.get("illustration"))})
+    return out
+
+
+def invalidate_automatic(pid: str, before: list[dict], after: list[dict]) -> None:
+    """A rewritten sequence must not silently inherit the previous draft's evidence images."""
+    previous = {s["id"]: grounding.text_print(s["text"]) for s in before}
+    current = {s["id"]: grounding.text_print(s["text"]) for s in after}
+    items = _read(pid)
+    changed = False
+    for item in items:
+        sid = item.get("sequence")
+        if sid and item.get("found") and not item.get("pinned") and previous.get(sid) != current.get(sid):
+            item["sequence"] = None
+            changed = True
+    if changed:
+        _write(pid, items)
 
 
 def stamp(pid: str) -> str:
-    """Ce que le short montre d'images, pour savoir s'il est à refaire."""
-    return "|".join(f"{sid}:{file.name}" for sid, file in sorted(by_sequence(pid).items()))
+    """Ce que le short montre d'images, pour savoir s'il est à refaire (un épisode d'une image par séquence,
+    sans cadrage choisi ni mention, garde l'empreinte d'avant)."""
+    return "|".join(f"{sid}:{shot['path'].name}" + ("" if shot["frame"] == "auto" else f":{shot['frame']}")
+                    + (":m" if shot["mention"] else "")
+                    for sid, found in sorted(by_sequence(pid).items()) for shot in found)
 
 
 def start_place(pid: str) -> None:
@@ -373,6 +424,33 @@ def caption_ok(small: str, script_text: str, sources: str) -> bool:
     return not sources or all(re.search(rf"(?<![\d.,]){re.escape(n)}(?![\d])", flat) for n in numbers)
 
 
+def spoken_card(card: dict, narration: str) -> bool:
+    """A card cannot introduce a figure or quotation omitted from its own sequence."""
+    if card["kind"] == "quote":
+        return grounding.quoted(card["big"], narration)
+    display = card["big"] + " " + card["small"]
+    return (bool(short_text.numbers(card["big"])) and short_text.uses_only_spoken_numbers(display, narration)
+            and short_text.units(display) <= short_text.units(narration))
+
+
+def render_cards(pid: str, sequences: list[dict]) -> dict[str, dict]:
+    """Recheck old automatic cards too, including after a manual script edit."""
+    by_id = {s["id"]: s for s in sequences}
+    support = grounding.support(pid, sequences)
+    out = {}
+    for sid, card in cards(pid).items():
+        if card.get("by") == "author":
+            out[sid] = card
+            continue
+        seq = by_id.get(sid)
+        evidence = support.get(sid) or {}
+        quotes = "\n".join(q["quote"] for q in evidence.get("quotes") or [])
+        if seq and not evidence.get("edited") and spoken_card(card, seq["text"]) and (not grounding.material(pid) or
+                                                                                   bool(quotes) and grounded(card, quotes)):
+            out[sid] = card
+    return out
+
+
 def run_cards(ctx: TaskContext) -> None:
     pid = ctx.payload["project"]
     sequences = voiceover.sequences(pid)
@@ -398,13 +476,17 @@ def run_cards(ctx: TaskContext) -> None:
     # les cartes écrites par l'auteur restent ; celles de l'assistant sont refaites
     stored = {sid: c for sid, c in stored.items() if c.get("by") == "author"}
     known, kept, dropped, bare = {s["id"] for s in sequences[1:]}, 0, 0, 0
-    heard = "\n".join(s["text"] for s in sequences)
+    by_id = {s["id"]: s for s in sequences}
     for raw in output.get("cards") or []:
         sid, card = str(raw.get("sequence")), _card(raw)
         if not card or sid not in known or sid in stored:
             continue
-        if grounded(card, sources):
-            if card["small"] and not caption_ok(card["small"], heard, sources):
+        heard = by_id[sid]["text"]
+        evidence = support.get(sid) or {}
+        quotes = "\n".join(q["quote"] for q in evidence.get("quotes") or [])
+        if (not evidence.get("edited") and spoken_card(card, heard)
+                and (not sources or bool(quotes) and grounded(card, quotes))):
+            if card["small"] and not caption_ok(card["small"], heard, quotes):
                 card["small"] = ""
                 bare += 1
             stored[sid] = {**card, "by": "assistant"}

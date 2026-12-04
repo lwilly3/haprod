@@ -31,11 +31,25 @@ from . import render as montage
 
 SIZE = (1080, 1920)
 FPS = 30
+RENDER_VERSION = "motion-library-1"
 VIDEO_FILE = "video.mp4"
 # les fonds : une image avance lentement (de tant, sur toute la durée), une vidéo tourne en boucle
 IMAGE_TYPES = (".jpg", ".jpeg", ".png", ".webp")
 VIDEO_TYPES = (".mp4", ".mov", ".webm", ".mkv", ".m4v")
 ZOOM = 0.12
+# un plan dure au moins tant de secondes : en dessous, on n'a pas le temps de le voir
+MIN_SHOT = 2.5
+# une image en cadre : montrée entière dans une boîte de tant, centrée à cette hauteur de l'écran (au-dessus des
+# sous-titres), bordée de tant de pixels. En automatique, une image passe en cadre quand remplir l'écran en
+# garderait moins de FRAME_KEPT ou l'agrandirait plus de FRAME_UPSCALE fois
+FRAME_BOX = (960, 1000)
+FRAME_CENTER = 0.34
+FRAME_EDGE = 8
+FRAME_KEPT = 0.5
+FRAME_UPSCALE = 2.0
+FRAMES = ("auto", "full", "framed")
+# la mention posée sur une image qui ne montre pas ce dont on parle, dans la langue du studio
+MENTION = {"fr": "Image d'illustration", "en": "Illustrative image"}
 # le silence gardé après le dernier mot, pour que la fin ne tombe pas sur la voix
 TAIL = 0.8
 # voix de synthèse : combien de fois redire un morceau où un passage a sauté, et la marge autour du morceau
@@ -157,6 +171,8 @@ def align(script: str, words: list[dict]) -> tuple[list[dict], list[str]]:
 def display_text(script: str, directory: Path, check_cancel=lambda: None) -> tuple[str, list[str], list[str]]:
     """Le texte à afficher, proposé par l'assistant du studio : (texte, changements gardés, changements refusés).
     Un changement n'est gardé que s'il pose un nombre en chiffres ; sinon la ligne du script reste telle quelle."""
+    from ..projects import short_text
+
     lines = [line.strip() for line in script.splitlines() if line.strip()]
     prompt = "Script, one line per sentence:\n" + "\n".join(f"{i + 1}. {line}" for i, line in enumerate(lines))
     output = None
@@ -176,16 +192,43 @@ def display_text(script: str, directory: Path, check_cancel=lambda: None) -> tup
                    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes()
                    if tag != "equal"]
         # « 1472, » ou « 20 % » : chaque morceau ajouté porte un chiffre ou n'est que de la ponctuation
-        ok = all(after and all(re.search(r"\d", t) or not _norm(t) for t in after.split()) for _, after in changes)
+        ok = all(after and all(re.search(r"\d", t) or not _norm(t) for t in after.split())
+                 and short_text.numbers(before) == short_text.numbers(after) for before, after in changes)
         (kept if ok else refused).extend(f"{before} -> {after}" for before, after in changes)
         shown.append(new if ok else line)
     return "\n".join(shown) + "\n", kept, refused
 
 
-def _picture(index: int, source: Path | None, seconds: float) -> tuple[list[str], str]:
+def _size(source: Path) -> tuple[int, int] | None:
+    probe = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=width,height", "-of", "csv=p=0", str(source)], capture_output=True, text=True)
+    found = re.match(r"(\d+),(\d+)", probe.stdout.strip())
+    return (int(found[1]), int(found[2])) if found else None
+
+
+def framed(source: Path, frame: str) -> tuple[int, int] | None:
+    """La taille de l'image dans son cadre, ou None si elle remplit l'écran. `frame` : "full", "framed", ou
+    "auto" : en cadre quand remplir l'écran n'en garderait pas la moitié (une photo en largeur) ou l'agrandirait
+    plus de FRAME_UPSCALE fois (une petite archive)."""
+    if frame == "full" or source.suffix.lower() in VIDEO_TYPES:
+        return None
+    size = _size(source)
+    if not size or not all(size):
+        return None
+    (iw, ih), (width, height) = size, SIZE
+    cover = max(width / iw, height / ih)
+    kept = (width / cover) * (height / cover) / (iw * ih)
+    if frame != "framed" and kept >= FRAME_KEPT and cover <= FRAME_UPSCALE:
+        return None
+    fit = min(FRAME_BOX[0] / iw, FRAME_BOX[1] / ih)
+    return max(int(iw * fit) // 2 * 2, 2), max(int(ih * fit) // 2 * 2, 2)
+
+
+def _picture(index: int, source: Path | None, seconds: float, frame: str = "full") -> tuple[list[str], str]:
     """Une image du short pendant `seconds` : les options de son entrée ffmpeg, et le filtre qui la met au cadre.
     `source` : une image (elle avance lentement vers son centre), une vidéo (en boucle, sans son), ou None pour
-    le dégradé de la charte."""
+    le dégradé de la charte. `frame` : voir `framed` ; en cadre, l'image est montrée entière, bordée, sur
+    elle-même agrandie et floutée."""
     width, height = SIZE
     # un fond remplit le cadre, puis est assombri : les sous-titres et la slide doivent rester lisibles
     dim = "eq=brightness=-0.12:saturation=0.9"
@@ -196,7 +239,22 @@ def _picture(index: int, source: Path | None, seconds: float) -> tuple[list[str]
     if source:
         # une image fixe avance lentement vers son centre : agrandie d'abord, pour que le zoom ne tremble pas
         frames = max(int(seconds * FPS), 1)
-        return (["-loop", "1", "-framerate", str(FPS), "-t", f"{seconds:.3f}", "-i", str(source)],
+        inputs = ["-loop", "1", "-framerate", str(FPS), "-t", f"{seconds:.3f}", "-i", str(source)]
+        box = framed(source, frame)
+        if box:
+            fw, fh = box
+            edge = FRAME_EDGE
+            return (inputs,
+                    f"[{index}:v]split=2[fa{index}][fb{index}];"
+                    # le fond : l'image elle-même, floutée à petite taille puis agrandie, et bien assombrie
+                    f"[fa{index}]scale={width // 4}:{height // 4}:force_original_aspect_ratio=increase,"
+                    f"crop={width // 4}:{height // 4},boxblur=10:2,scale={width}:{height},"
+                    f"eq=brightness=-0.22:saturation=0.75[fc{index}];"
+                    f"[fb{index}]scale={fw * 2}:{fh * 2},"
+                    f"zoompan=z='1+{ZOOM / 2}*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:"
+                    f"s={fw}x{fh}:fps={FPS},pad={fw + 2 * edge}:{fh + 2 * edge}:{edge}:{edge}:color=white[fd{index}];"
+                    f"[fc{index}][fd{index}]overlay=(W-w)/2:{int(height * FRAME_CENTER)}-h/2:shortest=1,fps={FPS}")
+        return (inputs,
                 f"[{index}:v]scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase,"
                 f"crop={width * 2}:{height * 2},"
                 f"zoompan=z='1+{ZOOM}*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:"
@@ -207,37 +265,60 @@ def _picture(index: int, source: Path | None, seconds: float) -> tuple[list[str]
              f"gradients=s={width}x{height}:r={FPS}:{colors}:nb_colors=4:speed=0.012"], f"[{index}:v]null")
 
 
-def shots(background: Path | None, duration: float, visuals: list[dict] | None) -> list[tuple[Path | None, float]]:
-    """Ce que le short montre, bout à bout : [(image ou None, secondes)]. `visuals` : pour chaque séquence dans
-    l'ordre, {"start", "path"} ; une séquence sans image garde le fond. Sans `visuals`, le fond tient tout du long."""
+def split(start: float, end: float, images: list[dict], breaths: list[float]) -> list[dict]:
+    """Les plans d'une séquence dite de `start` à `end` : ses images l'une après l'autre, à parts égales, chaque
+    coupe ramenée sur une respiration de la voix (`breaths` : le début de ses morceaux) quand il y en a une
+    près. Une séquence trop courte pour tous ses plans (MIN_SHOT chacun) ne montre que les premiers ; sans
+    image, elle garde le fond. Rend les repères que `shots` attend : [{"start", "path", "frame", "mention"}]."""
+    if not images:
+        return [{"start": start, "path": None}]
+    count = min(len(images), max(int((end - start) // MIN_SHOT), 1))
+    share = (end - start) / count
+    marks, at = [], start
+    for index, image in enumerate(images[:count]):
+        if index:
+            ideal = start + share * index
+            near = [b for b in breaths if abs(b - ideal) <= share / 3 and b - at >= MIN_SHOT / 2 and end - b >= MIN_SHOT / 2]
+            at = min(near, key=lambda b: abs(b - ideal)) if near else ideal
+        marks.append({**image, "start": at})
+    return marks
+
+
+def shots(background: Path | None, duration: float, visuals: list[dict] | None) -> list[dict]:
+    """Ce que le short montre, bout à bout : [{"source": image ou None, "start", "seconds", "frame", "mention"}].
+    `visuals` : les repères des plans dans l'ordre, {"start", "path", "frame", "mention"} (voir `split`) ; un
+    repère sans image garde le fond. Sans `visuals`, le fond tient tout du long."""
     marks = sorted((v for v in visuals or [] if v["start"] < duration), key=lambda v: v["start"])
     if not any(v.get("path") for v in marks):
-        return [(background, duration)]
-    out: list[tuple[Path | None, float]] = []
+        return [{"source": background, "start": 0.0, "seconds": duration, "frame": "full", "mention": False}]
+    out: list[dict] = []
     for i, mark in enumerate(marks):
         start = 0.0 if i == 0 else mark["start"]
         end = marks[i + 1]["start"] if i + 1 < len(marks) else duration
         source = mark.get("path") or background
-        if out and out[-1][0] == source and not mark.get("path"):
+        if out and out[-1]["source"] == source and not mark.get("path"):
             # deux séquences de suite sur le fond : il continue, sans repartir du début
-            out[-1] = (source, out[-1][1] + end - start)
+            out[-1]["seconds"] += end - start
         elif end - start > 0.05:
-            out.append((source, end - start))
+            out.append({"source": source, "start": start, "seconds": end - start,
+                        "frame": (mark.get("frame") or "auto") if mark.get("path") else "full",
+                        "mention": bool(mark.get("path") and mark.get("mention"))})
     return out
 
 
 def build_video(voice: Path, music: Path | None | bool, background: Path | None, duration: float, dest: Path,
-                music_gain: float = 0.0, visuals: list[dict] | None = None) -> None:
+                music_gain: float = 0.0, visuals: list[dict] | None = None) -> list[dict]:
     # `music` : un fichier, None pour la nappe de synthèse, False pour la voix seule ; `music_gain` : des dB en
-    # plus ou en moins sur le niveau ordinaire de la musique ; `visuals` : une image par séquence (shots)
-    """Le fond, la voix et la musique baissée sous la voix : la « vidéo source » que le rendu attend."""
+    # plus ou en moins sur le niveau ordinaire de la musique ; `visuals` : les repères des plans (shots)
+    """Le fond, la voix et la musique baissée sous la voix : la « vidéo source » que le rendu attend. Rend les
+    plans montrés (shots)."""
     args = [tool("ffmpeg"), "-y", "-v", "error"]
     parts = shots(background, duration, visuals)
     cuts = []
-    for index, (source, seconds) in enumerate(parts):
-        inputs, chain = _picture(index, source, seconds)
+    for index, part in enumerate(parts):
+        inputs, chain = _picture(index, part["source"], part["seconds"], part["frame"])
         args += inputs
-        cuts.append(f"{chain},setsar=1,format=yuv420p,trim=duration={seconds:.3f},setpts=PTS-STARTPTS[p{index}]")
+        cuts.append(f"{chain},setsar=1,format=yuv420p,trim=duration={part['seconds']:.3f},setpts=PTS-STARTPTS[p{index}]")
     if len(parts) == 1:
         picture = "[p0]null"
     else:
@@ -268,6 +349,7 @@ def build_video(voice: Path, music: Path | None | bool, background: Path | None,
              *h264(20, "veryfast"), "-g", str(FPS), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
              str(dest)]
     run(args)
+    return parts
 
 
 def title_slide(kicker: str, title: str, seconds: float) -> str:
@@ -367,7 +449,8 @@ def card_slide(slide_id: str, kind: str, big: str, small: str, seconds: float) -
 """
 
 
-def card_slides(directory: Path, cards: list[dict], after: float, duration: float) -> list[dict]:
+def card_slides(directory: Path, cards: list[dict], after: float, duration: float,
+                occupied: list[tuple[float, float]] | None = None) -> list[dict]:
     """Écrit les cartes des séquences et rend leurs créneaux : [{"id", "start", "end"}]. `cards` : [{"start",
     "end", "kind", "big", "small"}], les bornes étant celles de la séquence dans la voix ; `after` : la fin de
     la slide de titre, qu'une carte ne recouvre pas."""
@@ -377,6 +460,14 @@ def card_slides(directory: Path, cards: list[dict], after: float, duration: floa
     for index, card in enumerate(sorted(cards, key=lambda c: c["start"])):
         start = max(card["start"] + 0.3, free + 0.2 if free else 0.0)
         end = min(card["end"] - 0.2, start + CARD_SECONDS[1], duration)
+        # A card must not cover a framed document or another explanatory composition.
+        for a, b in sorted(occupied or []):
+            if start < b and end > a:
+                if a - start >= CARD_SECONDS[0]:
+                    end = a
+                else:
+                    start = b + 0.15
+                    end = min(card["end"] - 0.2, start + CARD_SECONDS[1], duration)
         if card["kind"] not in CARD_KINDS or not card["big"].strip() or end - start < CARD_SECONDS[0]:
             continue
         slide_id = f"c{index + 1}"
@@ -388,16 +479,113 @@ def card_slides(directory: Path, cards: list[dict], after: float, duration: floa
     return slots
 
 
+def explanation_slide(slide_id: str, heading: str, steps: list[str], seconds: float,
+                      template: str = "flow", accent: str = "#9FDDE4") -> str:
+    from . import motion
+
+    return motion.render_html(slide_id, heading, steps, seconds, template, accent)
+
+
+def explanation_slides(directory: Path, plans: list[dict], after: float, duration: float,
+                       accent: str = "#9FDDE4", words: list[dict] | None = None,
+                       report: list[dict] | None = None) -> list[dict]:
+    from . import motion, motion_timing
+
+    for old in (directory / "slides").glob("e*.html"):
+        old.unlink()
+    slots = []
+    for plan in plans:
+        start, end = max(plan["start"] + 0.15, after), min(plan["end"], duration)
+        steps = [str(s) for s in plan.get("steps", []) if str(s).strip() and len(str(s)) <= 80][:4]
+        structured = plan.get('template') in ('metric', 'quote')
+        if end - start < 2.5 or (not steps and not structured):
+            continue
+        sid = f"e{len(slots) + 1}"
+        prepared = motion.prepare(plan.get('template', 'flow'), plan.get('heading', ''), steps, end - start, data=plan)
+        anchors = prepared['labels']
+        if prepared['template'] == 'metric':
+            metric = plan.get('metric') or {}
+            anchors = [metric.get('qualifier') or metric.get('label') or '']
+        cues = motion_timing.align_labels(anchors, words or [], start, end)
+        page, config = motion.build(sid, plan.get('heading', ''), steps, end - start, prepared['template'], accent,
+                                    data=plan, options=plan.get('options'), cues=cues)
+        (directory / "slides" / f"{sid}.html").write_text(page, encoding="utf-8")
+        slots.append({"id": sid, "start": round(start, 3), "end": round(end, 3)})
+        if report is not None:
+            report.append({'id': sid, 'template': config['template'], 'timing': config['timing'],
+                           'options': config['options'], 'fallback_reason': config['fallback_reason']})
+    return slots
+
+
+def mention_slide(slide_id: str, text: str, seconds: float) -> str:
+    """La mention d'un plan (« Image d'illustration ») : une étiquette discrète en haut de l'écran, tout le plan."""
+    out = max(seconds - 0.3, 0.0)
+    return f"""<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../style.css">
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+<style>
+  .mention {{ position: absolute; left: 60px; top: 170px; padding: 10px 20px; border-radius: 8px;
+              background: rgba(0, 0, 0, .58); color: #fff; font-size: 30px; line-height: 1.2; letter-spacing: .01em; }}
+</style>
+</head>
+<body>
+<div id="stage" class="short" data-composition-id="{slide_id}" data-duration="{seconds}">
+  <div class="mention">{html.escape(text)}</div>
+</div>
+<script>
+  window.__timelines = window.__timelines || {{}};
+  const tl = gsap.timeline({{ paused: true }});
+  gsap.set(".mention", {{ autoAlpha: 0 }});
+  tl.to(".mention", {{ autoAlpha: 1, duration: 0.3 }}, 0)
+    .to(".mention", {{ autoAlpha: 0, duration: 0.3 }}, {out:.2f});
+  tl.set({{}}, {{}}, {seconds});
+  window.__timelines["{slide_id}"] = tl;
+</script>
+</body>
+</html>
+"""
+
+
+def mention_slides(directory: Path, parts: list[dict], text: str) -> list[dict]:
+    """Écrit la mention de chaque plan qui en demande une et rend leurs créneaux : [{"id", "start", "end"}]."""
+    for old in (directory / "slides").glob("m*.html"):
+        old.unlink()
+    slots = []
+    for part in parts:
+        if not part["mention"] or part["seconds"] < 1:
+            continue
+        slide_id = f"m{len(slots) + 1}"
+        (directory / "slides" / f"{slide_id}.html").write_text(
+            mention_slide(slide_id, text, round(part["seconds"], 2)), encoding="utf-8")
+        slots.append({"id": slide_id, "start": round(part["start"], 2), "end": round(part["start"] + part["seconds"], 2)})
+    return slots
+
+
 def moments(missing: list[str]) -> list[float]:
     """Les instants (en secondes) des passages non dits rendus par `align`."""
     return [float(m.group(1)) for m in (re.search(r"vers ([\d.]+) s\)$", passage) for passage in missing) if m]
 
 
+def render_atomic(directory: Path, output: Path, on_progress, check_cancel) -> None:
+    """Preserve the last valid video if a composition fails or the render is cancelled."""
+    pending = output.with_name(output.stem + '.pending' + output.suffix)
+    pending.unlink(missing_ok=True)
+    try:
+        montage.render(directory, pending, on_progress, check_cancel)
+        pending.replace(output)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 def produce(directory: Path, voice: Path, script: str | None = None, *, title: str = "", kicker: str = "",
             music: Path | None | bool = None, music_gain: float = 0.0, background: Path | None = None, language: str = "fr",
-            numbers: bool = False, shown: str | None = None, redo=None, engine=None, visuals=None, cards=None,
+            numbers: bool = False, shown: str | None = None, redo=None, engine=None, visuals=None, cards=None, explanations=None, motion_accent: str = "#9FDDE4",
             log=lambda message: None, on_stage=lambda stage: None, on_progress=None,
             check_cancel=lambda: None) -> dict:
+    # `visuals()` : les repères des plans (split), dont ceux qui portent la mention « image d'illustration »
     """De la voix au fichier `directory/renders/short.mp4`. Rend les mesures (aussi écrites dans mesures.json).
 
     `script` : le texte dit, qui devient celui des sous-titres. `numbers` : l'assistant propose le texte
@@ -440,6 +628,8 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
         measures["passages_non_dits"] = missing
         for passage in missing:
             log(f"   ATTENTION, passage du script non dit par la voix : {passage}")
+    # Keep the spoken spelling for motion anchors even when captions subsequently turn numbers into digits.
+    spoken_words = [dict(w) for w in words]
     if script and (numbers or shown is not None):
         on_stage("display")
         try:
@@ -457,13 +647,15 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
             # sans l'assistant, le short sort quand même : les nombres restent en lettres
             measures["affichage"] = {"erreur": str(e)}
             log(f"   texte affiché ignoré : {e}")
-    captions.create(directory, words)
+    # des unités de sens, les nombres et les noms propres mis en valeur
+    captions.create(directory, words, emphasis=True)
     timed("transcription_s", t0)
 
     on_stage("video")
     t0 = time.monotonic()
-    # `visuals()` : une image par séquence, lue ici parce que la voix a pu être redite entre-temps
-    build_video(voice, music, background, duration, directory / VIDEO_FILE, music_gain, visuals() if visuals else None)
+    # `visuals()` : les plans des séquences, lus ici parce que la voix a pu être redite entre-temps
+    parts = build_video(voice, music, background, duration, directory / VIDEO_FILE, music_gain, visuals() if visuals else None)
+    measures["plans"] = len(parts)
     timed("video_source_s", t0)
 
     on_stage("render")
@@ -478,11 +670,22 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
     else:
         title_file.unlink(missing_ok=True)
     # `cards()` : les cartes des séquences (un chiffre, une date, une citation), lues ici comme les images
-    slides += card_slides(directory, cards() if cards else [], slides[-1]["end"] if slides else 0.0, duration)
+    after = slides[-1]["end"] if slides else 0.0
+    motion_report = []
+    diagrams = explanation_slides(directory, explanations() if explanations else [], after, duration, motion_accent,
+                                  spoken_words, motion_report)
+    occupied = [(p["start"], p["start"] + p["seconds"]) for p in parts
+                if p["source"] and framed(p["source"], p["frame"])]
+    occupied += [(s["start"], s["end"]) for s in diagrams]
+    slides += diagrams
+    slides += card_slides(directory, cards() if cards else [], after, duration, occupied)
+    measures["explications"] = len(diagrams)
+    measures['motion'] = motion_report
+    slides += mention_slides(directory, parts, MENTION.get(language, MENTION["en"]))
     captions.build(directory, duration, SIZE)
     montage.write_index(directory, VIDEO_FILE, duration, SIZE, slides, True, fps=str(FPS))
     output = directory / "renders" / "short.mp4"
-    montage.render(directory, output, on_progress or (lambda value, stage: None), check_cancel)
+    render_atomic(directory, output, on_progress or (lambda value, stage: None), check_cancel)
     timed("rendu_s", t0)
     (directory / "mesures.json").write_text(json.dumps(measures, ensure_ascii=False, indent=2), encoding="utf-8")
     return measures

@@ -1,6 +1,7 @@
 """
 Sous-titres mot a mot facon Submagic : de gros mots qui apparaissent par petits
-groupes, le mot prononce mis en valeur au moment exact ou il est dit.
+groupes, le mot prononce mis en valeur au moment exact ou il est dit. Un groupe est une
+unite de sens : il ne s'arrete pas sur un article ou une preposition.
 
 La source de verite est captions.json (groupes de mots timecodes, mots cles,
 emojis), que Claude peut retoucher ; captions/captions.html, la composition HyperFrames
@@ -29,10 +30,19 @@ STYLES = {
 POSITIONS = {"haut": 0.28, "milieu": 0.5, "bas": 0.7}
 DEFAULT = {"style": "pop", "position": "bas"}
 
-# un groupe : 3 mots au plus, ~15 caracteres, coupe sur la ponctuation et les silences
-GROUP_WORDS = 3
-GROUP_CHARS = 15
+# un groupe est une unite de sens : 4 mots au plus, ~24 caracteres (deux lignes a l'ecran), coupe sur la
+# ponctuation et les silences, et jamais apres un mot qui s'appuie sur le suivant (article, preposition,
+# conjonction...) : ce mot-la ouvre le groupe d'apres
+GROUP_WORDS = 4
+GROUP_CHARS = 24
 GROUP_GAP = 0.35
+LEANING = frozenset(
+    "le la les l un une des du de d au aux ce cet cette ces mon ma mes ton ta tes son sa ses notre nos votre vos "
+    "leur leurs et ou mais donc or ni car que qu qui dont où si à en dans sur sous par pour avec sans chez vers "
+    "entre contre depuis pendant selon comme ne n je j tu il elle on nous vous ils elles se s y très plus moins "
+    "est sont ont était étaient avait avaient sera seront "
+    "the a an of to in on at by for with from and or but that this these those his her its their our your my "
+    "is are was were be as than".split())
 # un groupe reste a l'ecran jusqu'au suivant, sauf long silence
 HOLD = 0.6
 
@@ -48,9 +58,35 @@ def merge_elisions(words: list[dict]) -> list[dict]:
     return out
 
 
-def group_words(words: list[dict]) -> list[dict]:
-    """words : [{text, start, end}] (texte brut whisper) -> groupes affiches ensemble."""
-    groups, current = [], []
+def _leans(text: str) -> bool:
+    """Le mot s'appuie-t-il sur le suivant ? (« de », « la », « qu'une » : rien apres lui, il ne dit rien)"""
+    bare = re.sub(r"[^\w'’-]", "", text.lower()).replace("’", "'")
+    # un nombre attend ce qu'il compte (« 70 » sites)
+    return bool(bare) and (bare.isdigit() or bare in LEANING or bare.endswith("'") or bare.split("'")[-1] in LEANING
+                           or (bare.split("'")[0] in LEANING and len(bare.split("'")[-1]) <= 3 and "'" in bare))
+
+
+def _stressed(text: str, opens: bool) -> bool:
+    """Un mot a mettre en valeur : un nombre, ou un nom propre (une capitale ailleurs qu'en tete de phrase)."""
+    bare = text.strip("«»\"“”'’(").split("'")[-1].split("’")[-1]
+    return bool(re.search(r"\d", text)) or (not opens and bare[:1].isupper() and len(bare) > 2 and not _leans(bare))
+
+
+def group_words(words: list[dict], emphasis: bool = False) -> list[dict]:
+    """words : [{text, start, end}] (texte brut whisper) -> groupes affiches ensemble. `emphasis` : les nombres
+    et les noms propres sont marques `key` (ils restent en couleur une fois dits)."""
+    groups, current, opens = [], [], True
+
+    def close(carry: bool) -> None:
+        nonlocal current
+        # un groupe ne finit pas sur un mot qui s'appuie sur le suivant : ces mots passent au groupe d'apres
+        tail = []
+        while carry and len(current) > 1 and _leans(current[-1]["text"]):
+            tail.insert(0, current.pop())
+        if current:
+            groups.append({"words": current, "emoji": ""})
+        current = tail
+
     for w in merge_elisions(words):
         text = w["text"].strip()
         if not text:
@@ -58,20 +94,21 @@ def group_words(words: list[dict]) -> list[dict]:
         if current:
             chars = sum(len(c["text"]) + 1 for c in current) + len(text)
             gap = w["start"] - current[-1]["end"]
-            if len(current) >= GROUP_WORDS or chars > GROUP_CHARS or gap > GROUP_GAP:
-                groups.append({"words": current, "emoji": ""})
-                current = []
-        current.append({"text": text, "start": round(w["start"], 3), "end": round(w["end"], 3), "key": False})
+            if gap > GROUP_GAP:
+                close(False)
+            elif len(current) >= GROUP_WORDS or chars > GROUP_CHARS:
+                close(True)
+        current.append({"text": text, "start": round(w["start"], 3), "end": round(w["end"], 3),
+                        "key": emphasis and _stressed(text, opens)})
+        opens = text.endswith((".", "?", "!", "…"))
         if text.endswith((".", "?", "!", "…", ",", ";", ":")):
-            groups.append({"words": current, "emoji": ""})
-            current = []
-    if current:
-        groups.append({"words": current, "emoji": ""})
+            close(False)
+    close(False)
     return groups
 
 
-def create(directory: Path, words: list[dict], style: str = "pop", position: str = "bas") -> None:
-    data = {"style": style, "position": position, "groups": group_words(words)}
+def create(directory: Path, words: list[dict], style: str = "pop", position: str = "bas", emphasis: bool = False) -> None:
+    data = {"style": style, "position": position, "groups": group_words(words, emphasis)}
     (directory / JSON_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
 

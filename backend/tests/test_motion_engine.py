@@ -1,0 +1,155 @@
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from studio.modules.animations import motion, motion_timing
+from studio.modules.animations import voiceover as render
+from studio.modules.projects import grounding, voiceover_editorial as editorial
+
+
+def config(page):
+    return json.loads(re.search(r'/\*motion-config\*/(\{.*\})\);', page, re.S).group(1))
+
+
+class MotionTimingTests(unittest.TestCase):
+    def test_failed_export_keeps_the_last_valid_video(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / 'short.mp4'
+            output.write_bytes(b'last valid video')
+            def fail(_folder, pending, *_args):
+                pending.write_bytes(b'incomplete video')
+                raise RuntimeError('broken composition')
+            with patch.object(render.montage, 'render', side_effect=fail):
+                with self.assertRaises(RuntimeError):
+                    render.render_atomic(root, output, lambda *_: None, lambda: None)
+            self.assertEqual(output.read_bytes(), b'last valid video')
+            self.assertFalse((root / 'short.pending.mp4').exists())
+
+    def test_successful_export_replaces_the_last_video(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / 'short.mp4'
+            output.write_bytes(b'old')
+            with patch.object(render.montage, 'render', side_effect=lambda _folder, pending, *_: pending.write_bytes(b'new')):
+                render.render_atomic(root, output, lambda *_: None, lambda: None)
+            self.assertEqual(output.read_bytes(), b'new')
+            self.assertFalse((root / 'short.pending.mp4').exists())
+
+    def test_spoken_labels_are_anchored_to_actual_word_times(self):
+        words = [{'text': t, 'start': at} for t, at in [('Le', 1), ('corps', 1.1), ('se', 1.3), ('refroidit', 1.4),
+                                                       ("L'air", 3), ('est', 3.2), ('très', 3.4), ('humide', 3.6)]]
+        cues = motion_timing.align_labels(['Le corps se refroidit', "L'air très humide", 'Introuvable'], words, 1, 7)
+        self.assertAlmostEqual(cues[0], .1)
+        self.assertAlmostEqual(cues[1], 2)
+        self.assertIsNone(cues[2])
+        self.assertEqual(motion_timing.schedule(6, 3, cues)['source'], 'mixed')
+
+    def test_voice_cues_take_precedence_over_equal_spacing(self):
+        timing = motion_timing.schedule(7, 3, [.8, 2.4, 4.6])
+        self.assertEqual(timing['starts'], [.8, 2.4, 4.6])
+        self.assertEqual(timing['source'], 'voice')
+
+    def test_distributed_timing_keeps_reading_time_for_last_item(self):
+        timing = motion_timing.schedule(6, 3)
+        self.assertLess(timing['starts'][-1], 4)
+        self.assertEqual(timing['source'], 'distributed')
+
+    def test_invalid_duration_and_parameters_have_bounded_fallbacks(self):
+        for value in [0, -10, 'bad', float('nan'), float('inf'), 999]:
+            self.assertEqual(motion_timing.duration(value), 5)
+        opts = motion_timing.options({'enter': 'javascript', 'ambient': 'yes'})
+        self.assertEqual(opts, motion_timing.DEFAULTS)
+
+    def test_preview_and_export_share_the_timing_configuration(self):
+        args = ('safe', 'Un sujet', ['Un lieu', 'Un effet'], 7, 'flow')
+        a = config(motion.render_html(*args, preview=False, cues=[1, 3]))
+        b = config(motion.render_html(*args, preview=True, cues=[1, 3]))
+        self.assertFalse(a.pop('preview'))
+        self.assertTrue(b.pop('preview'))
+        self.assertEqual(a, b)
+
+    def test_orbit_has_radial_geometry_and_svg_links(self):
+        page = motion.render_html('x', 'Facteurs', ['Air', 'Béton', 'Végétation'], 7, 'orbit')
+        self.assertIn('class="md-hub"', page)
+        self.assertIn('class="md-links"', page)
+        self.assertIn('top:650px', page)
+        self.assertNotIn('marker-end', page)
+
+    def test_metric_does_not_generate_intermediate_values(self):
+        page = motion.render_html('x', 'Exemple', [], 7, 'metric', data={
+            'metric': {'value': '1 200', 'label': 'participants', 'qualifier': 'environ'}})
+        self.assertIn('class="md-value">1 200', page)
+        self.assertNotIn('textContent =', page)
+        self.assertNotIn('innerHTML =', page)
+
+
+class MotionEvidenceTests(unittest.TestCase):
+    def validate(self, plan, narration, source, checks=None):
+        seq = {'id': 's', 'title': 'Sujet', 'text': narration}
+        support = {'s': {'quotes': [{'quote': source}], 'edited': False}}
+        with patch.object(grounding, 'support', return_value=support), \
+                patch.object(grounding, 'checks', return_value=checks or []):
+            return editorial._validated_special('p', plan, seq)
+
+    def test_spoken_sourced_metric_preserves_its_qualifier(self):
+        plan = {'template': 'metric', 'heading': 'Habitants', 'steps': [],
+                'metric': {'value': '18 100', 'label': 'habitants', 'qualifier': 'Environ'}}
+        result = self.validate(plan, 'Environ dix-huit mille cent habitants sont desservis.',
+                               'Ces sites desservent environ 18 100 habitants.')
+        self.assertEqual(result['template'], 'metric')
+        self.assertEqual(result['metric']['qualifier'], 'Environ')
+
+    def test_missing_qualifier_rejects_a_metric(self):
+        plan = {'template': 'metric', 'steps': [], 'metric': {'value': '18 100', 'label': 'habitants', 'qualifier': ''}}
+        result = self.validate(plan, 'Environ dix-huit mille cent habitants sont desservis.',
+                               'Ces sites desservent environ 18 100 habitants.')
+        self.assertEqual(result['template'], 'spotlight')
+
+    def test_a_pending_check_prevents_promotion_of_that_number(self):
+        plan = {'template': 'metric', 'steps': [], 'metric': {'value': '44 °C', 'label': 'degrés', 'qualifier': ''}}
+        result = self.validate(plan, 'Le corps ressent quarante-quatre degrés.', 'La valeur est de 44 °C.',
+                               [{'text': '44 °C à vérifier', 'done': False}])
+        self.assertEqual(result['template'], 'spotlight')
+
+    def test_wrong_temperature_unit_is_rejected(self):
+        plan = {'template': 'metric', 'steps': [], 'metric': {'value': '44 °F', 'label': 'degrés', 'qualifier': ''}}
+        result = self.validate(plan, 'Le corps ressent quarante-quatre degrés.', 'La valeur est de 44 °C.')
+        self.assertEqual(result['template'], 'spotlight')
+
+    def test_quote_must_be_verbatim_in_source_and_narration(self):
+        quote = 'Nous défendons les terres de notre peuple.'
+        plan = {'template': 'quote', 'steps': [], 'quote': {'text': quote, 'attribution': ''}}
+        self.assertEqual(self.validate(plan, 'Il déclare : ' + quote, quote)['template'], 'quote')
+        self.assertEqual(self.validate(plan, 'Il défend son peuple.', quote)['template'], 'spotlight')
+
+    def test_quote_cannot_invent_an_attribution(self):
+        quote = 'Nous défendons les terres de notre peuple.'
+        plan = {'template': 'quote', 'steps': [], 'quote': {'text': quote, 'attribution': 'Victor Hugo'}}
+        self.assertEqual(self.validate(plan, quote, quote)['template'], 'spotlight')
+
+    def test_options_can_be_overridden_and_returned_to_model_choice(self):
+        seq = {'id': 's', 'title': 'Sujet', 'text': "L'air est humide. La sueur s'évapore moins facilement."}
+        visual = {'heading': "L'air humide", 'steps': ['La sueur', "S'évapore moins facilement"],
+                  'template': 'flow', 'options': {'motion_style': 'calm'}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(editorial.service, 'project_dir', return_value=Path(tmp)):
+            editorial.save('p', [{'visual': visual}], [seq])
+            editorial.set_template('p', 's', 'auto', [seq], {'motion_style': 'snappy', 'enter': 'reveal'})
+            plan = editorial.effective_plans('p', [seq])['s']
+            self.assertEqual(plan['options']['motion_style'], 'snappy')
+            self.assertEqual(plan['options']['enter'], 'reveal')
+            editorial.set_template('p', 's', 'auto', [seq], {'motion_style': 'auto'})
+            self.assertEqual(editorial.effective_plans('p', [seq])['s']['options']['motion_style'], 'calm')
+
+    def test_invalid_options_do_not_mutate_choices(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(editorial.service, 'project_dir', return_value=Path(tmp)):
+            with self.assertRaises(ValueError):
+                editorial.set_template('p', 's', 'flow', [{'id': 's'}], {'enter': 'arbitrary-code'})
+            self.assertFalse((Path(tmp) / 'voiceover').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
