@@ -8,9 +8,9 @@ import json
 import re
 from pathlib import Path
 
-from . import motion_layouts, motion_theme, motion_timing
+from . import motion_layouts, motion_presets, motion_theme, motion_timing
 
-VERSION = 2
+VERSION = 3
 CATALOG = {
     'flow': ('Cause → effet', 'Cause → effect', 'Expliquer un mécanisme et ses conséquences.', 'Explain a mechanism and its consequences.', 3),
     'steps': ('Étapes', 'Steps', 'Décomposer une procédure dans son ordre réel.', 'Show a procedure in its actual order.', 3),
@@ -73,7 +73,7 @@ def suggest(text: str, count: int) -> str:
 
 
 def prepare(template: str, heading: str, steps: list[str], seconds: float, data: dict | None = None,
-            options: dict | None = None, cues: list[float | None] | None = None) -> dict:
+            options: dict | None = None, cues: list[float | None] | None = None, profile: str | None = None) -> dict:
     """Bounded layout payload. Source and narration validation happens in voiceover_editorial."""
     seconds = motion_timing.duration(seconds)
     template = template if template in CATALOG else 'flow'
@@ -97,18 +97,20 @@ def prepare(template: str, heading: str, steps: list[str], seconds: float, data:
     labels = [s for s in labels if len(s) <= (180 if template == 'quote' else 110 if template == 'metric' else 80)][:CATALOG[template][4]]
     if template in ('comparison', 'split') and len(labels) < 2:
         template, fallback = 'spotlight', 'Deux éléments sont nécessaires pour un contraste.'
-    opts = motion_timing.options(options)
-    timing = motion_timing.schedule(seconds, len(labels), cues, opts['motion_style'])
-    return {'template': template, 'heading': str(heading)[:48], 'labels': labels, 'data': data,
+    character = motion_presets.profile(profile)
+    opts = motion_presets.allow(motion_timing.options(options), character)
+    timing = motion_timing.schedule(seconds, len(labels), cues, opts['motion_style'], character['key'])
+    return {'profile': character, 'template': template, 'heading': str(heading)[:48], 'labels': labels, 'data': data,
             'options': opts, 'timing': timing, 'fallback_reason': fallback}
 
 
 def build(slide_id: str, heading: str, steps: list[str], seconds: float, template: str = 'flow',
           accent: str = '#9FDDE4', preview: bool = False, *, data: dict | None = None,
-          options: dict | None = None, cues: list[float | None] | None = None) -> tuple[str, dict]:
+          options: dict | None = None, cues: list[float | None] | None = None,
+          profile: str | None = None) -> tuple[str, dict]:
     from . import kit
 
-    content = prepare(template, heading, steps, seconds, data, options, cues)
+    content = prepare(template, heading, steps, seconds, data, options, cues, profile)
     slide_id = slide_id if re.fullmatch(r'[\w-]{1,64}', slide_id) else 'motion'
     template = content['template']
     seconds = content['timing']['seconds']
@@ -119,7 +121,7 @@ def build(slide_id: str, heading: str, steps: list[str], seconds: float, templat
         size = 68
     markup, layout_css = motion_layouts.layout(template, content['heading'], labels, content['data'])
     cfg = {'id': slide_id, 'template': template, 'timing': content['timing'], 'options': content['options'],
-           'accent': color, 'preview': bool(preview), 'fallback_reason': content['fallback_reason']}
+           'profile': content['profile'], 'accent': color, 'preview': bool(preview), 'fallback_reason': content['fallback_reason']}
     config = json.dumps(cfg, ensure_ascii=False, allow_nan=False).replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
     runtime = Path(__file__).with_name('motion_runtime.js').read_text(encoding='utf-8')
     # HyperFrames collects script bodies as JavaScript, including application/json blocks.

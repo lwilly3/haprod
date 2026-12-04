@@ -1789,8 +1789,8 @@ def put_voiceover_motion(pid: str, sid: str, req: MotionChoice):
 
 
 @router.get("/{pid}/voiceover/motion/preview/{template}")
-def preview_voiceover_motion(pid: str, template: str):
-    from ..animations import motion
+def preview_voiceover_motion(pid: str, template: str, profile: str | None = None):
+    from ..animations import motion, motion_presets
     from ..settings import service as settings
 
     _check(pid)
@@ -1800,7 +1800,8 @@ def preview_voiceover_motion(pid: str, template: str):
     state = voiceover._read(pid)
     category = (voiceover._shown_backdrop(state) or {}).get('category') or state['topic'] or backdrops.FALLBACK
     return Response(motion.render_html('preview', sample['heading'], sample['steps'], 7, template, backdrops.accent(category), True,
-                                       data=sample['data'], options=sample['options']),
+                                       data=sample['data'], options=sample['options'],
+                                       profile=profile if profile in motion_presets.PROFILES else voiceover._motion_profile(state)),
                     media_type='text/html')
 
 

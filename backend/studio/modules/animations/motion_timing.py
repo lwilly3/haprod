@@ -3,6 +3,8 @@ import math
 import re
 import unicodedata
 
+from . import motion_presets
+
 STYLES = ('calm', 'balanced', 'snappy')
 ENTERS = ('fade', 'slide', 'reveal', 'scale')
 EMPHASES = ('accent', 'pulse', 'underline')
@@ -27,11 +29,14 @@ def duration(value) -> float:
     return round(value, 3) if math.isfinite(value) and 1 <= value <= 60 else 5.0
 
 
-def schedule(seconds: float, count: int, cues: list[float | None] | None = None, style: str = 'balanced') -> dict:
+def schedule(seconds: float, count: int, cues: list[float | None] | None = None, style: str = 'balanced',
+             profile: str | None = None) -> dict:
+    """motion_style sets the rhythm; the profile scales it and owns the exit duration."""
+    character = motion_presets.profile(profile)
     seconds = duration(seconds)
     count = min(max(int(count), 0), 4)
-    enter = min({'calm': .5, 'balanced': .35, 'snappy': .22}.get(style, .35), seconds * .15)
-    leave = min(.28, seconds * .12)
+    enter = min({'calm': .5, 'balanced': .35, 'snappy': .22}.get(style, .35) * character['tempo'], seconds * .15)
+    leave = min(character['exit_s'], seconds * .12)
     first = enter + .05
     last = max(first, seconds - leave - .45)
     starts, matched = [], 0

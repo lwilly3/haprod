@@ -133,6 +133,8 @@ export default {
     compose: "Laisser l’assistant composer",
     composing: "L’assistant compose…",
     optionsTitle: "Rythme, entrée et accents",
+    profile: "Caractère du mouvement",
+    profileAuto: "Selon la rubrique du sujet",
     ambient: "Micro-mouvement discret",
     controls: { motion_style: "Rythme", enter: "Entrée", emphasis: "Emphase", surface: "Ambiance" },
     values: { calm: "Calme", balanced: "Équilibré", snappy: "Vif", fade: "Fondu", slide: "Glissement", reveal: "Dévoilement", scale: "Échelle douce",

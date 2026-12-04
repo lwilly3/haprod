@@ -133,6 +133,8 @@ export default {
     compose: "Let the assistant compose",
     composing: "The assistant is composing…",
     optionsTitle: "Rhythm, entry and accents",
+    profile: "Motion character",
+    profileAuto: "From the subject’s section",
     ambient: "Subtle ambient movement",
     controls: { motion_style: "Rhythm", enter: "Entry", emphasis: "Emphasis", surface: "Atmosphere" },
     values: { calm: "Calm", balanced: "Balanced", snappy: "Snappy", fade: "Fade", slide: "Slide", reveal: "Reveal", scale: "Gentle scale",

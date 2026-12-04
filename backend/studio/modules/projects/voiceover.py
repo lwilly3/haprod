@@ -35,7 +35,7 @@ from pathlib import Path
 from ...core import jobs
 from ...core.system import tool
 from ...core.tasks import TaskContext
-from ..animations import backdrops, motion
+from ..animations import backdrops, motion, motion_presets
 from ..animations import voiceover as short
 from ..settings import pronunciation, speech, voices
 from ..settings import service as settings
@@ -74,6 +74,8 @@ def _read(pid: str) -> dict:
             "backdrop": _backdrop(data.get("backdrop")),
             "art_direction": data.get("art_direction") if isinstance(data.get("art_direction"), dict) else {},
             "motion_on": bool(data.get("motion_on", True)),
+            # le caractère du mouvement, pour tout le short : « auto » suit la rubrique du sujet
+            "motion_profile": data.get("motion_profile") if data.get("motion_profile") in motion_presets.PROFILES else "auto",
             "topic": _topic(data),
             "backdrop_off": bool(data.get("backdrop_off")),
             "render": data.get("render"), "publish": data.get("publish") or {}}
@@ -100,6 +102,12 @@ def _backdrop(value) -> dict | None:
             "animated": bool(value.get("animated")),
             # Older projects keep their manually selected style and animation state.
             "direction": "auto" if value.get("direction") == "auto" else "manual"}
+
+
+def _motion_profile(data: dict) -> str:
+    """Le profil de mouvement que le short applique : celui de l'auteur, sinon celui de la rubrique."""
+    chosen = data["motion_profile"]
+    return chosen if chosen in motion_presets.PROFILES else motion_presets.recommend(data["topic"])
 
 
 def _shown_backdrop(data: dict) -> dict | None:
@@ -462,7 +470,7 @@ def _render_print(pid: str, data: dict, project: dict, items: list[dict], voice_
 
     stamp = lambda path: f"{path.name}:{path.stat().st_mtime_ns}" if path else ""  # noqa: E731
     parts = [short.RENDER_VERSION, f"motion:{motion.VERSION}", json.dumps(voiceover_editorial.effective_plans(pid, items), sort_keys=True),
-             str(data["motion_on"]),
+             str(data["motion_on"]), _motion_profile(data),
              *(_print(s["text"], voice_id, data["pace"]) for s in items), _title(data, project), _kicker(data, project),
              str(data["numbers"]), stamp(music(pid)) if data["music_on"] else "sans musique", _background_stamp(pid),
              *([shown] if (shown := visuals.stamp(pid)) else []),
@@ -504,7 +512,9 @@ def view(pid: str, project: dict) -> dict:
                      "music_lib": data["music_lib"] if _library_music(data["music_lib"]) else None,
                      "music_gain": data["music_gain"], "music_credit": (_music_credit(pid) or {}).get("line"),
                      "background": _background_view(pid), "backdrop": _shown_backdrop(data), "topic": data["topic"],
-                     "motion_on": data["motion_on"]},
+                     "motion_on": data["motion_on"], "motion_profile": data["motion_profile"],
+                     "motion_profile_shown": _motion_profile(data)},
+        "motion_profiles": motion_presets.catalog(),
         # les fonds du studio : les styles, et les rubriques avec leur teinte
         "backdrops": backdrops.catalog(),
         # le projet se fait sans tournage : l'interface n'en montre plus les étapes de tournage et de montage
@@ -536,6 +546,10 @@ def set_settings(pid: str, values: dict) -> None:
             data[key] = bool(values[key])
     if "motion_on" in values:
         data["motion_on"] = bool(values["motion_on"])
+    if "motion_profile" in values:
+        if values["motion_profile"] != "auto" and values["motion_profile"] not in motion_presets.PROFILES:
+            raise ValueError("profil de mouvement inconnu")
+        data["motion_profile"] = values["motion_profile"]
     if "pace" in values:
         if values["pace"] not in PACES:
             raise ValueError("rythme inconnu")
@@ -788,6 +802,7 @@ def run_render(ctx: TaskContext) -> None:
         music=music(pid) if data["music_on"] else False, music_gain=data["music_gain"], background=backdrop, language=settings.language(), numbers=data["numbers"], redo=redo,
         visuals=shown, cards=posed, explanations=explanations,
         motion_accent=backdrops.accent((_shown_backdrop(data) or {}).get("category") or data["topic"] or backdrops.FALLBACK),
+        motion_profile=_motion_profile(data),
         engine=transcript._pick_engine(), on_stage=on_stage, on_progress=on_progress, check_cancel=ctx.check_cancel)
     data = _read(pid)
     data["render"] = {"print": _render_print(pid, data, project, items, voice_id), "at": time.time(),

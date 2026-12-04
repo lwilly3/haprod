@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from studio.modules.animations import motion, motion_timing
+from studio.modules.animations import motion, motion_presets, motion_timing
 from studio.modules.animations import voiceover as render
 from studio.modules.projects import grounding, voiceover_editorial as editorial
 
@@ -85,6 +85,59 @@ class MotionTimingTests(unittest.TestCase):
         self.assertIn('class="md-value">1 200', page)
         self.assertNotIn('textContent =', page)
         self.assertNotIn('innerHTML =', page)
+
+
+class MotionProfileTests(unittest.TestCase):
+    def test_default_profile_keeps_the_historic_rhythm(self):
+        self.assertEqual(motion_timing.schedule(7, 3), motion_timing.schedule(7, 3, profile='editorial'))
+        self.assertEqual(motion_timing.schedule(7, 3)['enter'], .35)
+        self.assertEqual(motion_timing.schedule(7, 3)['exit'], .28)
+
+    def test_profiles_change_character_not_content(self):
+        pages = {key: motion.build('x', 'Sujet', ['Un lieu', 'Un effet'], 7, 'flow', profile=key) for key in motion_presets.PROFILES}
+        for key, (page, cfg) in pages.items():
+            with self.subTest(profile=key):
+                self.assertEqual(cfg['profile']['key'], key)
+                self.assertEqual(config(page)['profile'], cfg['profile'])
+                self.assertIn('Un lieu', page)
+                self.assertIn(cfg['profile']['exit'], motion_presets.EXITS)
+                self.assertGreater(cfg['timing']['starts'][0], cfg['timing']['enter'])
+        self.assertEqual(len({json.dumps(cfg['profile'], sort_keys=True) for _, cfg in pages.values()}), len(pages))
+        self.assertLess(pages['social'][1]['timing']['enter'], pages['corporate'][1]['timing']['enter'])
+
+    def test_unknown_profile_falls_back_and_cannot_inject_code(self):
+        page, cfg = motion.build('x', 'Sujet', ['Texte'], 6, 'flow', profile='</script><script>alert(1)')
+        self.assertEqual(cfg['profile']['key'], motion_presets.DEFAULT)
+        self.assertNotIn('alert(1)', page)
+
+    def test_runtime_has_no_hard_coded_curve(self):
+        runtime = (Path(motion.__file__).with_name('motion_runtime.js')).read_text(encoding='utf-8')
+        self.assertNotIn("ease: 'power", runtime)
+        for field in ('ease', 'soft', 'ease_out', 'distance', 'scale', 'stagger', 'exit', 'draw', 'settle', 'enters'):
+            self.assertIn(f'p.{field}', runtime)
+
+    def test_profile_bounds_the_movements_a_sequence_can_ask(self):
+        asked = {'enter': 'scale', 'emphasis': 'pulse', 'ambient': True}
+        got = {key: motion.build('x', 'Sujet', ['Un', 'Deux'], 7, 'split', options=asked, profile=key)[1] for key in motion_presets.PROFILES}
+        self.assertEqual(got['social']['options']['enter'], 'scale')
+        self.assertEqual(got['editorial']['options']['enter'], 'slide')
+        self.assertEqual(got['corporate']['options'] | {'surface': 0, 'motion_style': 0},
+                         {'enter': 'fade', 'emphasis': 'accent', 'ambient': False, 'surface': 0, 'motion_style': 0})
+        self.assertNotIn('reveal', got['corporate']['profile']['enters'])
+        kept = motion.build('x', 'Sujet', ['Un'], 7, 'flow', options={'enter': 'reveal'}, profile='social')[1]
+        self.assertEqual(kept['options']['enter'], 'reveal')
+        for value in motion_presets.PROFILES.values():
+            self.assertLessEqual(set(value['enters']), set(motion_timing.ENTERS))
+            self.assertLessEqual(set(value['emphases']), set(motion_timing.EMPHASES))
+
+    def test_section_recommends_a_profile_and_author_choice_wins(self):
+        from studio.modules.projects import voiceover
+        self.assertEqual(motion_presets.recommend('sport'), 'social')
+        self.assertEqual(motion_presets.recommend('sante'), 'pedagogy')
+        self.assertEqual(motion_presets.recommend('economie'), 'editorial')
+        self.assertEqual(motion_presets.recommend(None), 'editorial')
+        self.assertEqual(voiceover._motion_profile({'motion_profile': 'auto', 'topic': 'sport'}), 'social')
+        self.assertEqual(voiceover._motion_profile({'motion_profile': 'corporate', 'topic': 'sport'}), 'corporate')
 
 
 class MotionEvidenceTests(unittest.TestCase):

@@ -32,7 +32,10 @@ interface View {
   publish: Publish;
   settings: { voice: string | null; title: string; kicker: string; pace: "tight" | "normal" | "calm"; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null; backdrop: Backdrop | null; topic: string | null;
     /** annoncer à l'écran les images d'illustration */
-    mentions: boolean; motion_on: boolean };
+    mentions: boolean; motion_on: boolean; motion_profile: string; motion_profile_shown: string };
+  motion_profiles: { key: string; label: string; label_en: string; description: string; description_en: string;
+    /** les mouvements que le profil autorise : un choix de séquence hors de ces listes n'est pas appliqué */
+    enters: string[]; emphases: string[]; ambient: boolean }[];
   motion: { catalog: MotionTemplate[]; choices: Record<string, string>; job: { running: boolean; status: string; error: string | null } | null;
     options: Record<string, Record<string, string | boolean>>; controls: Record<string, string[]>;
     items: Record<string, { template: string; media: "image" | "motion" | "either"; reason: string; by: "author" | "assistant" | "fallback";
@@ -258,8 +261,13 @@ function setBackdropMode(mode: BackdropMode) {
 const askTopic = () => act(() => post<View>(`${base.value}/backdrop/topic`));
 const motionPreview = ref<HTMLDialogElement>();
 const previewTemplate = ref<string | null>(null);
-const motionName = (m: MotionTemplate) => locale.value.startsWith("fr") ? m.label : m.label_en;
-const motionDescription = (m: MotionTemplate) => locale.value.startsWith("fr") ? m.description : m.description_en;
+const motionName = (m: Pick<MotionTemplate, "label" | "label_en">) => locale.value.startsWith("fr") ? m.label : m.label_en;
+const motionDescription = (m: Pick<MotionTemplate, "description" | "description_en">) => locale.value.startsWith("fr") ? m.description : m.description_en;
+const shownProfile = computed(() => view.value?.motion_profiles.find((p) => p.key === view.value?.settings.motion_profile_shown));
+const motionAllowed = (key: string, value: string) => {
+  const p = shownProfile.value;
+  return !p || (key === "enter" ? p.enters.includes(value) : key === "emphasis" ? p.emphases.includes(value) : true);
+};
 const motionKeyName = (key: string) => {
   const found = view.value?.motion.catalog.find((m) => m.key === key);
   return found ? motionName(found) : key;
@@ -591,13 +599,24 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
             </label>
           </div>
           <p class="hint">{{ t("voiceover.motion.hint") }}</p>
+          <div class="motion-profile">
+            <label for="motion-profile">{{ t("voiceover.motion.profile") }}</label>
+            <select id="motion-profile" :value="view.settings.motion_profile" :disabled="busy"
+              @change="save({ motion_profile: ($event.target as HTMLSelectElement).value })">
+              <option value="auto">{{ t("voiceover.motion.profileAuto") }}</option>
+              <option v-for="p in view.motion_profiles" :key="p.key" :value="p.key">{{ motionName(p) }}</option>
+            </select>
+            <span v-if="shownProfile" class="hint">
+              <template v-if="view.settings.motion_profile === 'auto'">{{ motionName(shownProfile) }} · </template>{{ motionDescription(shownProfile) }}
+            </span>
+          </div>
           <p v-if="view.motion.job?.status === 'error'" class="warn">{{ view.motion.job.error }}</p>
           <details>
             <summary>{{ t("voiceover.motion.browse", { n: view.motion.catalog.length }) }}</summary>
             <div class="motion-grid">
               <article v-for="m in view.motion.catalog" :key="m.key" class="motion-tile">
                 <div class="motion-thumb">
-                  <iframe :src="`${base}/motion/preview/${m.key}`" :title="motionName(m)" loading="lazy" sandbox="allow-scripts" tabindex="-1" />
+                  <iframe :src="`${base}/motion/preview/${m.key}?profile=${view.settings.motion_profile_shown}`" :title="motionName(m)" loading="lazy" sandbox="allow-scripts" tabindex="-1" />
                 </div>
                 <strong>{{ motionName(m) }}</strong>
                 <p class="hint">{{ motionDescription(m) }}</p>
@@ -625,11 +644,11 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
                       <select :value="view.motion.options[s.id]?.[key] ?? 'auto'" :disabled="busy"
                         @change="setMotionOption(s.id, key, ($event.target as HTMLSelectElement).value)">
                         <option value="auto">{{ t("voiceover.motion.auto") }}</option>
-                        <option v-for="value in view.motion.controls[key]" :key="value" :value="value">{{ t(`voiceover.motion.values.${value}`) }}</option>
+                        <option v-for="value in view.motion.controls[key]" :key="value" :value="value" :disabled="!motionAllowed(key, value)">{{ t(`voiceover.motion.values.${value}`) }}</option>
                       </select>
                     </label>
                     <label class="check">
-                      <input type="checkbox" :checked="!!view.motion.items[s.id]?.options?.ambient" :disabled="busy"
+                      <input type="checkbox" :checked="!!view.motion.items[s.id]?.options?.ambient && shownProfile?.ambient !== false" :disabled="busy || shownProfile?.ambient === false"
                         @change="setMotionOption(s.id, 'ambient', ($event.target as HTMLInputElement).checked)">
                       <span>{{ t("voiceover.motion.ambient") }}</span>
                     </label>
@@ -641,7 +660,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
         </div>
         <dialog ref="motionPreview" class="motion-dialog" @close="previewTemplate = null">
           <div class="bar"><strong>{{ t("voiceover.motion.title") }}</strong><button class="btn sm" @click="motionPreview?.close()">{{ t("voiceover.motion.close") }}</button></div>
-          <div class="motion-large"><iframe v-if="previewTemplate" :key="previewTemplate" :src="`${base}/motion/preview/${previewTemplate}`" :title="t('voiceover.motion.title')" sandbox="allow-scripts" /></div>
+          <div class="motion-large"><iframe v-if="previewTemplate" :key="previewTemplate" :src="`${base}/motion/preview/${previewTemplate}?profile=${view.settings.motion_profile_shown}`" :title="t('voiceover.motion.title')" sandbox="allow-scripts" /></div>
         </dialog>
         <div class="visuals">
           <div class="bar">
@@ -1043,6 +1062,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .motion-sequences { display: flex; flex-direction: column; gap: 10px; }
 .motion-sequence { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(160px, 1fr); gap: 6px 12px; align-items: center; }
 .motion-sequence > .hint { grid-column: 1 / -1; }
+.motion-profile { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .motion-controls { grid-column: 1 / -1; }
 .motion-controls-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;padding:10px 0; }
 .motion-controls-grid > label { display:flex;flex-direction:column;gap:5px; }

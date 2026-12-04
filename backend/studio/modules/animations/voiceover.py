@@ -488,7 +488,7 @@ def explanation_slide(slide_id: str, heading: str, steps: list[str], seconds: fl
 
 def explanation_slides(directory: Path, plans: list[dict], after: float, duration: float,
                        accent: str = "#9FDDE4", words: list[dict] | None = None,
-                       report: list[dict] | None = None) -> list[dict]:
+                       report: list[dict] | None = None, profile: str | None = None) -> list[dict]:
     from . import motion, motion_timing
 
     for old in (directory / "slides").glob("e*.html"):
@@ -508,11 +508,11 @@ def explanation_slides(directory: Path, plans: list[dict], after: float, duratio
             anchors = [metric.get('qualifier') or metric.get('label') or '']
         cues = motion_timing.align_labels(anchors, words or [], start, end)
         page, config = motion.build(sid, plan.get('heading', ''), steps, end - start, prepared['template'], accent,
-                                    data=plan, options=plan.get('options'), cues=cues)
+                                    data=plan, options=plan.get('options'), cues=cues, profile=profile)
         (directory / "slides" / f"{sid}.html").write_text(page, encoding="utf-8")
         slots.append({"id": sid, "start": round(start, 3), "end": round(end, 3)})
         if report is not None:
-            report.append({'id': sid, 'template': config['template'], 'timing': config['timing'],
+            report.append({'id': sid, 'template': config['template'], 'profile': config['profile']['key'], 'timing': config['timing'],
                            'options': config['options'], 'fallback_reason': config['fallback_reason']})
     return slots
 
@@ -582,7 +582,7 @@ def render_atomic(directory: Path, output: Path, on_progress, check_cancel) -> N
 
 def produce(directory: Path, voice: Path, script: str | None = None, *, title: str = "", kicker: str = "",
             music: Path | None | bool = None, music_gain: float = 0.0, background: Path | None = None, language: str = "fr",
-            numbers: bool = False, shown: str | None = None, redo=None, engine=None, visuals=None, cards=None, explanations=None, motion_accent: str = "#9FDDE4",
+            numbers: bool = False, shown: str | None = None, redo=None, engine=None, visuals=None, cards=None, explanations=None, motion_accent: str = "#9FDDE4", motion_profile: str | None = None,
             log=lambda message: None, on_stage=lambda stage: None, on_progress=None,
             check_cancel=lambda: None) -> dict:
     # `visuals()` : les repères des plans (split), dont ceux qui portent la mention « image d'illustration »
@@ -673,7 +673,7 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
     after = slides[-1]["end"] if slides else 0.0
     motion_report = []
     diagrams = explanation_slides(directory, explanations() if explanations else [], after, duration, motion_accent,
-                                  spoken_words, motion_report)
+                                  spoken_words, motion_report, motion_profile)
     occupied = [(p["start"], p["start"] + p["seconds"]) for p in parts
                 if p["source"] and framed(p["source"], p["frame"])]
     occupied += [(s["start"], s["end"]) for s in diagrams]
