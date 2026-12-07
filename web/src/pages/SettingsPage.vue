@@ -15,6 +15,7 @@ import { languageName } from "../lib/format";
 import { toast } from "../lib/toast";
 import { upload } from "../lib/upload";
 import MotionProfiles from "./settings/MotionProfiles.vue";
+import StudioStorage from "./settings/StudioStorage.vue";
 import Pronunciations from "./settings/Pronunciations.vue";
 import StudioServer from "./settings/StudioServer.vue";
 import Voices from "./settings/Voices.vue";
@@ -35,7 +36,7 @@ const FIELDS: { key: Exclude<Key, "name">; rows?: number }[] = [
 const { t, locale } = useI18n();
 
 /** L'onglet est dans l'URL (/settings/services…) : on peut y renvoyer depuis une autre page. */
-const TABS = ["channel", "publish", "voices", "pronunciation", "motion", "services", "interface"] as const;
+const TABS = ["channel", "publish", "voices", "pronunciation", "motion", "services", "storage", "interface"] as const;
 type Tab = (typeof TABS)[number];
 const route = useRoute();
 const router = useRouter();
@@ -598,6 +599,8 @@ function followers(n: number | null): string {
       <Pronunciations v-else-if="tab === 'pronunciation'" />
 
       <MotionProfiles v-else-if="tab === 'motion'" />
+
+      <StudioStorage v-else-if="tab === 'storage'" />
 
       <template v-else-if="tab === 'services'">
         <div class="field">

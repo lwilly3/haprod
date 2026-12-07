@@ -1,5 +1,13 @@
 export default {
-  tabs: { channel: "Channel", publish: "Publishing", voices: "Voices", pronunciation: "Pronunciation", motion: "Motion", services: "Services", interface: "Interface" },
+  tabs: { channel: "Channel", publish: "Publishing", voices: "Voices", pronunciation: "Pronunciation", motion: "Motion", services: "Services", storage: "Storage", interface: "Interface" },
+  storage: {
+    intro: "The space projects take on this disk, and the editing files no longer needed there. Nothing is deleted without the button; scripts, voices, images and finished shorts are never touched.",
+    projects: "no project | one project | {n} projects",
+    byProject: "By project",
+    columns: "size · unused",
+    purgeAll: "Purge all projects ({size})",
+    confirm: "Permanently delete these files in all projects ({size})?",
+  },
   motion: {
     intro: "Every short follows a motion profile, chosen on its page. A profile sets the rhythm of the animations, the camera moves on pictures and the way one shot gives way to the next. Tune its values here; the factory ones stay at hand.",
     profile: "Profile to tune",

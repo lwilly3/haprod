@@ -74,10 +74,11 @@ def view(pid: str) -> dict:
         done = None
     if done:
         short = _short(pid)
-        # `stale` : le short a été refait depuis, le dossier montre l'ancien
-        done = {"at": done["at"], "texts": done["texts"], "folder": str(_dir(pid)),
-                "files": [f for f in done["files"] if (_dir(pid) / f).is_file()],
-                "stale": not short.is_file() or short.stat().st_mtime_ns != done["short"]}
+        files = [f for f in done["files"] if (_dir(pid) / f).is_file()]
+        # `stale` : le short a été refait depuis, le dossier montre l'ancien ; ou ses vidéos ont été purgées
+        done = {"at": done["at"], "texts": done["texts"], "folder": str(_dir(pid)), "files": files,
+                "stale": not short.is_file() or short.stat().st_mtime_ns != done["short"]
+                         or "short-9x16.mp4" not in files}
     return {"job": {"status": job.status, "running": not job.finished, "error": job.error, "progress": job.progress,
                     "activity": job.state.get("activity")} if job else None, "done": done}
 

@@ -12,7 +12,7 @@ export const router = createRouter({
     { path: "/production", name: "production", component: () => import("./pages/ProductionPage.vue"), meta: { title: "nav.production" } },
     { path: "/series", name: "series", component: () => import("./pages/SeriesPage.vue"), meta: { title: "nav.series" } },
     { path: "/bibliotheque", name: "library", component: () => import("./pages/LibraryPage.vue"), meta: { title: "nav.library" } },
-    { path: "/settings/:tab(channel|publish|voices|pronunciation|motion|services|interface)?", name: "settings", component: () => import("./pages/SettingsPage.vue"), meta: { title: "nav.settings" } },
+    { path: "/settings/:tab(channel|publish|voices|pronunciation|motion|services|storage|interface)?", name: "settings", component: () => import("./pages/SettingsPage.vue"), meta: { title: "nav.settings" } },
     { path: "/reglages", redirect: "/settings" },
     { path: "/p/:pid", name: "project", component: () => import("./project/OverviewPage.vue") },
     { path: "/p/:pid/brief", name: "brief", component: () => import("./pages/NewProjectPage.vue"), meta: { title: "nav.brief" } },

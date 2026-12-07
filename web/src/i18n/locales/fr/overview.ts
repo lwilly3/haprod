@@ -22,6 +22,8 @@ export default {
     motion_media: "Médias que plus aucun motion ne pose",
     derush: "Exports et caches du dérush orphelins",
     videos: "Rushes et sources retirés",
+    short_video: "Vidéo du short avant habillage (refaite au prochain rendu)",
+    short_export: "Sortie d’un short déjà déposé (à refaire depuis le short)",
   },
   purgeBtn: "Purger {size}",
   purgeConfirm: "Supprimer définitivement ces fichiers ({size}) ?",

@@ -22,6 +22,8 @@ export default {
     motion_media: "Media no motion uses anymore",
     derush: "Orphaned rough-cut exports & caches",
     videos: "Removed footage & sources",
+    short_video: "Short video before its dressing (rebuilt at the next render)",
+    short_export: "Output of a short already deposited (rebuilt from the short)",
   },
   purgeBtn: "Purge {size}",
   purgeConfirm: "Permanently delete these files ({size})?",

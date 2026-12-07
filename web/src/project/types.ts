@@ -197,7 +197,7 @@ export interface ProjectStorage {
 /** Ce qui ne sert plus dans le dossier du projet, que la purge supprime (GET /storage/unused). */
 export interface UnusedStorage {
   total: number;
-  categories: { key: "assets" | "motion_renders" | "motion_media" | "retime" | "derush" | "videos"; count: number; bytes: number }[];
+  categories: { key: "assets" | "motion_renders" | "motion_media" | "retime" | "derush" | "videos" | "short_video" | "short_export"; count: number; bytes: number }[];
 }
 
 /** Ce qui se modifie directement (PATCH). */

@@ -1,5 +1,13 @@
 export default {
-  tabs: { channel: "Chaîne", publish: "Publication", voices: "Voix", pronunciation: "Prononciation", motion: "Mouvement", services: "Services", interface: "Interface" },
+  tabs: { channel: "Chaîne", publish: "Publication", voices: "Voix", pronunciation: "Prononciation", motion: "Mouvement", services: "Services", storage: "Stockage", interface: "Interface" },
+  storage: {
+    intro: "La place que prennent les projets sur ce disque, et les fichiers de montage qui n’y servent plus. Rien n’est supprimé sans le bouton ; les scripts, les voix, les images et les shorts finis ne sont jamais touchés.",
+    projects: "aucun projet | un projet | {n} projets",
+    byProject: "Par projet",
+    columns: "taille · inutilisé",
+    purgeAll: "Purger tous les projets ({size})",
+    confirm: "Supprimer définitivement ces fichiers dans tous les projets ({size}) ?",
+  },
   motion: {
     intro: "Chaque short suit un profil de mouvement, choisi sur sa page. Un profil donne le rythme des animations, les mouvements de caméra sur les images et le passage d’un plan au suivant. Règle ici ses valeurs ; celles d’usine restent à portée.",
     profile: "Profil à régler",

@@ -11,6 +11,10 @@ Ce qui ne sert plus dans le dossier d'un projet, et sa purge :
                            ni dans la timeline ni dans son historique
   derush/                  l'export d'une timeline supprimée, les niveaux et la vignette d'un rush retiré
   rushes/, source/         une vidéo que le projet n'utilise plus (rush retiré, source remplacée)
+  voiceover/short/         video.mp4, le short avant son habillage, une fois le short rendu : le prochain rendu la
+                           refait
+  voiceover/export/        les vidéos de la sortie pour les plateformes, une fois le short déposé sur le serveur
+                           RadioManager : la sortie se refait depuis le short ; ses textes restent
 
 Par prudence, hors assets/, rien de ce que nomment project.json, la timeline, le storyboard, l'historique ou les copies
 de travail de Daryl n'est compté, ni un fichier qu'une copie en cours remplit.
@@ -18,13 +22,14 @@ de travail de Daryl n'est compté, ni un fichier qu'une copie en cours remplit.
 import html
 import json
 import re
+import shutil
 from pathlib import Path
 from urllib.parse import unquote
 
 from ...core import jobs
-from . import assets, montage, retime, service
+from . import assets, montage, retime, service, voiceover, voiceover_deposit, voiceover_export
 
-ORDER = ("assets", "motion_renders", "motion_media", "retime", "derush", "videos")
+ORDER = ("assets", "motion_renders", "motion_media", "retime", "derush", "videos", "short_video", "short_export")
 # les caches du dérush d'un rush : levels-<rush>-<clé>.json, peaks-…, thumb-<rush>-<clé>.jpg
 _RUSH_CACHE = re.compile(r"(?:levels|peaks|thumb)-([^-]+)-.+")
 _TIMELINE_EXPORT = re.compile(r"derush-(.+)\.mp4")
@@ -148,7 +153,21 @@ def unused(pid: str) -> dict[str, list[Path]]:
         for path in _files(directory / folder):
             if not named(path):
                 out["videos"].append(path)
+
+    short = voiceover._dir(pid) / "short"
+    if (short / "video.mp4").is_file() and (short / "renders" / "short.mp4").is_file() and not voiceover._busy(pid):
+        out["short_video"].append(short / "video.mp4")
+    if _deposited(pid):
+        out["short_export"] += [p for p in _files(voiceover_export._dir(pid)) if p.suffix == ".mp4"]
     return out
+
+
+def _deposited(pid: str) -> bool:
+    """Le serveur a reçu ce que la sortie contient, et ni la sortie ni un dépôt ne sont en cours."""
+    deposit, export = voiceover_deposit.view(pid), voiceover_export.view(pid)
+    if any(v["job"] and v["job"]["running"] for v in (deposit, export)):
+        return False
+    return bool(deposit["done"]) and not deposit["done"]["stale"]
 
 
 def _size(path: Path) -> int:
@@ -176,4 +195,32 @@ def purge(pid: str) -> int:
                 continue
             freed += size
     service.forget_storage(pid)
+    return freed
+
+
+def overview() -> dict:
+    """Tous les projets, du plus lourd au plus léger : la place de chacun et ce qui n'y sert plus."""
+    rows = []
+    for project in service.list_projects():
+        pid = project["id"]
+        try:
+            found = summary(pid)
+        except (OSError, ValueError, KeyError):
+            # un projet qu'on ne sait pas lire n'est pas purgé
+            found = {"total": 0, "categories": []}
+        rows.append({"id": pid, "title": project.get("title") or "", "no_shoot": bool(project.get("no_shoot")),
+                     "size": sum(service.storage(pid).values()), "unused": found["total"],
+                     "categories": [c for c in found["categories"] if c["bytes"]]})
+    rows.sort(key=lambda r: r["size"], reverse=True)
+    return {"total": sum(r["size"] for r in rows), "unused": sum(r["unused"] for r in rows),
+            "free": shutil.disk_usage(service.PROJECTS_DIR).free, "projects": rows}
+
+
+def purge_all() -> int:
+    freed = 0
+    for project in service.list_projects():
+        try:
+            freed += purge(project["id"])
+        except (OSError, ValueError, KeyError):
+            continue
     return freed

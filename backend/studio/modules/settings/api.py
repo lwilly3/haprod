@@ -239,6 +239,22 @@ def delete_ytwatch():
     return service.remove_ytwatch()
 
 
+@router.get("/storage")
+def get_storage():
+    """La place de chaque projet et ce qui n'y sert plus (projects/cleanup.py)."""
+    from ..projects import cleanup
+
+    return cleanup.overview()
+
+
+@router.post("/storage/purge")
+def purge_storage():
+    from ..projects import cleanup
+
+    freed = cleanup.purge_all()
+    return {"freed": freed, **cleanup.overview()}
+
+
 class Radiomanager(BaseModel):
     url: str = ""
     token: str = ""
