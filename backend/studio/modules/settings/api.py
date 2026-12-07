@@ -271,6 +271,41 @@ def get_radiomanager_me():
         raise HTTPException(502, str(e)) from e
 
 
+class Orders(BaseModel):
+    enabled: bool = False
+    series: str | None = None
+
+
+@router.get("/radiomanager/orders")
+def get_radiomanager_orders():
+    """Les commandes de shorts du serveur : la réception, la série qui les fabrique, les dernières traitées."""
+    from ..series import orders
+
+    return orders.view()
+
+
+@router.put("/radiomanager/orders")
+def put_radiomanager_orders(body: Orders):
+    from ..series import orders
+
+    try:
+        return orders.save(body.enabled, body.series)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/radiomanager/orders/check")
+def check_radiomanager_orders():
+    """Relit la file tout de suite, sans attendre le prochain tour."""
+    from ..series import orders
+
+    try:
+        orders.check()
+    except ValueError as e:
+        raise HTTPException(502, str(e)) from e
+    return orders.view()
+
+
 @router.get("/claude")
 def get_claude():
     return service.claude_models()

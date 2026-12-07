@@ -36,6 +36,8 @@ YOUTUBE_TITLE, YOUTUBE_TEXT, YOUTUBE_TAGS = 100, 5000, 500
 DECLARE_ATTEMPTS = 3
 # ce que le serveur accepte pour le texte dit et le sujet (contrat, § 6) ; au-delà, le champ n'est pas envoyé
 SCRIPT_CHARS, SEGMENTS, SUMMARY_CHARS = 20000, 500, 600
+# les points du script restés à vérifier, joints au dépôt pour la personne qui valide
+CHECKS, CHECK_CHARS = 60, 500
 # les rubriques du studio sont celles des cartes info du serveur : il reçoit leur nom
 CATEGORIES = {"infos": "Infos", "cameroun": "Cameroun", "afrique": "Afrique", "international": "International",
               "politique": "Politique", "economie": "Économie", "societe": "Société", "sport": "Sport",
@@ -195,7 +197,9 @@ def declaration(pid: str, project: dict, texts: dict, platforms: list[str], uplo
             for name in platforms if name in texts and (texts[name].get("text") or "").strip()}
     if not kept:
         raise ValueError("la sortie n'a de texte pour aucune des plateformes du serveur : refais-la")
-    extras = {name: value for name, value in (("script", spoken(pid, project)), ("topic", subject(pid, project))) if value}
+    open_checks = [" ".join(str(c.get("text") or "").split())[:CHECK_CHARS] for c in grounding.checks(pid) if not c.get("done")]
+    extras = {name: value for name, value in (("script", spoken(pid, project)), ("topic", subject(pid, project)),
+                                              ("open_checks", [c for c in open_checks if c][:CHECKS])) if value}
     return {
         **extras,
         "upload_ids": upload_ids,
@@ -207,7 +211,8 @@ def declaration(pid: str, project: dict, texts: dict, platforms: list[str], uplo
         "sources": [{"label": s["title"] or s["url"], "url": s["url"]} for s in grounding.links(pid)],
         "credits": [{"label": credit} for credit in credits],
         "images_reviewed": not visuals.view(pid)["to_review"],
-        "order_id": None,
+        # la commande du serveur dont ce short vient (series/orders.py) : le dépôt la clôt
+        "order_id": (project.get("order") or {}).get("id") if isinstance(project.get("order"), dict) else None,
     }
 
 

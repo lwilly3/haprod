@@ -7,6 +7,7 @@ import { onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, del, putJson } from "../../lib/api";
 import { toast } from "../../lib/toast";
+import StudioOrders from "./StudioOrders.vue";
 
 type Server = { connected: boolean; url: string; token_hint: string };
 type Me = { name: string; scopes: string[]; storage_ready: boolean; limits: Record<string, unknown> };
@@ -92,6 +93,7 @@ async function disconnect() {
           <template v-else>{{ t("settings.server.noRights") }}</template>
         </div>
         <div v-if="!me.storage_ready" class="state err">{{ t("settings.server.storageMissing") }}</div>
+        <StudioOrders v-if="me.scopes.includes('studio.orders')" />
       </template>
     </template>
   </div>

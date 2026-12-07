@@ -145,6 +145,7 @@ class ShortDepositTests(unittest.TestCase):
                 (voiceover_export, "_dir", lambda pid: self.folder),
                 (service, "load", lambda pid: {"title": " Le cacao "}),
                 (voiceover, "_read", lambda pid: {"render": {"seconds": 47.23}}),
+                (grounding, "checks", lambda pid: [{"text": " Chiffre  à vérifier ", "done": False}, {"text": "Vu", "done": True}]),
                 (grounding, "links", lambda pid: [{"title": "Reuters", "url": "https://r/1"}, {"title": "", "url": "https://r/2"}]),
                 (visuals, "credits", lambda pid: ["Photo : Jane Doe, CC BY-SA 4.0"]),
                 (visuals, "view", lambda pid: {"to_review": 2})]:
@@ -170,6 +171,10 @@ class ShortDepositTests(unittest.TestCase):
         self.assertEqual(short["sources"], [{"label": "Reuters", "url": "https://r/1"}, {"label": "https://r/2", "url": "https://r/2"}])
         self.assertEqual(short["credits"], [{"label": "Photo : Jane Doe, CC BY-SA 4.0"}])
         self.assertFalse(short["images_reviewed"])
+        # les points du script restés ouverts partent ; un short fait sans commande n'en porte pas
+        self.assertEqual(short["open_checks"], ["Chiffre à vérifier"])
+        self.assertIsNone(short["order_id"])
+        self.assertEqual(deposit.declaration("p", {"order": {"id": 12}}, TEXTS, ["facebook"], [1])["order_id"], 12)
         # sans texte dit ni sujet connus, ces champs facultatifs ne partent pas
         self.assertNotIn("script", short)
         self.assertNotIn("topic", short)
