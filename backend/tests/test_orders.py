@@ -43,6 +43,7 @@ class OrderTests(unittest.TestCase):
                 (orders.jobs, "create", lambda *args: self.created.append(args)),
                 (orders.settings, "language", lambda: "fr"), (orders.projects, "exists", lambda pid: True),
                 (orders, "_chain", lambda ctx, oid, pid: self.calls.append(("chain", pid, None))),
+                (orders, "_repair", lambda ctx, oid, pid, instruction="": self.calls.append(("repair", pid, instruction)) or False),
                 (orders, "_deliver", lambda ctx, oid, pid: 31)]:
             patcher = patch.object(target, name, value)
             patcher.start()
@@ -76,8 +77,9 @@ class OrderTests(unittest.TestCase):
         orders._slot(7, project="projet")
         ctx = Context(ORDER)
         orders.run(ctx)
-        self.assertEqual(self.posts(), [("/studio/orders/7/claim", None)])
-        self.assertIn(("chain", "projet", None), self.calls)
+        self.assertEqual(self.posts(), [("/studio/orders/7/claim", None), ("/studio/orders/7/progress", {"step": "rendered"})])
+        # le short fait, un passage non dit est corrigé une fois avant le dépôt
+        self.assertEqual([c[0] for c in self.calls if c[0] in ("chain", "repair")], ["chain", "repair"])
         entry = orders.view()["log"][0]
         self.assertEqual((entry["status"], entry["short_id"], entry["project"], entry["requested_by"]), ("delivered", 31, "projet", "agent"))
         self.assertEqual(orders._read()["open"], {})
@@ -108,6 +110,35 @@ class OrderTests(unittest.TestCase):
         path, body = self.posts()[-1]
         self.assertEqual((path, body["reason"]), ("/studio/orders/7/refuse", "other"))
         self.assertIn("injoignable", body["detail"])
+
+    def test_a_rework_order_reopens_the_refused_short_instead_of_making_a_new_one(self):
+        orders.save(True, "serie")
+        stored = {}
+
+        class Editing:
+            def __enter__(self): return stored
+            def __exit__(self, *args): return False
+
+        rework = {**ORDER, "order_id": 9, "instructions": "Reformule la question finale",
+                  "rework": {"short_id": 4, "client_ref": "projet", "alerts": [{"code": "voice_missing_words", "message": "…"}]}}
+        remade = []
+        with patch.object(orders.projects, "editing", lambda pid: Editing()), \
+                patch.object(orders, "_propose", side_effect=AssertionError("une reprise ne crée pas de projet")), \
+                patch.object(orders, "_remake", lambda ctx, oid, pid, **options: remade.append(options)):
+            # un passage non dit : la consigne de la personne corrige sa séquence, le script n'est pas réécrit
+            with patch.object(orders, "_repair", lambda ctx, oid, pid, instruction="": True):
+                orders.run(Context(rework))
+            self.assertEqual((stored["order"]["id"], remade), (9, []))
+            self.assertEqual(orders.view()["log"][0]["project"], "projet")
+            # aucun passage en cause : les consignes servent à réécrire le script
+            orders.run(Context({**rework, "order_id": 10}))
+            self.assertEqual(remade, [{"rewrite": True, "full": True, "montage": "Reformule la question finale"}])
+            # ni défaut ni consigne : rien à corriger
+            orders.run(Context({**rework, "order_id": 11, "instructions": ""}))
+            self.assertEqual(self.posts()[-1][1]["reason"], "other")
+        with patch.object(orders.projects, "exists", lambda pid: False):
+            orders.run(Context({**rework, "order_id": 12}))
+        self.assertIn("n'existe pas", self.posts()[-1][1]["detail"])
 
     def test_an_order_taken_elsewhere_is_left_alone(self):
         orders.save(True, "serie")

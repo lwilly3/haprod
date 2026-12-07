@@ -145,7 +145,8 @@ class ShortDepositTests(unittest.TestCase):
                 (voiceover_export, "_dir", lambda pid: self.folder),
                 (service, "load", lambda pid: {"title": " Le cacao "}),
                 (voiceover, "_read", lambda pid: {"render": {"seconds": 47.23}}),
-                (grounding, "checks", lambda pid: [{"text": " Chiffre  à vérifier ", "done": False}, {"text": "Vu", "done": True}]),
+                (grounding, "checks", lambda pid: [{"text": " Chiffre  à vérifier ", "done": False}, {"text": "Vu", "done": True},
+                                                   {"text": "1) Doublon possible. 2) Sujet sensible : " + "long " * 150, "done": False}]),
                 (grounding, "links", lambda pid: [{"title": "Reuters", "url": "https://r/1"}, {"title": "", "url": "https://r/2"}]),
                 (visuals, "credits", lambda pid: ["Photo : Jane Doe, CC BY-SA 4.0"]),
                 (visuals, "view", lambda pid: {"to_review": 2})]:
@@ -172,7 +173,15 @@ class ShortDepositTests(unittest.TestCase):
         self.assertEqual(short["credits"], [{"label": "Photo : Jane Doe, CC BY-SA 4.0"}])
         self.assertFalse(short["images_reviewed"])
         # les points du script restés ouverts partent ; un short fait sans commande n'en porte pas
-        self.assertEqual(short["open_checks"], ["Chiffre à vérifier"])
+        # un point qui en numérote deux part en deux entrées, coupées à un mot entier
+        self.assertEqual(short["open_checks"][:2], ["Chiffre à vérifier", "Doublon possible."])
+        self.assertTrue(short["open_checks"][2].startswith("Sujet sensible : long") and short["open_checks"][2].endswith("long"))
+        self.assertLessEqual(len(short["open_checks"][2]), 500)
+        # sans passage non dit, aucun défaut n'est signalé
+        self.assertNotIn("alerts", short)
+        with patch.object(deposit.voiceover, "_read", lambda pid: {"render": {"missing": ["réforme ou (vers 44.4 s)"]}}):
+            self.assertEqual(deposit.alerts("p"), [{"code": "voice_missing_words",
+                             "message": "La voix ne dit pas « réforme ou », vers 44,4 s du short : à écouter avant toute décision."}])
         self.assertIsNone(short["order_id"])
         self.assertEqual(deposit.declaration("p", {"order": {"id": 12}}, TEXTS, ["facebook"], [1])["order_id"], 12)
         # sans texte dit ni sujet connus, ces champs facultatifs ne partent pas

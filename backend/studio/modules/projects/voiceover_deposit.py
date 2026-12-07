@@ -38,6 +38,8 @@ DECLARE_ATTEMPTS = 3
 SCRIPT_CHARS, SEGMENTS, SUMMARY_CHARS = 20000, 500, 600
 # les points du script restés à vérifier, joints au dépôt pour la personne qui valide
 CHECKS, CHECK_CHARS = 60, 500
+# les défauts que le studio détecte lui-même sur la vidéo rendue : le serveur exige alors une validation humaine
+ALERTS, ALERT_CHARS = 20, 500
 # les rubriques du studio sont celles des cartes info du serveur : il reçoit leur nom
 CATEGORIES = {"infos": "Infos", "cameroun": "Cameroun", "afrique": "Afrique", "international": "International",
               "politique": "Politique", "economie": "Économie", "societe": "Société", "sport": "Sport",
@@ -187,6 +189,32 @@ def subject(pid: str, project: dict) -> dict:
     return topic
 
 
+def open_checks(pid: str) -> list[str]:
+    """Les points du script restés à vérifier, un par entrée : un point qui en numérote plusieurs
+    (« 1) … 2) … ») est séparé, et un point trop long est coupé à un mot entier."""
+    out = []
+    for check in grounding.checks(pid):
+        if check.get("done"):
+            continue
+        text = " ".join(str(check.get("text") or "").split())
+        parts = re.split(r"(?:^|\s)\d{1,2}\)\s+", text) if re.match(r"\d{1,2}\)\s", text) else [text]
+        out += [_cut(part.strip(), CHECK_CHARS) for part in parts if part.strip()]
+    return out[:CHECKS]
+
+
+def alerts(pid: str) -> list[dict]:
+    """Les défauts de la vidéo rendue : les passages du script que la voix ne dit pas, même après avoir été
+    redits. Les doutes sur le fond, eux, sont dans les points à vérifier."""
+    missing = (voiceover._read(pid).get("render") or {}).get("missing") or []
+    out = []
+    for passage in missing[:ALERTS]:
+        found = re.fullmatch(r"(.*) \(vers ([\d.]+) s\)", str(passage))
+        words, at = (found.group(1), found.group(2).replace(".", ",")) if found else (str(passage), "")
+        message = f"La voix ne dit pas « {words} »" + (f", vers {at} s du short" if at else "") + " : à écouter avant toute décision."
+        out.append({"code": "voice_missing_words", "message": _cut(message, ALERT_CHARS)})
+    return out
+
+
 def declaration(pid: str, project: dict, texts: dict, platforms: list[str], upload_ids: list[int]) -> dict:
     """Ce que le studio déclare au serveur. Les crédits partent à part : le serveur écrit leur ligne lui-même."""
     from . import visuals
@@ -197,9 +225,8 @@ def declaration(pid: str, project: dict, texts: dict, platforms: list[str], uplo
             for name in platforms if name in texts and (texts[name].get("text") or "").strip()}
     if not kept:
         raise ValueError("la sortie n'a de texte pour aucune des plateformes du serveur : refais-la")
-    open_checks = [" ".join(str(c.get("text") or "").split())[:CHECK_CHARS] for c in grounding.checks(pid) if not c.get("done")]
     extras = {name: value for name, value in (("script", spoken(pid, project)), ("topic", subject(pid, project)),
-                                              ("open_checks", [c for c in open_checks if c][:CHECKS])) if value}
+                                              ("open_checks", open_checks(pid)), ("alerts", alerts(pid))) if value}
     return {
         **extras,
         "upload_ids": upload_ids,

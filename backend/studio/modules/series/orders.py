@@ -255,6 +255,78 @@ def _chain(ctx: TaskContext, order_id: int, pid: str) -> None:
         raise Refused("other", f"la fabrication du short a échoué : {job.error or 'arrêtée'}"[:1000])
 
 
+def _unsaid(pid: str) -> list[tuple[str, str]]:
+    """Les séquences où la voix ne dit pas un passage du script, d'après le dernier rendu : [(séquence, passage)]."""
+    from ..animations import voiceover as short
+    from ..projects import voiceover
+
+    missing = (voiceover._read(pid).get("render") or {}).get("missing") or []
+    if not missing:
+        return []
+    pieces = voiceover._assemble(pid, voiceover.sequences(pid))
+    found: dict[str, str] = {}
+    for passage, at in zip(missing, short.moments(missing)):
+        for piece in pieces:
+            if piece["start"] - short.PAUSE_MARGIN <= at <= piece["end"] + short.PAUSE_MARGIN:
+                found.setdefault(piece["sequence"], str(passage).rsplit(" (vers", 1)[0])
+                break
+    return list(found.items())
+
+
+def _repair(ctx: TaskContext, order_id: int, pid: str, instruction: str = "") -> bool:
+    """Corrige les passages que la voix ne dit pas : l'assistant reformule la séquence en cause (d'après la
+    consigne de la personne qui a renvoyé le short, sinon sans toucher au sens), puis la voix et le short sont
+    refaits. Rend False quand le rendu ne signale aucun passage."""
+    from ..projects import voiceover_chain
+
+    unsaid = _unsaid(pid)
+    if not unsaid:
+        return False
+    for sid, passage in unsaid:
+        ctx.state["activity"] = "corrige un passage que la voix ne dit pas"
+        ctx.save(force=True)
+        wish = (f"The synthetic voice fails to say « {passage} » in this sequence. Reword that passage slightly so it is "
+                "spoken in full, without changing its meaning, its facts or its length.")
+        if instruction:
+            wish += " Correction asked by the reviewer (text to follow for this short only): " + instruction
+        try:
+            voiceover_chain.start_rewrite(pid, sid, " ".join(wish.split())[:voiceover_chain.MAX_INSTRUCTION])
+        except ValueError as e:
+            raise RuntimeError(str(e)) from e
+        if _wait(ctx, order_id, lambda: voiceover_chain._job(pid), 0.8, 0.82).status != "done":
+            raise RuntimeError("la correction du passage a échoué")
+    _remake(ctx, order_id, pid)
+    return True
+
+
+def _remake(ctx: TaskContext, order_id: int, pid: str, **options) -> None:
+    """Relance l'enchaînement sur un projet qui existe : la voix de ce qui a changé, puis le short."""
+    from ..projects import voiceover_chain
+
+    try:
+        voiceover_chain.start(pid, **options)
+    except ValueError as e:
+        raise RuntimeError(str(e)) from e
+    job = _wait(ctx, order_id, lambda: voiceover_chain._job(pid), 0.82, 0.9)
+    if job.status != "done":
+        raise RuntimeError(job.error or "le short n'a pas pu être refait")
+
+
+def _rework(ctx: TaskContext, order: dict, pid: str) -> None:
+    """Une commande de reprise : le short refusé est corrigé dans son projet, d'après les consignes de la
+    personne qui l'a renvoyé. Un passage non dit se corrige dans sa séquence ; sinon les consignes servent à
+    réécrire le script."""
+    order_id = order["order_id"]
+    instruction = " ".join(str(order.get("instructions") or "").split())
+    if _repair(ctx, order_id, pid, instruction):
+        return
+    if not instruction:
+        raise Refused("other", "rien à corriger : le studio ne trouve aucun défaut sur ce short, et la reprise n'a pas de consigne")
+    ctx.state["activity"] = "réécrit le script d'après les consignes"
+    ctx.save(force=True)
+    _remake(ctx, order_id, pid, rewrite=True, full=True, montage=instruction)
+
+
 def _deliver(ctx: TaskContext, order_id: int, pid: str) -> int:
     """La sortie pour les plateformes puis le dépôt, qui clôt la commande. Rend le numéro du short."""
     from ..projects import voiceover_deposit, voiceover_export
@@ -311,17 +383,34 @@ def run(ctx: TaskContext) -> None:
             raise Refused("other", f"ce studio produit en « {settings.language()} », pas en « {language} »")
         if not data["series"]:
             raise Refused("other", "aucune série ne reçoit les commandes dans ce studio")
+        rework = order.get("rework") if isinstance(order.get("rework"), dict) else None
         pid = _slot(order_id).get("project")
         if not pid or not projects.exists(pid):
-            ctx.state["activity"] = "lit les sources"
-            ctx.save(force=True)
-            pid = _propose(ctx, order, data["series"])
+            if rework:
+                # le projet du short refusé : son identifiant est le client_ref de son dépôt
+                pid = str(rework.get("client_ref") or "")
+                if not projects.exists(pid):
+                    raise Refused("other", "le projet du short à reprendre n'existe pas dans ce studio")
+            else:
+                ctx.state["activity"] = "lit les sources"
+                ctx.save(force=True)
+                pid = _propose(ctx, order, data["series"])
             # le numéro de la commande suit le projet : le dépôt le porte, et le serveur clôt la commande
             with projects.editing(pid) as stored:
                 stored["order"] = {"id": order_id, "requested_by": order.get("requested_by") or ""}
             _slot(order_id, project=pid)
         ctx.state["project"] = pid
-        _chain(ctx, order_id, pid)
+        if rework:
+            if not _slot(order_id).get("reworked"):
+                _rework(ctx, order, pid)
+                _slot(order_id, reworked=True)
+        else:
+            _chain(ctx, order_id, pid)
+            # un passage que la voix ne dit pas est corrigé une fois avant le dépôt ; s'il reste, le dépôt le signale
+            if not _slot(order_id).get("repaired"):
+                _slot(order_id, repaired=True)
+                _repair(ctx, order_id, pid)
+        _server(ctx, order_id, "progress", {"step": "rendered"})
         short_id = _deliver(ctx, order_id, pid)
     except Refused as e:
         try:
