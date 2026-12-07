@@ -194,6 +194,11 @@ pushed to the branch it follows, and an update never touches `data/`. It is refu
 modified on that PC. The commands also work by hand, on any platform: `python -m studio stop`,
 `python -m studio update`.
 
+On macOS and Linux, `bin/haprod` does the same from the terminal. Run `bin/haprod install` once to make
+`haprod` available everywhere, then: `haprod` opens the studio in the background, `haprod stop` stops it,
+`haprod restart`, `haprod status`, `haprod logs`, `haprod update`, `haprod build` (rebuild the interface after
+a code change), `haprod dev` and `haprod window` (the desktop window below). `haprod help` lists them.
+
 ### Desktop window (prototype, macOS)
 
 The same studio in an Electron window instead of a browser tab. It uses the repo's `.venv` and data folder,

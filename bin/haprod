@@ -1,0 +1,82 @@
+#!/bin/bash
+# haprod : ouvrir, arrêter et entretenir le studio depuis le terminal du Mac (ou de Linux).
+# L'équivalent des icônes du bureau de Windows. Installation : bin/haprod install
+set -u
+
+# le script peut être appelé par un lien posé dans le PATH : on remonte jusqu'au dépôt
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  TARGET="$(readlink "$SELF")"
+  case "$TARGET" in /*) SELF="$TARGET" ;; *) SELF="$(dirname "$SELF")/$TARGET" ;; esac
+done
+ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+PY="${STUDIO_PYTHON:-$ROOT/.venv/bin/python}"
+PORT="${STUDIO_PORT:-4400}"
+LOGS="${STUDIO_DATA_DIR:-$ROOT/data}/logs"
+LOG="$LOGS/studio.log"
+URL="http://localhost:$PORT"
+
+usage() {
+  cat <<TEXT
+haprod : le studio depuis le terminal
+
+  haprod              ouvre le studio (le lance s'il ne tourne pas), puis rend la main
+  haprod stop         arrête le studio
+  haprod restart      l'arrête puis le relance
+  haprod status       dit s'il tourne
+  haprod logs         suit son journal (Ctrl+C pour sortir)
+  haprod update       prend la dernière version, réinstalle ce qui a changé, relance
+  haprod build        reconstruit l'interface après une modification du code
+  haprod dev          mode développement, au premier plan (rechargement à chaud)
+  haprod window       le studio dans sa propre fenêtre (prototype) ; la fermer arrête tout
+  haprod install      rend la commande « haprod » disponible partout dans le terminal
+TEXT
+}
+
+studio() { (cd "$ROOT/backend" && "$PY" -m studio "$@"); }
+running() { curl -s -o /dev/null -m 2 "$URL/api/status"; }
+need_python() { [ -x "$PY" ] || { echo "Python du studio introuvable : $PY (voir l'installation dans README.md)"; exit 1; }; }
+
+start() {
+  if running; then
+    echo "Le studio tourne déjà : $URL"
+    open "$URL" 2>/dev/null || true
+    return 0
+  fi
+  mkdir -p "$LOGS"
+  # détaché du terminal : le fermer n'arrête pas le studio. Le lanceur ouvre lui-même le navigateur.
+  (cd "$ROOT/backend" && nohup "$PY" -m studio >> "$LOG" 2>&1 &)
+  printf "Lancement du studio"
+  for _ in $(seq 1 60); do
+    if running; then echo; echo "Le studio est ouvert : $URL"; return 0; fi
+    printf "."; sleep 1
+  done
+  echo; echo "Le studio ne répond pas. Les dernières lignes de $LOG :"; tail -n 15 "$LOG"
+  return 1
+}
+
+stop() { studio stop; }
+
+need_python
+case "${1:-start}" in
+  start|open) start ;;
+  stop) stop ;;
+  restart) stop; start ;;
+  status) if running; then echo "Le studio tourne : $URL"; else echo "Le studio est arrêté."; exit 1; fi ;;
+  logs) mkdir -p "$LOGS"; touch "$LOG"; tail -n 40 -f "$LOG" ;;
+  update) studio update --restart ;;
+  build) (cd "$ROOT/web" && if command -v pnpm >/dev/null; then pnpm run build; else npm run build; fi) \
+           && echo "Interface reconstruite. « haprod restart » pour la voir." ;;
+  dev) studio dev ;;
+  window) cd "$ROOT/desktop" && { [ -d node_modules ] || npm install; } && npm start ;;
+  install)
+    for DIR in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin"; do
+      if [ -d "$DIR" ] && [ -w "$DIR" ] && case ":$PATH:" in *":$DIR:"*) true ;; *) false ;; esac; then
+        ln -sf "$ROOT/bin/haprod" "$DIR/haprod" && echo "La commande « haprod » est installée dans $DIR." && exit 0
+      fi
+    done
+    echo "Aucun dossier du PATH n'est modifiable. Ajoute cette ligne à ~/.zshrc :"
+    echo "  alias haprod='$ROOT/bin/haprod'"; exit 1 ;;
+  help|-h|--help) usage ;;
+  *) usage; exit 1 ;;
+esac
