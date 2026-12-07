@@ -221,4 +221,22 @@ export default {
   proposal: "Daryl’s suggestion",
   replace: "Replace",
   use: "Use",
+  server: {
+    title: "RadioManager server",
+    hint: "Links this studio to your RadioManager server, to hand in finished shorts. The token is created in RadioManager’s settings, one per studio installation.",
+    urlPlaceholder: "API address (https://…)",
+    tokenPlaceholder: "Studio token (rmk_…)",
+    connect: "Link",
+    test: "test",
+    failed: "Connection failed: {error}",
+    rights: "This studio may:",
+    noRights: "This token has no rights: add them in RadioManager’s settings.",
+    storageMissing: "Short storage is not ready on the server: handing in a short will fail.",
+    scopes: {
+      submit: "hand in a short",
+      orders: "receive subjects",
+      auto: "produce subjects automatically",
+      publish_unreviewed: "publish without review",
+    },
+  },
 };

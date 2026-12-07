@@ -1,7 +1,7 @@
 """
 API des reglages : le profil de la chaine, la recherche de la chaine sur YouTube, la
 connexion a ytwatch, l'analyse de la chaine par Claude, la description par defaut des
-videos et le moteur de transcription.
+videos, le moteur de transcription et le serveur RadioManager.
 """
 import os
 
@@ -9,7 +9,7 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from ...core import access, agent, claude, codex, jobs, system, update, youtube_api
+from ...core import access, agent, claude, codex, jobs, radiomanager, system, update, youtube_api
 from . import pronunciation, service, speech, voices
 
 router = APIRouter()
@@ -237,6 +237,38 @@ def put_ytwatch(body: Ytwatch):
 @router.delete("/ytwatch")
 def delete_ytwatch():
     return service.remove_ytwatch()
+
+
+class Radiomanager(BaseModel):
+    url: str = ""
+    token: str = ""
+
+
+@router.get("/radiomanager")
+def get_radiomanager():
+    return radiomanager.view()
+
+
+@router.put("/radiomanager")
+def put_radiomanager(body: Radiomanager):
+    try:
+        return radiomanager.save(body.url, body.token)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.delete("/radiomanager")
+def delete_radiomanager():
+    return radiomanager.remove()
+
+
+@router.get("/radiomanager/me")
+def get_radiomanager_me():
+    """Le test de connexion : ce que le serveur dit de cette installation."""
+    try:
+        return radiomanager.me()
+    except ValueError as e:
+        raise HTTPException(502, str(e)) from e
 
 
 @router.get("/claude")

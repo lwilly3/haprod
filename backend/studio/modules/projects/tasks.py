@@ -296,7 +296,7 @@ def render(ctx: TaskContext) -> None:
         partial.replace(dest)
 
 
-from . import asset_tasks, autoderush, beat_anim, kit_adapt, montage, montage_tasks, proxy, publish, quality, render as long_render, roast, rush_search, sound_ideas, sound_place, storyboard, storyboard_chat, thumb_tasks, thumbs, voice, visuals, visuals_search, voiceover, voiceover_chain, voiceover_export, voiceover_music, voiceover_topic  # noqa: E402
+from . import asset_tasks, autoderush, beat_anim, kit_adapt, montage, montage_tasks, proxy, publish, quality, render as long_render, roast, rush_search, sound_ideas, sound_place, storyboard, storyboard_chat, thumb_tasks, thumbs, voice, visuals, visuals_search, voiceover, voiceover_chain, voiceover_deposit, voiceover_export, voiceover_music, voiceover_topic  # noqa: E402
 from . import voiceover_editorial  # noqa: E402
 
 TASKS = {
@@ -333,6 +333,8 @@ TASKS = {
     voiceover.RENDER_KIND: Task(queue="gpu", run=voiceover.run_render),
     voiceover_music.KIND: Task(queue="voiceover_music", run=voiceover_music.run),
     voiceover_export.KIND: Task(queue="voiceover_music", run=voiceover_export.run),
+    # sa propre file : l'envoi d'un short au serveur ne retarde ni les textes ni l'envoi à YouTube
+    voiceover_deposit.KIND: Task(queue="deposit", run=voiceover_deposit.run),
     voiceover_topic.KIND: Task(queue="voiceover_music", run=voiceover_topic.run),
     voiceover_editorial.KIND: Task(queue="voiceover_direction", run=voiceover_editorial.run_direction),
     visuals.KIND: Task(queue="voiceover_music", run=visuals.run),

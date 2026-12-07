@@ -221,4 +221,22 @@ export default {
   proposal: "Proposition de Daryl",
   replace: "Remplacer",
   use: "Utiliser",
+  server: {
+    title: "Serveur RadioManager",
+    hint: "Relie ce studio à ton serveur RadioManager, pour y déposer les shorts terminés. Le jeton se crée dans les réglages de RadioManager, un par installation du studio.",
+    urlPlaceholder: "Adresse de l’API (https://…)",
+    tokenPlaceholder: "Jeton du studio (rmk_…)",
+    connect: "Relier",
+    test: "tester",
+    failed: "Connexion impossible : {error}",
+    rights: "Droits de ce studio :",
+    noRights: "Ce jeton n’a aucun droit : ajoute-les dans les réglages de RadioManager.",
+    storageMissing: "Le stockage des shorts n’est pas prêt sur le serveur : un dépôt échouera.",
+    scopes: {
+      submit: "déposer un short",
+      orders: "recevoir des sujets",
+      auto: "produire les sujets en automatique",
+      publish_unreviewed: "publier sans validation",
+    },
+  },
 };

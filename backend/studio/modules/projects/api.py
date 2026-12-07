@@ -1728,14 +1728,14 @@ def _voiceover(pid: str) -> dict:
     from . import voiceover_chain as chain
     from . import voiceover_music as music_ideas
 
-    from . import visuals, voiceover_edit, voiceover_export, voiceover_editorial
+    from . import visuals, voiceover_deposit, voiceover_edit, voiceover_export, voiceover_editorial
 
     return {**voiceover.view(pid, service.load(pid)), "music_suggest": music_ideas.view(pid), "chain": chain.view(pid),
             "topic_job": voiceover_topic.view(pid),
             "checks": grounding.checks(pid), "visuals": visuals.view(pid),
             "cards": {"items": visuals.cards(pid), "job": visuals.cards_job(pid)},
             "motion": voiceover_editorial.view(pid, voiceover.sequences(pid)),
-            "export": voiceover_export.view(pid), "edit": voiceover_edit.view(pid, service.load(pid))}
+            "export": voiceover_export.view(pid), "deposit": voiceover_deposit.view(pid), "edit": voiceover_edit.view(pid, service.load(pid))}
 
 
 def _voiceover_do(action) -> None:
@@ -1998,6 +1998,26 @@ def start_voiceover_export(pid: str):
 
     _check(pid)
     _voiceover_do(lambda: voiceover_export.start(pid))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/deposit")
+def start_voiceover_deposit(pid: str):
+    """Dépose le short auprès du serveur RadioManager : les fichiers de la sortie, les textes, sources et crédits."""
+    from . import voiceover_deposit
+
+    _check(pid)
+    _voiceover_do(lambda: voiceover_deposit.start(pid))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/deposit/refresh")
+def refresh_voiceover_deposit(pid: str):
+    """Relit sur le serveur où en est le short déposé."""
+    from . import voiceover_deposit
+
+    _check(pid)
+    _voiceover_do(lambda: voiceover_deposit.refresh(pid))
     return _voiceover(pid)
 
 

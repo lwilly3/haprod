@@ -16,6 +16,7 @@ import { toast } from "../lib/toast";
 import { upload } from "../lib/upload";
 import MotionProfiles from "./settings/MotionProfiles.vue";
 import Pronunciations from "./settings/Pronunciations.vue";
+import StudioServer from "./settings/StudioServer.vue";
 import Voices from "./settings/Voices.vue";
 
 type Key = "name" | "identity" | "pitch" | "audience" | "tone" | "formats" | "avoid" | "videos";
@@ -621,6 +622,8 @@ function followers(n: number | null): string {
           </div>
           <div v-if="account?.error && !account.connected" class="state err">{{ t("settings.connectFailed", { error: account.error }) }}</div>
         </div>
+
+        <StudioServer />
 
         <div v-if="assistant" class="field">
           <label>{{ t("settings.assistant") }}</label>

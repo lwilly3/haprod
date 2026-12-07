@@ -12,6 +12,7 @@ import { duration as fmtDuration } from "../lib/format";
 import { toast } from "../lib/toast";
 import { upload } from "../lib/upload";
 import { open, refresh, store } from "./store";
+import ShortDeposit, { type Deposit } from "./ShortDeposit.vue";
 
 type Backdrop = { mode: "auto" | "manual"; style: string; category: string | null; animated: boolean;
   direction: "auto" | "manual"; reason?: string };
@@ -69,6 +70,8 @@ interface View {
   /** la sortie pour les plateformes : les formats du short et les textes à coller, dans un dossier du projet */
   export: { job: { status: string; running: boolean; error: string | null; progress: number; activity: string | null } | null;
     done: { at: number; folder: string; files: string[]; stale: boolean; texts: Record<string, PlatformText> } | null };
+  /** le dépôt du short auprès du serveur RadioManager */
+  deposit: Deposit;
   /** le short ouvert dans le monteur ; `stale` : refait depuis */
   edit: { opened: boolean; stale: boolean };
   /** ce que l'auteur doit vérifier avant de publier : la mise en garde de la proposition, les doutes du script */
@@ -118,7 +121,7 @@ watch(pid, async (id) => {
 
 usePolling(async () => {
   receive(await api<View>(base.value));
-  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running || view.value?.topic_job?.running || view.value?.chain?.running || view.value?.visuals.job?.running || view.value?.visuals.search.job?.running || view.value?.cards.job?.running || view.value?.export.job?.running ? 1000 : 5000;
+  return busy.value || view.value?.publish.upload?.running || view.value?.music_suggest?.running || view.value?.topic_job?.running || view.value?.chain?.running || view.value?.visuals.job?.running || view.value?.visuals.search.job?.running || view.value?.cards.job?.running || view.value?.export.job?.running || view.value?.deposit.job?.running ? 1000 : 5000;
 });
 
 async function act(run: () => Promise<View>) {
@@ -208,6 +211,8 @@ async function openEditor(go: boolean) {
   if (go && view.value?.edit.opened) router.push(`/p/${pid.value}/montage`);
 }
 const prepareExport = () => act(() => post<View>(`${base.value}/export`));
+const depositShort = () => act(() => post<View>(`${base.value}/deposit`));
+const refreshDeposit = () => act(() => post<View>(`${base.value}/deposit/refresh`));
 const revealExport = () => post(`${base.value}/export/reveal`).catch((e) => toast((e as Error).message, true));
 /** Ce qu'on colle sur une plateforme : le titre s'il y en a un, le texte, les mots-clés. */
 const platformText = (x: PlatformText) => [x.title, x.text, x.tags.map((tag) => `#${tag}`).join(" ")].filter(Boolean).join("\n\n");
@@ -876,7 +881,8 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           </div>
         </div>
       </section>
-      <section v-if="view.render" class="block">
+      <!-- l'envoi direct vers YouTube : pas dans un studio relié à un serveur RadioManager, qui est alors le seul à publier -->
+      <section v-if="view.render && !view.deposit.server" class="block">
         <div class="block-head">
           <span class="step-n">4</span>
           <span class="h2">{{ t("voiceover.publish.title") }}</span>
@@ -967,6 +973,8 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
             <b>{{ t(`voiceover.export.platform.${name}`) }}</b>
             <textarea class="textarea" readonly :rows="Math.min(8, 2 + Math.ceil(platformText(x).length / 70))" :value="platformText(x)" @focus="($event.target as HTMLTextAreaElement).select()" />
           </div>
+          <ShortDeposit :deposit="view.deposit" :seconds="view.render.seconds" :ready="!busy && !view.render.stale && !view.export.done.stale && !view.export.job?.running"
+            :to-review="view.visuals.to_review" @go="depositShort" @refresh="refreshDeposit" />
         </template>
       </section>
     </template>
