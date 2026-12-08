@@ -76,14 +76,29 @@ def remove() -> dict:
     return view()
 
 
-def _detail(error: urllib.error.HTTPError) -> str:
+class Failed(ValueError):
+    """Un appel que le serveur a refusé. `status` : sa réponse HTTP (0 s'il n'a pas répondu). `code` : le motif
+    que le serveur nomme ({"code": "paused"}), pour le distinguer d'une panne. `missing` : la route n'existe
+    pas sur ce serveur (il est plus ancien que ce studio, ou l'adresse est fausse)."""
+
+    def __init__(self, message: str, status: int = 0, code: str | None = None, missing: bool = False):
+        super().__init__(message)
+        self.status, self.code, self.missing = status, code, missing
+
+
+def _body(error: urllib.error.HTTPError) -> dict:
+    try:
+        body = json.loads(error.read())
+    except (OSError, ValueError):
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _detail(body: dict) -> str:
     """Le message du serveur, s'il en donne un. Un refus métier le donne en une phrase ({"detail": "..."}) ;
     un champ mal formé (422) en une liste, {"detail": [{"loc": ["body", "size"], "msg": "..."}]}, rendue ici
     « size : ... » pour chaque champ."""
-    try:
-        detail = json.loads(error.read()).get("detail")
-    except (OSError, ValueError, AttributeError):
-        return ""
+    detail = body.get("detail")
     if isinstance(detail, str):
         return detail
     if not isinstance(detail, list):
@@ -99,7 +114,7 @@ def _detail(error: urllib.error.HTTPError) -> str:
 
 
 def call(method: str, path: str, body: dict | None = None, timeout: int = 20) -> dict:
-    """Un appel au serveur avec le jeton du studio ; ValueError, avec un message lisible, s'il échoue."""
+    """Un appel au serveur avec le jeton du studio ; Failed (une ValueError), avec un message lisible, s'il échoue."""
     data = settings()
     if not data:
         raise ValueError("le serveur RadioManager n'est pas configuré (Réglages, Services)")
@@ -112,22 +127,24 @@ def call(method: str, path: str, body: dict | None = None, timeout: int = 20) ->
         with urllib.request.urlopen(req, timeout=timeout, context=SSL_CONTEXT) as res:
             return json.loads(res.read())
     except urllib.error.HTTPError as e:
-        detail = _detail(e)
+        body = _body(e)
+        detail = _detail(body)
+        code = body["code"] if isinstance(body.get("code"), str) else None
         if e.code == 401:
-            raise ValueError("le serveur refuse le jeton : il est invalide, expiré ou révoqué") from e
+            raise Failed("le serveur refuse le jeton : il est invalide, expiré ou révoqué", 401) from e
         if e.code == 403:
-            raise ValueError(detail or "ce jeton n'a pas le droit de faire cela") from e
+            raise Failed(detail or "ce jeton n'a pas le droit de faire cela", 403, code) from e
         if e.code == 404:
             # « Not Found » : la route n'existe pas (mauvaise adresse) ; une phrase : un refus du serveur
             if detail and detail != "Not Found":
-                raise ValueError(detail) from e
-            raise ValueError("ce serveur ne connaît pas le studio : vérifie l'adresse") from e
-        raise ValueError(detail or f"le serveur a répondu {e.code}") from e
+                raise Failed(detail, 404, code) from e
+            raise Failed("ce serveur ne connaît pas le studio : vérifie l'adresse", 404, missing=True) from e
+        raise Failed(detail or f"le serveur a répondu {e.code}", e.code, code) from e
     except OSError as e:
         # une adresse fausse, pas de réseau, un délai dépassé, ou une connexion coupée avant la réponse
-        raise ValueError("le serveur est injoignable : vérifie l'adresse et la connexion") from e
+        raise Failed("le serveur est injoignable : vérifie l'adresse et la connexion") from e
     except ValueError as e:
-        raise ValueError("réponse illisible : cette adresse n'est pas celle de l'API RadioManager") from e
+        raise Failed("réponse illisible : cette adresse n'est pas celle de l'API RadioManager") from e
 
 
 def me() -> dict:

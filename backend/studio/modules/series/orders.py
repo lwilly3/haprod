@@ -1,11 +1,16 @@
 """
-Les commandes de shorts du serveur RadioManager (contrat version 1, droit `studio.orders`).
+Les commandes de shorts du serveur RadioManager (contrat de contact version 2, droit `studio.orders`).
 
-Le serveur tient une file de sujets à traiter en vidéo. Le studio l'interroge à intervalles, réserve une
-commande, la fabrique avec le mode automatique d'une série sans tournage (proposals.py, voiceover_chain.py),
-prépare la sortie et dépose le short : c'est le dépôt, portant le numéro de la commande, qui la clôt.
+Le serveur tient une file de sujets à traiter en vidéo. Le studio prend contact à intervalles : il dit dans
+quel état il est, et reçoit sa file avec ce que la rédaction a réglé (une pause, le studio d'essai, l'arrêt
+d'urgence). Il réserve une commande, la fabrique avec le mode automatique d'une série sans tournage
+(proposals.py, voiceover_chain.py), prépare la sortie et dépose le short : c'est le dépôt, portant le numéro
+de la commande, qui la clôt. Un serveur qui ne connaît pas encore le contact est lu comme avant
+(GET /studio/orders).
 
-    data/orders.json   {"enabled", "series", "open": {order_id: {"request", "project"}}, "log": [...]}
+    data/orders.json   {"enabled", "series", "name", "open": {order_id: {"request", "project"}}, "log": [...]}
+
+`name` : le nom de cette machine, que la rédaction voit à côté de celui du jeton.
 
 `open` : où en est une commande réservée. Si le studio s'arrête au milieu, la réservation tombe seule sur le
 serveur ; la commande reprise retrouve la demande et le projet déjà créés au lieu d'en refaire.
@@ -17,12 +22,15 @@ Rien ne se lance tant que l'auteur n'a pas activé la réception et choisi la s�
 """
 import json
 import os
+import sys
 import threading
 import time
 from datetime import datetime, timezone
 
+from pathlib import Path
+
 from ...config import DATA_DIR
-from ...core import jobs, radiomanager
+from ...core import jobs, radiomanager, update
 from ...core.tasks import TaskContext
 from ..projects import service as projects
 from ..settings import service as settings
@@ -41,6 +49,15 @@ STALL = 30 * 60
 # une commande dont la fabrication plante est reprise au tour suivant, tant de fois au plus ; puis elle est refusée
 ATTEMPTS = 3
 REASONS = ("unreadable_source", "insufficient_sources", "no_free_image", "deadline_passed", "other")
+# le contact : la version du contrat, ce que ce studio sait appliquer de ce que le serveur règle
+CONTRACT = 2
+CAPABILITIES = ["pause", "emergency"]
+# un serveur qui ne connaît pas le contact est relu par l'ancienne file ; le contact y est retenté à cet intervalle
+RETRY_CONTACT = 3600
+# un refus de réserver qui n'est ni une panne ni une commande perdue : la rédaction a mis le studio en pause, ou
+# la commande n'est pas pour ce studio (vraie commande et studio d'essai, ou l'inverse)
+NOT_NOW = ("paused", "not_for_this_studio")
+NAME_SIZE = 120
 
 
 class Refused(Exception):
@@ -60,6 +77,7 @@ def _read() -> dict:
         data = {}
     data = data if isinstance(data, dict) else {}
     return {"enabled": bool(data.get("enabled")), "series": data.get("series") or None,
+            "name": str(data.get("name") or "")[:NAME_SIZE],
             "open": data.get("open") if isinstance(data.get("open"), dict) else {},
             "log": data.get("log") if isinstance(data.get("log"), list) else []}
 
@@ -82,15 +100,18 @@ def _series() -> list[dict]:
 
 def view() -> dict:
     data, job = _read(), _job()
-    return {"enabled": data["enabled"], "series": data["series"], "choices": _series(), "log": data["log"][::-1],
+    return {"enabled": data["enabled"], "series": data["series"], "name": data["name"], "choices": _series(),
+            "log": data["log"][::-1], "server": _server_said(),
             "job": {"running": not job.finished, "status": job.status, "error": job.error, "progress": job.progress,
                     "activity": job.state.get("activity"), "subject": (job.state.get("order") or {}).get("subject")}
             if job else None}
 
 
-def save(enabled: bool, series: str | None) -> dict:
-    """Recevoir ou non les commandes, et la série sans tournage qui les fabrique."""
+def save(enabled: bool, series: str | None, name: str | None = None) -> dict:
+    """Recevoir ou non les commandes, la série sans tournage qui les fabrique, et le nom de cette machine."""
     data = _read()
+    if name is not None:
+        data["name"] = " ".join(name.split())[:NAME_SIZE]
     if series is not None and series not in [s["id"] for s in _series()]:
         raise ValueError("choisis une série sans tournage")
     if enabled and not (series or data["series"]):
@@ -119,20 +140,125 @@ def _slot(order_id: int, **values) -> dict:
     return slot
 
 
-# --- La lecture de la file --------------------------------------------------------------------------
+# --- Le contact avec le serveur ---------------------------------------------------------------------
+
+def _server_said() -> dict:
+    """Ce que le serveur a réglé pour ce studio, au dernier contact : {"contact", "pause", "trial", "emergency"}.
+    `contact` faux : le serveur ne connaît pas le contact, il ne règle rien. `pause` : None, ou
+    {"scope", "by", "since", "reason"} quand la rédaction demande à ce studio de ne plus prendre de commande."""
+    said = jobs.get_meta("orders_server") or {}
+    pause = said.get("pause") if isinstance(said.get("pause"), dict) else None
+    return {"contact": bool(said.get("contact")), "pause": pause, "trial": bool(said.get("trial")),
+            "emergency": bool(said.get("emergency"))}
+
+
+def _keep(queue: dict) -> None:
+    """Retient ce que le serveur règle. Les textes (auteur, raison) viennent de la rédaction : ils sont
+    affichés, jamais interprétés."""
+    found = queue.get("settings") if isinstance(queue.get("settings"), dict) else {}
+    pause = found.get("pause") if isinstance(found.get("pause"), dict) else {}
+    emergency = found.get("emergency") if isinstance(found.get("emergency"), dict) else {}
+    jobs.set_meta("orders_server", {
+        "contact": True, "at": time.time(), "trial": bool(found.get("trial")), "emergency": bool(emergency.get("paused")),
+        "pause": {"scope": "installation" if pause.get("scope") == "installation" else "all",
+                  "by": " ".join(str(pause.get("by") or "").split())[:120], "since": str(pause.get("since") or "")[:40],
+                  "reason": " ".join(str(pause.get("reason") or "").split())[:300]} if pause.get("requested") else None})
+
+
+_VERSION: list[str | None] = []
+
+
+def _installation(data: dict) -> dict:
+    if not _VERSION:
+        _VERSION.append(update._git("rev-parse", "--short", "HEAD"))
+    out = {"platform": {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")}
+    if data["name"]:
+        out["name"] = data["name"]
+    if _VERSION[0]:
+        out["version"] = _VERSION[0][:40]
+    return out
+
+
+def _safe(message: str) -> str:
+    """Un message d'erreur pour la rédaction : sans chemin de cette machine."""
+    for folder in (str(DATA_DIR), str(Path.home())):
+        message = message.replace(folder, "…")
+    return message[:500]
+
+
+def _declare(data: dict, job: jobs.Job | None) -> dict:
+    """Ce que le studio dit de lui au contact : prêt, en fabrication, en pause (ici ou à la demande de la
+    rédaction) ou bloqué. La pause sur place prime : le serveur ne peut pas la lever."""
+    out: dict = {"contract": CONTRACT, "installation": _installation(data), "capabilities": CAPABILITIES}
+    pause = _server_said()["pause"]
+    if job and not job.finished:
+        told = job.state.get("told") or []
+        current = {"order_id": (job.state.get("order") or {}).get("order_id"), "progress": round(100 * (job.progress or 0))}
+        step = next((name for name in ("rendered", "voiced", "written") if name in told), None)
+        if step:
+            current["step"] = step
+        out.update(state="busy", current=current)
+    elif not data["enabled"]:
+        out.update(state="paused", state_origin="local", state_reason="La réception des commandes est coupée dans le studio")
+    elif data["series"] not in [s["id"] for s in _series()]:
+        out.update(state="blocked", state_reason="La série qui fabrique les commandes est absente ou archivée")
+    elif pause:
+        out.update(state="paused", state_origin="server", state_reason=pause["reason"] or "Pause demandée par la rédaction")
+    else:
+        out["state"] = "ready"
+    failed = jobs.get_meta("orders_error")
+    out["last_error"] = ({"at": datetime.fromtimestamp(float(failed["at"]), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                          "message": _safe(str(failed["message"]))}
+                         if isinstance(failed, dict) and failed.get("message") else None)
+    return out
+
+
+def _contact(data: dict, job: jobs.Job | None) -> dict | None:
+    """Le contact : le studio dit son état, le serveur rend la file et ses réglages. Face à un serveur qui ne
+    connaît pas le contact, rend None : la file se lit alors comme avant, et le contact est retenté plus tard."""
+    said = jobs.get_meta("orders_server") or {}
+    if not said.get("contact") and time.time() - float(said.get("at") or 0) < RETRY_CONTACT:
+        return None
+    try:
+        queue = radiomanager.call("POST", "/studio/contact", _declare(data, job))
+    except radiomanager.Failed as e:
+        if not e.missing:
+            raise
+        jobs.set_meta("orders_server", {"contact": False, "at": time.time()})
+        return None
+    _keep(queue)
+    return queue
+
 
 def check() -> dict | None:
-    """Lit la file et met une commande en fabrication : celle que ce studio a déjà réservée (un arrêt l'a
-    interrompue), sinon la première en attente. Rend la commande prise, ou None s'il n'y a rien à faire."""
+    """Prend contact avec le serveur et met une commande en fabrication : celle que ce studio a déjà réservée
+    (un arrêt l'a interrompue), sinon la première en attente. Rend la commande prise, ou None s'il n'y a rien à
+    faire. Le contact a lieu même quand le studio fabrique ou ne reçoit pas les commandes : la rédaction voit
+    ainsi son état. Sous une pause demandée par la rédaction, seule une commande déjà réservée est reprise."""
     data = _read()
-    if not data["enabled"] or not data["series"] or not radiomanager.settings():
+    if not radiomanager.settings():
         return None
     job = _job()
-    if job and not job.finished:
-        return None
-    queue = radiomanager.call("GET", "/studio/orders")
+    busy = bool(job and not job.finished)
+    free = data["enabled"] and bool(data["series"]) and not busy
+    try:
+        queue = _contact(data, job)
+    except radiomanager.Failed as e:
+        # un studio relié seulement pour déposer n'a pas le droit des commandes : il ne se déclare pas, sans bruit
+        if e.status == 403 and not data["enabled"]:
+            return None
+        raise
+    paused = False
+    if queue is None:
+        if not free:
+            return None
+        queue = radiomanager.call("GET", "/studio/orders")
+    else:
+        paused = _server_said()["pause"] is not None
     jobs.set_meta("orders_poll", {"at": time.time(), "every": int(queue.get("poll_seconds") or POLL_SECONDS)})
-    found = (queue.get("claimed") or []) + (queue.get("waiting") or [])
+    if not free:
+        return None
+    found = (queue.get("claimed") or []) + ([] if paused else (queue.get("waiting") or []))
     if not found:
         return None
     jobs.create(MODULE, KIND, {"order": found[0]}, {})
@@ -364,8 +490,10 @@ def run(ctx: TaskContext) -> None:
     try:
         _server(ctx, order_id, "claim")
     except ValueError as e:
-        # prise par un autre studio, retirée, ou serveur injoignable : rien n'a commencé, rien à défaire
-        if not _slot(order_id):
+        # prise par un autre studio, retirée, ou serveur injoignable : rien n'a commencé, rien à défaire. Une
+        # pause de la rédaction, ou une commande qui n'est pas pour ce studio : ce n'est pas une panne, et le
+        # travail déjà fait pour elle est gardé pour la reprise
+        if getattr(e, "code", None) in NOT_NOW or not _slot(order_id):
             ctx.state["activity"] = None
             print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} commande {order_id} non réservée : {e}", flush=True)
             return
@@ -423,6 +551,8 @@ def run(ctx: TaskContext) -> None:
     except (ValueError, RuntimeError) as e:
         # une panne (serveur injoignable, étape bloquée) : la réservation tombe seule, la commande sera reprise
         _slot(order_id, error=str(e)[:500])
+        jobs.set_meta("orders_error", {"at": time.time(), "message": str(e)[:500]})
         raise RuntimeError(str(e)) from e
+    jobs.set_meta("orders_error", None)
     _log(order, "delivered", project=pid, short_id=short_id, seconds=round(time.time() - start))
     ctx.state["activity"] = None

@@ -20,7 +20,7 @@ class Context:
 
 class Job:
     def __init__(self, finished=True):
-        self.finished = finished
+        self.finished, self.state, self.progress = finished, {}, 0.0
 
 
 class OrderTests(unittest.TestCase):
@@ -28,18 +28,23 @@ class OrderTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.calls, self.queue, self.created, self.fail = [], {"claimed": [], "waiting": [ORDER], "poll_seconds": 120}, [], {}
+        self.meta, self.settings = {}, {"revision": 1, "trial": False, "pause": {"requested": False}, "emergency": {"paused": False}}
 
         def call(method, path, body=None, timeout=20):
             self.calls.append((method, path, body))
             if path in self.fail:
-                raise ValueError(self.fail[path])
+                failure = self.fail[path]
+                raise failure if isinstance(failure, Exception) else ValueError(failure)
+            if path == "/studio/contact":
+                return {**self.queue, "server_time": "2026-12-08T13:05:00Z", "settings": self.settings}
             return self.queue if path == "/studio/orders" else {}
 
         for target, name, value in [
                 (orders, "FILE", Path(tmp.name) / "orders.json"), (orders.radiomanager, "call", call),
                 (orders.radiomanager, "settings", lambda: {"url": "u", "token": "t"}),
                 (orders, "_series", lambda: [{"id": "serie", "name": "Récits"}]), (orders, "_job", lambda: None),
-                (orders.jobs, "set_meta", lambda key, value: None),
+                (orders.jobs, "set_meta", self.meta.__setitem__), (orders.jobs, "get_meta", self.meta.get),
+                (orders.update, "_git", lambda *args, **more: "a1b2c3d"), (orders, "_VERSION", []),
                 (orders.jobs, "create", lambda *args: self.created.append(args)),
                 (orders.settings, "language", lambda: "fr"), (orders.projects, "exists", lambda pid: True),
                 (orders, "_chain", lambda ctx, oid, pid: self.calls.append(("chain", pid, None))),
@@ -52,9 +57,15 @@ class OrderTests(unittest.TestCase):
     def posts(self):
         return [(path, body) for method, path, body in self.calls if method == "POST"]
 
-    def test_nothing_is_fetched_until_the_author_turns_orders_on(self):
+    def contacts(self):
+        return [body for method, path, body in self.calls if path == "/studio/contact"]
+
+    def test_nothing_is_taken_until_the_author_turns_orders_on(self):
+        # le studio se déclare « en pause sur place », mais ne prend rien
         self.assertIsNone(orders.check())
-        self.assertEqual(self.calls, [])
+        self.assertEqual([path for _, path, _ in self.calls], ["/studio/contact"])
+        self.assertEqual((self.contacts()[0]["state"], self.contacts()[0]["state_origin"]), ("paused", "local"))
+        self.assertEqual(self.created, [])
         with self.assertRaisesRegex(ValueError, "série"):
             orders.save(True, None)
         with self.assertRaisesRegex(ValueError, "sans tournage"):
@@ -139,6 +150,80 @@ class OrderTests(unittest.TestCase):
         with patch.object(orders.projects, "exists", lambda pid: False):
             orders.run(Context({**rework, "order_id": 12}))
         self.assertIn("n'existe pas", self.posts()[-1][1]["detail"])
+
+    def test_the_studio_says_what_it_is_and_what_it_is_doing(self):
+        orders.save(True, "serie", "  Mac du   studio ")
+        orders.check()
+        said = self.contacts()[0]
+        self.assertEqual((said["contract"], said["state"], said["capabilities"]), (2, "ready", ["pause", "emergency"]))
+        self.assertEqual(said["installation"]["name"], "Mac du studio")
+        self.assertEqual(said["installation"]["version"], "a1b2c3d")
+        self.assertIn(said["installation"]["platform"], ("macos", "windows", "linux"))
+        # en fabrication : le contact a lieu quand même, avec l'étape et l'avancement, et rien d'autre n'est pris
+        running = Job(finished=False)
+        running.state, running.progress = {"order": {"order_id": 7}, "told": ["voiced", "written"]}, 0.6
+        self.created.clear()
+        with patch.object(orders, "_job", lambda: running):
+            self.assertIsNone(orders.check())
+        said = self.contacts()[-1]
+        self.assertEqual((said["state"], said["current"]), ("busy", {"order_id": 7, "progress": 60, "step": "voiced"}))
+        self.assertEqual(self.created, [])
+        # la série archivée : bloqué
+        with patch.object(orders, "_series", lambda: []):
+            orders.check()
+        self.assertEqual(self.contacts()[-1]["state"], "blocked")
+        # la dernière panne part sans chemin de cette machine
+        self.meta["orders_error"] = {"at": 0, "message": f"fichier illisible : {orders.DATA_DIR}/projets/x.mp4"}
+        orders.check()
+        self.assertEqual(self.contacts()[-1]["last_error"], {"at": "1970-01-01T00:00:00Z", "message": "fichier illisible : …/projets/x.mp4"})
+
+    def test_a_pause_asked_by_the_newsroom_stops_new_orders_but_not_the_one_held(self):
+        orders.save(True, "serie")
+        self.settings["pause"] = {"requested": True, "scope": "installation", "by": "Awa", "since": "2026-12-08T13:00:00Z", "reason": "maintenance"}
+        self.assertIsNone(orders.check())
+        self.assertEqual(self.created, [])
+        self.assertEqual(orders.view()["server"]["pause"], {"scope": "installation", "by": "Awa", "since": "2026-12-08T13:00:00Z", "reason": "maintenance"})
+        # au contact suivant, le studio se dit en pause à la demande du serveur
+        orders.check()
+        said = self.contacts()[-1]
+        self.assertEqual((said["state"], said["state_origin"], said["state_reason"]), ("paused", "server", "maintenance"))
+        # la commande qu'il tient déjà est terminée
+        self.queue["claimed"] = [{**ORDER, "order_id": 3}]
+        self.assertEqual(orders.check()["order_id"], 3)
+        # la pause levée, il reprend
+        self.queue["claimed"], self.settings["pause"] = [], {"requested": False}
+        self.assertEqual(orders.check()["order_id"], 7)
+        self.assertIsNone(orders.view()["server"]["pause"])
+
+    def test_a_refusal_to_claim_under_a_pause_is_not_a_breakdown(self):
+        orders.save(True, "serie")
+        orders._slot(7, project="projet", attempts=1)
+        for code in orders.NOT_NOW:
+            self.fail["/studio/orders/7/claim"] = orders.radiomanager.Failed("pas maintenant", 409, code)
+            orders.run(Context(ORDER))
+        # ni refus envoyé, ni panne comptée : le travail déjà fait attend la reprise
+        self.assertEqual(len(self.posts()), 2)
+        self.assertEqual(orders._read()["open"]["7"], {"project": "projet", "attempts": 1})
+        self.assertNotIn("orders_error", self.meta)
+
+    def test_a_server_without_the_contact_is_read_as_before(self):
+        orders.save(True, "serie")
+        self.fail["/studio/contact"] = orders.radiomanager.Failed("inconnu", 404, missing=True)
+        self.assertEqual(orders.check()["order_id"], 7)
+        self.assertEqual([path for _, path, _ in self.calls], ["/studio/contact", "/studio/orders"])
+        self.assertFalse(orders.view()["server"]["contact"])
+        # le contact n'est pas retenté à chaque tour, mais il l'est plus tard : le serveur a pu être mis à jour
+        self.calls.clear()
+        orders.check()
+        self.assertEqual([path for _, path, _ in self.calls], ["/studio/orders"])
+        self.meta["orders_server"]["at"] -= orders.RETRY_CONTACT + 1
+        del self.fail["/studio/contact"]
+        orders.check()
+        self.assertTrue(orders.view()["server"]["contact"])
+        # une autre panne du contact n'est pas un serveur ancien : elle remonte
+        self.fail["/studio/contact"] = orders.radiomanager.Failed("le serveur a répondu 500", 500)
+        with self.assertRaisesRegex(ValueError, "500"):
+            orders.check()
 
     def test_an_order_taken_elsewhere_is_left_alone(self):
         orders.save(True, "serie")

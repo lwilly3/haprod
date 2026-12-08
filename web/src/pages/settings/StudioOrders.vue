@@ -11,8 +11,10 @@ import { shortDate } from "../../lib/format";
 import { toast } from "../../lib/toast";
 
 interface Entry { order_id: number; subject: string; requested_by: string; at: number; status: "delivered" | "refused"; short_id?: number; reason?: string; detail?: string; seconds?: number }
+/** Ce que la rédaction a réglé pour ce studio dans RadioManager, au dernier contact. */
+interface Server { contact: boolean; pause: { scope: "installation" | "all"; by: string; since: string; reason: string } | null; trial: boolean; emergency: boolean }
 interface Orders {
-  enabled: boolean; series: string | null; choices: { id: string; name: string }[]; log: Entry[];
+  enabled: boolean; series: string | null; name: string; choices: { id: string; name: string }[]; log: Entry[]; server: Server;
   job: { running: boolean; status: string; error: string | null; progress: number; activity: string | null; subject: string | null } | null;
 }
 
@@ -40,12 +42,17 @@ async function act(run: () => Promise<Orders>) {
   }
 }
 
-const save = (values: { enabled?: boolean; series?: string }) => act(() => putJson<Orders>("/api/settings/radiomanager/orders",
-  { enabled: values.enabled ?? orders.value?.enabled ?? false, series: values.series ?? orders.value?.series ?? null }));
+const save = (values: { enabled?: boolean; series?: string; name?: string }) => act(() => putJson<Orders>("/api/settings/radiomanager/orders",
+  { enabled: values.enabled ?? orders.value?.enabled ?? false, series: values.series ?? orders.value?.series ?? null, name: values.name ?? null }));
+function rename(event: Event) {
+  const name = (event.target as HTMLInputElement).value.trim();
+  if (name !== (orders.value?.name ?? "")) save({ name });
+}
 /** La file se lit en une seconde : sans un mot, on ne sait pas si elle était vide ou si rien ne s'est passé. */
 const checkNow = () => act(async () => {
   const r = await post<Orders & { taken: string | null }>("/api/settings/radiomanager/orders/check");
-  toast(r.taken === null ? t("settings.orders.empty") : t("settings.orders.taken", { subject: r.taken }));
+  if (r.taken !== null) toast(t("settings.orders.taken", { subject: r.taken }));
+  else toast(t(r.server.pause ? "settings.orders.emptyPaused" : "settings.orders.empty"));
   return r;
 });
 
@@ -73,6 +80,18 @@ onUnmounted(() => window.clearInterval(timer));
       </label>
       <button v-if="orders.enabled" class="link-btn small" :disabled="busy || !!orders.job?.running" @click="checkNow">{{ t("settings.orders.check") }}</button>
     </div>
+    <label class="name">
+      <span>{{ t("settings.orders.name") }}</span>
+      <input class="input" type="text" maxlength="120" :value="orders.name" :placeholder="t('settings.orders.namePlaceholder')" :disabled="busy"
+        @change="rename">
+    </label>
+    <p v-if="orders.server.pause" class="state warn">
+      {{ t(orders.server.pause.scope === "all" ? "settings.orders.pausedAll" : "settings.orders.pausedHere", { by: orders.server.pause.by || t("settings.orders.newsroom") }) }}
+      <template v-if="orders.server.pause.reason"> {{ t("settings.orders.pauseReason", { reason: orders.server.pause.reason }) }}</template>
+      {{ t("settings.orders.pauseEffect") }}
+    </p>
+    <p v-if="orders.server.trial" class="state warn">{{ t("settings.orders.trial") }}</p>
+    <p v-if="orders.server.emergency" class="state">{{ t("settings.orders.emergency") }}</p>
     <p v-if="orders.job?.running" class="state">
       <span class="spinner" /> {{ t("settings.orders.running", { subject: orders.job.subject ?? "" }) }}
       <template v-if="orders.job.activity"> · {{ orders.job.activity }}</template> · {{ Math.round(orders.job.progress * 100) }} %
@@ -97,5 +116,8 @@ onUnmounted(() => window.clearInterval(timer));
 .state { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .state b { color: var(--ink); }
 .err { color: var(--red-dark); }
+.warn { color: var(--ink); background: var(--amber-soft, rgba(240, 180, 0, .14)); border-radius: 6px; padding: 6px 8px; }
+.name { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; }
+.name .input { height: 32px; min-width: 220px; }
 .small { font-size: 12.5px; }
 </style>

@@ -290,6 +290,8 @@ def get_radiomanager_me():
 class Orders(BaseModel):
     enabled: bool = False
     series: str | None = None
+    # le nom de cette machine pour la rédaction ; absent : inchangé
+    name: str | None = None
 
 
 @router.get("/radiomanager/orders")
@@ -305,7 +307,7 @@ def put_radiomanager_orders(body: Orders):
     from ..series import orders
 
     try:
-        return orders.save(body.enabled, body.series)
+        return orders.save(body.enabled, body.series, body.name)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 
