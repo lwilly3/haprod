@@ -236,6 +236,8 @@ export default {
     pickSeries: "Série qui fabrique les commandes",
     enabled: "Recevoir les commandes",
     check: "lire la file maintenant",
+    empty: "File lue : aucune commande en attente sur le serveur.",
+    taken: "Commande prise : {subject}",
     running: "En fabrication : {subject}",
     failed: "La dernière commande s’est arrêtée : {error}. Elle sera reprise au prochain tour.",
     delivered: "déposé (short n° {id}, {min} min)",

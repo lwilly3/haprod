@@ -316,10 +316,11 @@ def check_radiomanager_orders():
     from ..series import orders
 
     try:
-        orders.check()
+        taken = orders.check()
     except ValueError as e:
         raise HTTPException(502, str(e)) from e
-    return orders.view()
+    # `taken` : le sujet de la commande prise, ou None si la file n'avait rien pour ce studio
+    return {**orders.view(), "taken": taken.get("subject") or "" if taken else None}
 
 
 @router.get("/claude")

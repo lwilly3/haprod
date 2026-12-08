@@ -42,7 +42,12 @@ async function act(run: () => Promise<Orders>) {
 
 const save = (values: { enabled?: boolean; series?: string }) => act(() => putJson<Orders>("/api/settings/radiomanager/orders",
   { enabled: values.enabled ?? orders.value?.enabled ?? false, series: values.series ?? orders.value?.series ?? null }));
-const checkNow = () => act(() => post<Orders>("/api/settings/radiomanager/orders/check"));
+/** La file se lit en une seconde : sans un mot, on ne sait pas si elle était vide ou si rien ne s'est passé. */
+const checkNow = () => act(async () => {
+  const r = await post<Orders & { taken: string | null }>("/api/settings/radiomanager/orders/check");
+  toast(r.taken === null ? t("settings.orders.empty") : t("settings.orders.taken", { subject: r.taken }));
+  return r;
+});
 
 onMounted(() => {
   load();

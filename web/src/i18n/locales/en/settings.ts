@@ -236,6 +236,8 @@ export default {
     pickSeries: "Series that makes the orders",
     enabled: "Receive orders",
     check: "read the queue now",
+    empty: "Queue read: no order waiting on the server.",
+    taken: "Order taken: {subject}",
     running: "In production: {subject}",
     failed: "The last order stopped: {error}. It will be resumed on the next round.",
     delivered: "handed in (short no. {id}, {min} min)",
