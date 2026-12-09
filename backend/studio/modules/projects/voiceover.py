@@ -696,6 +696,15 @@ def _assemble(pid: str, items: list[dict]) -> list[dict]:
     return pieces
 
 
+def spans(pieces: list[dict]) -> dict[str, list[float]]:
+    """Les bornes de chaque séquence dans la voix entière, d'après ses morceaux : {séquence: [début, fin]}."""
+    out: dict[str, list[float]] = {}
+    for piece in pieces:
+        first = out.get(piece["sequence"], [piece["start"]])[0]
+        out[piece["sequence"]] = [first, piece["end"]]
+    return out
+
+
 def run_render(ctx: TaskContext) -> None:
     from ..transcript import tasks as transcript
 
@@ -809,6 +818,9 @@ def run_render(ctx: TaskContext) -> None:
     data["render"] = {"print": _render_print(pid, data, project, items, voice_id), "at": time.time(),
                       "seconds": measures["duree_s"], "missing": measures.get("passages_non_dits", []),
                       "redone": redone, "shown": (measures.get("affichage") or {}).get("gardes", []),
+                      # le découpage du short, pour qui doit désigner une séquence ou une image (le dépôt, une reprise)
+                      "spans": {sid: [round(t, 2) for t in span] for sid, span in spans(pieces[0]).items()},
+                      "images": {sid: [v["path"].stem for v in found] for sid, found in selected_images().items()},
                       "shown_error": (measures.get("affichage") or {}).get("erreur"),
                       "timings": {k: measures.get(k) for k in ("transcription_s", "video_source_s", "rendu_s")}}
     _write(pid, data)

@@ -306,13 +306,14 @@ ONE_SCHEMA = {
 }
 
 
-def start_rewrite(pid: str, sid: str, instruction: str) -> None:
-    """« Réécrire cette séquence » : l'assistant la reprend seule, d'après une consigne."""
+def start_rewrite(pid: str, sid: str, instruction: str, limit: int = MAX_INSTRUCTION) -> None:
+    """« Réécrire cette séquence » : l'assistant la reprend seule, d'après une consigne. `limit` : la longueur
+    admise, plus large pour une reprise qui réunit plusieurs remarques sur la séquence."""
     instruction = " ".join(str(instruction or "").split())
     if not instruction:
         raise ValueError("dis ce qu'il faut changer dans cette séquence")
-    if len(instruction) > MAX_INSTRUCTION:
-        raise ValueError(f"consigne trop longue ({MAX_INSTRUCTION} caractères au plus)")
+    if len(instruction) > limit:
+        raise ValueError(f"consigne trop longue ({limit} caractères au plus)")
     if not any(s["id"] == sid for s in voiceover.sequences(pid)):
         raise ValueError("séquence inconnue")
     job = _job(pid)

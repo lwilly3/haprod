@@ -40,6 +40,8 @@ SCRIPT_CHARS, SEGMENTS, SUMMARY_CHARS = 20000, 500, 600
 CHECKS, CHECK_CHARS = 60, 500
 # les défauts que le studio détecte lui-même sur la vidéo rendue : le serveur exige alors une validation humaine
 ALERTS, ALERT_CHARS = 20, 500
+# le découpage du short et le compte rendu d'une reprise (cadrage des shorts, § 9.3 quinquies)
+SEQUENCES, SEQUENCE_IMAGES, SEQUENCE_CHARS, NOTE_CHARS = 60, 12, 4000, 300
 # les rubriques du studio sont celles des cartes info du serveur : il reçoit leur nom
 CATEGORIES = {"infos": "Infos", "cameroun": "Cameroun", "afrique": "Afrique", "international": "International",
               "politique": "Politique", "economie": "Économie", "societe": "Société", "sport": "Sport",
@@ -202,16 +204,55 @@ def open_checks(pid: str) -> list[str]:
     return out[:CHECKS]
 
 
+def sequences(pid: str) -> list[dict]:
+    """Le découpage du short rendu : chaque séquence avec son texte, ses bornes et les images qu'elle montre.
+    La rédaction s'en sert pour dire où corriger. Vide quand le rendu ne l'a pas gardé, ou n'est pas celui de ce
+    script."""
+    from . import visuals
+
+    render = voiceover._read(pid).get("render") or {}
+    found, shown = render.get("spans") or {}, render.get("images") or {}
+    items = voiceover.sequences(pid) if found else []
+    if not items or len(items) > SEQUENCES or any(s["id"] not in found for s in items):
+        return []
+    known = {v["id"]: v for v in visuals._read(pid)}
+    out = []
+    for s in items:
+        start, end = (round(float(t), 2) for t in found[s["id"]])
+        images = [{"id": vid[:80], "label": " ".join(str(known[vid].get("caption") or known[vid].get("name") or "Image").split())[:200]}
+                  for vid in shown.get(s["id"]) or [] if vid in known]
+        out.append({"id": s["id"][:80], "title": s["title"][:200], "text": _cut(s["text"], SEQUENCE_CHARS),
+                    "start": start, "end": max(end, start), "images": images[:SEQUENCE_IMAGES]})
+    return out
+
+
+def sequence_at(spans: dict, at: float) -> str | None:
+    """La séquence dite à cet instant du short, sinon la plus proche."""
+    gap = lambda span: max(float(span[0]) - at, at - float(span[1]), 0)  # noqa: E731
+    return min(spans, key=lambda sid: gap(spans[sid])) if spans else None
+
+
+def rework_result(project: dict) -> list[dict]:
+    """Ce que le studio a fait de chaque remarque de la reprise dont ce short vient (series/orders.py)."""
+    order = project.get("order") if isinstance(project.get("order"), dict) else {}
+    return [{"id": r["id"], "status": "applied" if r.get("status") == "applied" else "not_applied",
+             "note": _cut(" ".join(str(r["note"]).split()), NOTE_CHARS) if r.get("note") else None}
+            for r in order.get("rework_result") or [] if isinstance(r, dict) and isinstance(r.get("id"), int)]
+
+
 def alerts(pid: str) -> list[dict]:
     """Les défauts de la vidéo rendue : les passages du script que la voix ne dit pas, même après avoir été
-    redits. Les doutes sur le fond, eux, sont dans les points à vérifier."""
-    missing = (voiceover._read(pid).get("render") or {}).get("missing") or []
+    redits, avec leur séquence quand le rendu a gardé le découpage. Les doutes sur le fond, eux, sont dans les
+    points à vérifier."""
+    render = voiceover._read(pid).get("render") or {}
+    missing, spans = render.get("missing") or [], render.get("spans") or {}
     out = []
     for passage in missing[:ALERTS]:
         found = re.fullmatch(r"(.*) \(vers ([\d.]+) s\)", str(passage))
         words, at = (found.group(1), found.group(2).replace(".", ",")) if found else (str(passage), "")
         message = f"La voix ne dit pas « {words} »" + (f", vers {at} s du short" if at else "") + " : à écouter avant toute décision."
-        out.append({"code": "voice_missing_words", "message": _cut(message, ALERT_CHARS)})
+        sid = sequence_at(spans, float(found.group(2))) if found else None
+        out.append({"code": "voice_missing_words", "message": _cut(message, ALERT_CHARS), **({"sequence_id": sid[:80]} if sid else {})})
     return out
 
 
@@ -226,7 +267,8 @@ def declaration(pid: str, project: dict, texts: dict, platforms: list[str], uplo
     if not kept:
         raise ValueError("la sortie n'a de texte pour aucune des plateformes du serveur : refais-la")
     extras = {name: value for name, value in (("script", spoken(pid, project)), ("topic", subject(pid, project)),
-                                              ("open_checks", open_checks(pid)), ("alerts", alerts(pid))) if value}
+                                              ("open_checks", open_checks(pid)), ("alerts", alerts(pid)),
+                                              ("sequences", sequences(pid)), ("rework_result", rework_result(project))) if value}
     return {
         **extras,
         "upload_ids": upload_ids,

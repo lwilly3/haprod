@@ -182,6 +182,23 @@ class ShortDepositTests(unittest.TestCase):
         with patch.object(deposit.voiceover, "_read", lambda pid: {"render": {"missing": ["réforme ou (vers 44.4 s)"]}}):
             self.assertEqual(deposit.alerts("p"), [{"code": "voice_missing_words",
                              "message": "La voix ne dit pas « réforme ou », vers 44,4 s du short : à écouter avant toute décision."}])
+        # le découpage gardé par le rendu part avec le dépôt ; une alerte désigne sa séquence
+        from studio.modules.projects import visuals
+        self.assertNotIn("sequences", short)
+        self.assertNotIn("rework_result", short)
+        render = {"missing": ["réforme ou (vers 6.4 s)"], "spans": {"s1": [0, 4.21], "s2": [4.5, 9]}, "images": {"s2": ["a", "parti"]}}
+        with patch.object(deposit.voiceover, "_read", lambda pid: {"render": render}), \
+                patch.object(deposit.voiceover, "sequences", lambda pid: [{"id": "s1", "title": "Accroche", "text": "Un."},
+                                                                          {"id": "s2", "title": "", "text": "Deux."}]), \
+                patch.object(visuals, "_read", lambda pid: [{"id": "a", "caption": " Le  Sénat ", "name": "a.jpg"}]):
+            self.assertEqual(deposit.sequences("p"), [
+                {"id": "s1", "title": "Accroche", "text": "Un.", "start": 0.0, "end": 4.21, "images": []},
+                {"id": "s2", "title": "", "text": "Deux.", "start": 4.5, "end": 9.0, "images": [{"id": "a", "label": "Le Sénat"}]}])
+            self.assertEqual(deposit.alerts("p")[0]["sequence_id"], "s2")
+        done = {"order": {"id": 12, "rework_result": [{"id": 1, "status": "applied", "note": None},
+                                                      {"id": 2, "status": "not_applied", "note": " Aucune  image "}, {"id": "x"}]}}
+        self.assertEqual(deposit.rework_result(done), [{"id": 1, "status": "applied", "note": None},
+                                                       {"id": 2, "status": "not_applied", "note": "Aucune image"}])
         self.assertIsNone(short["order_id"])
         self.assertEqual(deposit.declaration("p", {"order": {"id": 12}}, TEXTS, ["facebook"], [1])["order_id"], 12)
         # sans texte dit ni sujet connus, ces champs facultatifs ne partent pas

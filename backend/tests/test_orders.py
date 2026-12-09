@@ -20,7 +20,7 @@ class Context:
 
 class Job:
     def __init__(self, finished=True):
-        self.finished, self.state, self.progress = finished, {}, 0.0
+        self.finished, self.state, self.progress, self.status = finished, {}, 0.0, "done"
 
 
 class OrderTests(unittest.TestCase):
@@ -151,11 +151,109 @@ class OrderTests(unittest.TestCase):
             orders.run(Context({**rework, "order_id": 12}))
         self.assertIn("n'existe pas", self.posts()[-1][1]["detail"])
 
+    def test_remarks_are_applied_on_their_sequence_and_reported(self):
+        from studio.modules.projects import visuals, visuals_search, voiceover, voiceover_chain
+
+        orders.save(True, "serie")
+        stored, remade, reworded, planned, resaid = {}, [], [], [], []
+        texts = {"s1": "Un.", "s2": "Deux.", "s3": "Trois."}
+        images = [{"id": "a", "file": "a.jpg", "sequence": "s2", "pinned": False, "found": {}, "checked": True},
+                  {"id": "b", "file": "b.jpg", "sequence": "s2", "pinned": False, "found": {}, "checked": True},
+                  {"id": "c", "file": "c.jpg", "sequence": "s3", "pinned": True}]
+
+        class Editing:
+            def __enter__(self): return stored
+            def __exit__(self, *args): return False
+
+        def reword(ctx, oid, pid, sid, wish):
+            reworded.append((sid, wish))
+            return {"s1": True, "s2": False}[sid]
+
+        def search(pid, auto, sequence=None, hint="", review=False):
+            # la recherche d'une séquence détache ce qui n'est pas épinglé, puis pose ce qu'elle trouve
+            if sequence == "s3":
+                raise ValueError("40 images au plus")
+            for v in images:
+                if v["sequence"] == sequence and not v["pinned"]:
+                    v["sequence"] = None
+            images.append({"id": "n", "file": "n.jpg", "sequence": sequence, "pinned": False, "found": {}, "checked": True, "review": True})
+
+        remarks = [{"id": 1, "sequence_id": "s1", "at": None, "type": "text", "text": "Dire milliards."},
+                   {"id": 2, "sequence_id": "s2", "at": None, "type": "voice", "text": "Le mot budget manque."},
+                   {"id": 3, "sequence_id": "s2", "at": None, "type": "text", "text": "Autre chose."},
+                   {"id": 4, "sequence_id": "s2", "at": None, "type": "image", "action": "replace", "image_id": "a", "text": "Le Sénat"},
+                   {"id": 5, "sequence_id": "s3", "at": None, "type": "image", "image_id": "c", "text": "Autre photo"},
+                   {"id": 6, "sequence_id": "parti", "at": None, "type": "voice", "text": "…"},
+                   {"id": 7, "sequence_id": None, "at": 1.0, "type": "image", "action": "remove", "text": ""},
+                   {"id": 8, "sequence_id": "s1", "at": None, "type": "carte", "text": "…"}]
+        order = {**ORDER, "order_id": 20, "instructions": "",
+                 "rework": {"short_id": 4, "client_ref": "projet", "alerts": [], "rewrite": False, "remarks": remarks}}
+        with patch.object(orders.projects, "editing", lambda pid: Editing()), \
+                patch.object(orders, "_remake", lambda ctx, oid, pid, **options: remade.append(options)), \
+                patch.object(orders, "_reword", reword), patch.object(orders, "_unsaid", lambda pid: []), \
+                patch.object(orders, "_wait", lambda *args: Job()), patch.object(orders, "_spans", lambda pid: {"s1": [0, 4], "s2": [4, 9]}), \
+                patch.object(voiceover, "sequences", lambda pid: [{"id": k, "title": k, "text": v} for k, v in texts.items()]), \
+                patch.object(voiceover, "start_voice", lambda pid, ids: resaid.append(ids)), \
+                patch.object(voiceover, "_job", lambda pid, kind: Job()), \
+                patch.object(voiceover_chain, "_plan", lambda ctx, pid, montage: planned.append(montage)), \
+                patch.object(visuals, "_read", lambda pid: images), patch.object(visuals, "_write", lambda pid, items: None), \
+                patch.object(visuals_search, "start", search), patch.object(visuals_search, "_job", lambda pid: Job()), \
+                patch.object(visuals_search, "view", lambda pid: {"sequences": {}}):
+            orders.run(Context(order))
+            result = {r["id"]: (r["status"], r["note"]) for r in stored["order"]["rework_result"]}
+            # le texte et la voix : une seule réécriture par séquence, avec toutes ses remarques
+            self.assertEqual([sid for sid, _ in reworded], ["s1", "s2"])
+            self.assertIn("Le mot budget manque.", reworded[1][1])
+            self.assertIn("Autre chose.", reworded[1][1])
+            self.assertEqual(result[1], ("applied", None))
+            # un texte resté le même : la voix est refaite quand même, la correction de texte n'est pas faite
+            self.assertEqual((result[2][0], result[3][0], resaid), ("applied", "not_applied", [["s2"]]))
+            # l'image visée cède sa place à la nouvelle, au même rang ; sa voisine ne bouge pas
+            self.assertEqual(result[4], ("applied", None))
+            self.assertEqual([(v["id"], v["sequence"], v["pinned"]) for v in images[:3]],
+                             [("n", "s2", True), ("a", None, False), ("b", "s2", False)])
+            # rien de trouvé : l'ancienne image reste, et la remarque le dit
+            self.assertEqual((result[5][0], images[3]["sequence"], images[3]["pinned"]), ("not_applied", "s3", True))
+            self.assertIn("l'ancienne image reste", result[5][1])
+            # une séquence qui n'est plus là, un type inconnu : dits, sans refuser la commande
+            self.assertIn("n'est plus dans le projet", result[6][1])
+            self.assertIn("type", result[8][1])
+            # un instant désigne sa séquence ; elle ne montre aucune image à retirer
+            self.assertEqual(result[7], ("not_applied", "la séquence ne montre aucune image"))
+            # le script n'est pas réécrit, et sans consigne générale aucun réglage ne bouge
+            self.assertEqual((remade, planned), ([{}], []))
+            self.assertEqual(self.posts()[-1][0], "/studio/orders/20/progress")
+            # aucune remarque applicable : la commande est refusée, avec la raison
+            orders.run(Context({**order, "order_id": 21, "rework": {**order["rework"], "remarks": remarks[5:6]}}))
+            self.assertEqual(self.posts()[-1][0], "/studio/orders/21/refuse")
+            self.assertIn("n'est plus dans le projet", self.posts()[-1][1]["detail"])
+            # les consignes générales règlent le short sans réécrire le script ; « tout refaire » le réécrit
+            orders.run(Context({**order, "order_id": 22, "instructions": "Plus posé", "rework": {**order["rework"], "remarks": []}}))
+            self.assertEqual((remade[-1], planned), ({}, ["Plus posé"]))
+            orders.run(Context({**order, "order_id": 23, "instructions": "Plus posé", "rework": {**order["rework"], "rewrite": True}}))
+            self.assertEqual(remade[-1], {"rewrite": True, "full": True, "montage": "Plus posé"})
+
+    def test_a_reworded_sequence_keeps_its_images(self):
+        from studio.modules.projects import visuals, voiceover, voiceover_chain
+
+        texts = {"s1": "Avant."}
+        images = [{"id": "a", "sequence": "s1", "pinned": False}, {"id": "b", "sequence": None, "pinned": False}]
+
+        def rewrite(pid, sid, instruction, limit=0):
+            # la réécriture change le texte et détache l'image que l'assistant avait posée
+            texts[sid], images[0]["sequence"] = "Après.", None
+
+        with patch.object(voiceover, "sequences", lambda pid: [{"id": k, "title": "", "text": v} for k, v in texts.items()]), \
+                patch.object(visuals, "_read", lambda pid: images), patch.object(visuals, "_write", lambda pid, items: None), \
+                patch.object(voiceover_chain, "start_rewrite", rewrite), patch.object(orders, "_wait", lambda *args: Job()):
+            self.assertTrue(orders._reword(Context(ORDER), 7, "projet", "s1", "Reformule"))
+        self.assertEqual([v["sequence"] for v in images], ["s1", None])
+
     def test_the_studio_says_what_it_is_and_what_it_is_doing(self):
         orders.save(True, "serie", "  Mac du   studio ")
         orders.check()
         said = self.contacts()[0]
-        self.assertEqual((said["contract"], said["state"], said["capabilities"]), (2, "ready", ["pause", "emergency"]))
+        self.assertEqual((said["contract"], said["state"], said["capabilities"]), (2, "ready", ["pause", "emergency", "rework_remarks"]))
         self.assertEqual(said["installation"]["name"], "Mac du studio")
         self.assertEqual(said["installation"]["version"], "a1b2c3d")
         self.assertIn(said["installation"]["platform"], ("macos", "windows", "linux"))
