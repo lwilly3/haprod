@@ -22,14 +22,14 @@ class VoiceTuningTests(unittest.TestCase):
 
     def test_an_old_card_keeps_the_original_haprod_settings(self):
         self.assertEqual(voices.tuning("voix-0000aaaa"), {"temperature": 0.3, "steps": 1, "preset": "haprod"})
-        self.assertEqual(voices.tuning_print("voix-0000aaaa"), "")
+        self.assertEqual(voices.values_print(voices.tuning("voix-0000aaaa")), "")
 
     def test_the_radio_preset_changes_the_print(self):
         voices.set_tuning("voix-0000aaaa", {"preset": "radiodj"})
         self.assertEqual(voices.tuning("voix-0000aaaa")["temperature"], 0.7)
-        self.assertEqual(voices.tuning_print("voix-0000aaaa"), "|t0.7s1")
+        self.assertEqual(voices.values_print(voices.tuning("voix-0000aaaa")), "|t0.7s1")
         voices.set_tuning("voix-0000aaaa", {"preset": "haprod"})
-        self.assertEqual(voices.tuning_print("voix-0000aaaa"), "")
+        self.assertEqual(voices.values_print(voices.tuning("voix-0000aaaa")), "")
 
     def test_custom_values_and_limits(self):
         self.assertEqual(voices.set_tuning("voix-0000aaaa", {"temperature": 0.5, "steps": 2})["preset"], "custom")
@@ -50,6 +50,36 @@ class VoiceTuningTests(unittest.TestCase):
             self.assertEqual(voices.tuning("voix-1111bbbb")["preset"], "radiodj")
             voices.import_files([("voix-0000aaaa.wav", wav), ("voix-0000aaaa.json", json.dumps({"nom": "willy4", "accord_de": "W"}).encode())])
             self.assertEqual(voices.tuning("voix-0000aaaa")["preset"], "haprod")
+
+    def test_a_voice_setting_changed_applies_to_new_episodes_only(self):
+        from studio.modules.projects import voiceover
+
+        voices.set_tuning("voix-0000aaaa", {"preset": "radiodj"})
+        radio, origin = {"temperature": 0.7, "steps": 1}, {"temperature": 0.3, "steps": 1}
+        script = [{"id": "s1", "title": "", "text": "Deux pylônes dans l'Adamaoua."}]
+        with patch.object(voiceover, "sequences", return_value=script):
+            # un épisode qui n'a encore rien dit prend le réglage actuel de la voix
+            self.assertEqual(voiceover._tuning("p", {"sequences": {}, "tunings": {}}, "voix-0000aaaa"), radio)
+            # un épisode dit avec cette voix avant les réglages garde ceux de haprod d'origine : rien n'y passe « à refaire »
+            done = {"said": voiceover._said(script[0]["text"], "voix-0000aaaa", origin)}
+            said = {"sequences": {"s1": done}, "tunings": {}}
+            self.assertEqual(voiceover._tuning("p", said, "voix-0000aaaa"), origin)
+            # le même épisode passé à une autre voix prend le réglage actuel de celle-ci
+            other = {"sequences": {"s1": {"said": voiceover._said(script[0]["text"], "voix-autre", origin)}}, "tunings": {}}
+            self.assertEqual(voiceover._tuning("p", other, "voix-0000aaaa"), radio)
+            # un épisode commencé garde son réglage, même si la voix en change
+            pinned = {"sequences": {"s1": {}}, "tunings": {"voix-0000aaaa": radio}}
+            voices.set_tuning("voix-0000aaaa", {"preset": "haprod"})
+            self.assertEqual(voiceover._tuning("p", pinned, "voix-0000aaaa"), radio)
+            # changer de voix dans l'épisode prend le réglage de la nouvelle voix
+            voices.set_tuning("voix-0000aaaa", {"preset": "radiodj"})
+            self.assertEqual(voiceover._tuning("p", {"sequences": {}, "tunings": {"voix-autre": origin}}, "voix-0000aaaa"), radio)
+            # aller-retour : un ancien épisode dit par cette voix à 0,3, puis une séquence dite par une autre voix ;
+            # revenir à la première garde 0,3, rien n'y passe « à refaire »
+            back = {"sequences": {"s1": done}, "tunings": {"voix-autre": radio}}
+            self.assertEqual(voiceover._tuning("p", back, "voix-0000aaaa"), origin)
+        self.assertEqual(voices.values_print(origin), "")
+        self.assertEqual(voices.values_print(radio), "|t0.7s1")
 
 
 if __name__ == "__main__":

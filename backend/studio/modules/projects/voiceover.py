@@ -78,7 +78,11 @@ def _read(pid: str) -> dict:
             "motion_profile": data.get("motion_profile") if data.get("motion_profile") in motion_presets.PROFILES else "auto",
             "topic": _topic(data),
             "backdrop_off": bool(data.get("backdrop_off")),
-            "render": data.get("render"), "publish": data.get("publish") or {}}
+            "render": data.get("render"), "publish": data.get("publish") or {},
+            # pour chaque voix qui a parlé dans l'épisode, les réglages avec lesquels elle a commencé :
+            # {voix: {"temperature", "steps"}}
+            "tunings": {k: v for k, v in (data.get("tunings") or {}).items() if isinstance(v, dict)}
+            if isinstance(data.get("tunings"), dict) else {}}
 
 
 def _topic(data: dict) -> str | None:
@@ -171,21 +175,50 @@ def _voice(data: dict) -> str | None:
     return data["voice"] if data["voice"] in known else voices.default()
 
 
-def _said(text: str, voice_id: str | None) -> str:
-    """L'empreinte des morceaux dits : le texte tel que la voix le reçoit, la voix, le modèle."""
+def _tuning(pid: str, data: dict, voice_id: str | None) -> dict:
+    """Les réglages de la voix pour cet épisode : {"temperature", "steps"}. Un épisode garde ceux avec lesquels
+    il a commencé à être dit, même si la voix change de réglage ensuite : changer le réglage d'une voix ne vaut
+    que pour les épisodes qui n'ont encore rien dit avec elle. Un épisode dit avant les réglages garde ceux de
+    haprod d'origine pour les séquences que cette voix y a dites ; une autre voix y prend son réglage actuel. Le
+    réglage est gardé voix par voix : passer à une autre voix puis revenir ne change rien."""
+    pinned = data["tunings"].get(voice_id) if voice_id else None
+    if pinned and pinned.get("temperature") in voices.TEMPERATURES and pinned.get("steps") in voices.STEPS:
+        return {"temperature": float(pinned["temperature"]), "steps": int(pinned["steps"])}
+    if not voice_id or (data["sequences"] and _said_before(pid, data, voice_id)):
+        return voices.legacy()
+    try:
+        current = voices.tuning(voice_id)
+    except ValueError:
+        return voices.legacy()
+    return {"temperature": current["temperature"], "steps": current["steps"]}
+
+
+def _said_before(pid: str, data: dict, voice_id: str) -> bool:
+    """Une séquence au moins de l'épisode a été dite avec cette voix, au réglage de haprod d'origine."""
+    legacy = voices.legacy()
+    for s in sequences(pid):
+        done = data["sequences"].get(s["id"]) or {}
+        if done and (done.get("said") == _said(s["text"], voice_id, legacy)
+                     or done.get("print") in {_print(s["text"], voice_id, p, legacy) for p in PACES}):
+            return True
+    return False
+
+
+def _said(text: str, voice_id: str | None, tuning: dict) -> str:
+    """L'empreinte des morceaux dits : le texte tel que la voix le reçoit, la voix, le modèle, ses réglages."""
     said = pronunciation.speak(text)["text"]
     model = speech.MODELS.get(settings.language(), "")
-    # les réglages de la voix : rien tant qu'ils sont ceux de haprod d'origine (voices.tuning_print)
-    return hashlib.sha1(f"{said}|{voice_id}|{model}{voices.tuning_print(voice_id)}".encode("utf-8")).hexdigest()[:16]
+    # les réglages de la voix : rien tant qu'ils sont ceux de haprod d'origine (voices.values_print)
+    return hashlib.sha1(f"{said}|{voice_id}|{model}{voices.values_print(tuning)}".encode("utf-8")).hexdigest()[:16]
 
 
-def _print(text: str, voice_id: str | None, pace: str = "normal") -> str:
+def _print(text: str, voice_id: str | None, pace: str, tuning: dict) -> str:
     """L'empreinte de ce qui a été dit : les morceaux, et le rythme auquel ils sont assemblés. Le tempo ordinaire
     garde l'empreinte d'avant les tempos."""
     said = pronunciation.speak(text)["text"]
     model = speech.MODELS.get(settings.language(), "")
     tempo = "" if pace == "normal" else f"|{pace}"
-    return hashlib.sha1(f"{said}|{voice_id}|{model}{voices.tuning_print(voice_id)}|r{speech.RHYTHM}{tempo}".encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha1(f"{said}|{voice_id}|{model}{voices.values_print(tuning)}|r{speech.RHYTHM}{tempo}".encode("utf-8")).hexdigest()[:16]
 
 
 def _audio(pid: str, sid: str) -> Path:
@@ -470,10 +503,11 @@ def _render_print(pid: str, data: dict, project: dict, items: list[dict], voice_
     from . import visuals, voiceover_editorial
 
     stamp = lambda path: f"{path.name}:{path.stat().st_mtime_ns}" if path else ""  # noqa: E731
+    tuning = _tuning(pid, data, voice_id)
     parts = [short.RENDER_VERSION, f"motion:{motion.VERSION}", json.dumps(voiceover_editorial.effective_plans(pid, items), sort_keys=True),
              # le profil avec ses valeurs réglées : les changer dans les Réglages rend le short à refaire
              str(data["motion_on"]), json.dumps(motion_presets.profile(_motion_profile(data)), sort_keys=True),
-             *(_print(s["text"], voice_id, data["pace"]) for s in items), _title(data, project), _kicker(data, project),
+             *(_print(s["text"], voice_id, data["pace"], tuning) for s in items), _title(data, project), _kicker(data, project),
              str(data["numbers"]), stamp(music(pid)) if data["music_on"] else "sans musique", _background_stamp(pid),
              *([shown] if (shown := visuals.stamp(pid)) else []),
              json.dumps(visuals.render_cards(pid, items), sort_keys=True, ensure_ascii=False),
@@ -484,6 +518,7 @@ def _render_print(pid: str, data: dict, project: dict, items: list[dict], voice_
 def view(pid: str, project: dict) -> dict:
     data, items = _read(pid), sequences(pid)
     voice_id = _voice(data)
+    tuning = _tuning(pid, data, voice_id)
     rows = []
     # ce que la trame attend de chaque séquence (script.py) ; un épisode d'avant la trame la reçoit ici
     outline = ((project.get("series") or {}).get("charter") or {}).get("sections") or []
@@ -493,7 +528,7 @@ def view(pid: str, project: dict) -> dict:
     for s in items:
         done = data["sequences"].get(s["id"])
         ready = bool(done) and _audio(pid, s["id"]).is_file()
-        fresh = ready and done["print"] == _print(s["text"], voice_id, data["pace"])
+        fresh = ready and done["print"] == _print(s["text"], voice_id, data["pace"], tuning)
         rows.append({**s, "words": len(s["text"].split()), "status": "ready" if fresh else "stale" if ready else "todo",
                      "seconds": done["seconds"] if ready else None, "warnings": done.get("warnings", []) if fresh else [],
                      "at": done.get("at") if ready else None,
@@ -601,6 +636,7 @@ def start_voice(pid: str, ids: list[str] | None) -> None:
     speech.model()
     data = _read(pid)
     voice_id = _voice(data)
+    tuning = _tuning(pid, data, voice_id)
     if not voice_id:
         raise ValueError("aucune voix dans le studio : importe-en une dans Réglages, onglet Voix")
     items = sequences(pid)
@@ -608,7 +644,7 @@ def start_voice(pid: str, ids: list[str] | None) -> None:
     if ids is None:
         ids = [s["id"] for s in items
                if not (data["sequences"].get(s["id"]) and _audio(pid, s["id"]).is_file()
-                       and data["sequences"][s["id"]]["print"] == _print(s["text"], voice_id, data["pace"]))]
+                       and data["sequences"][s["id"]]["print"] == _print(s["text"], voice_id, data["pace"], tuning))]
     ids = [i for i in ids if i in known]
     if not ids:
         raise NothingToSay("aucune séquence à dire : le script n'a pas de texte, ou tout est déjà à jour")
@@ -639,12 +675,15 @@ def cancel(pid: str) -> None:
 def _say(pid: str, sequence: dict, voice_id: str, redo: set[int] | None = None, on_piece=None, check_cancel=None) -> dict:
     """Dit une séquence (ou seulement les morceaux `redo`) et note son état."""
     sid = sequence["id"]
-    pace = _read(pid)["pace"]
+    before = _read(pid)
+    pace, tuning = before["pace"], _tuning(pid, before, voice_id)
     result = speech.synthesize(sequence["text"], voice_id, _audio(pid, sid), pieces_dir=_dir(pid) / "seq" / sid,
-                               redo=redo, on_piece=on_piece, check_cancel=check_cancel, pace=PACES[pace])
+                               redo=redo, on_piece=on_piece, check_cancel=check_cancel, pace=PACES[pace],
+                               tuning=tuning)
     data = _read(pid)
+    data["tunings"] = {**data["tunings"], voice_id: tuning}
     data["sequences"][sid] = {
-        "print": _print(sequence["text"], voice_id, pace), "said": _said(sequence["text"], voice_id),
+        "print": _print(sequence["text"], voice_id, pace, tuning), "said": _said(sequence["text"], voice_id, tuning),
         "seconds": result["seconds"], "at": time.time(),
         "pieces": [{"start": p["start"], "seconds": p["seconds"]} for p in result["pieces"]],
         "warnings": [f"{p['warning']} : « {p['text']} »" for p in result["pieces"] if p["warning"]]}
@@ -667,11 +706,12 @@ def run_voice(ctx: TaskContext) -> None:
 
         # seul le rythme a changé (le tempo de l'épisode) : les morceaux déjà dits sont repris, on ne refait
         # que l'assemblage. Un texte changé donne d'autres morceaux : on ne garde pas ceux de l'ancien
-        done = _read(pid)["sequences"].get(sequence["id"]) or {}
+        state = _read(pid)
+        done, tuning = state["sequences"].get(sequence["id"]) or {}, _tuning(pid, state, voice_id)
         folder = _dir(pid) / "seq" / sequence["id"]
         # (une séquence dite avant les tempos n'a pas `said` : son empreinte, à l'un des tempos, le dit aussi)
-        unchanged = (done.get("said") == _said(sequence["text"], voice_id)
-                     or done.get("print") in {_print(sequence["text"], voice_id, p) for p in PACES})
+        unchanged = (done.get("said") == _said(sequence["text"], voice_id, tuning)
+                     or done.get("print") in {_print(sequence["text"], voice_id, p, tuning) for p in PACES})
         same = unchanged and len(list(folder.glob("*.wav"))) == len(speech.pieces(sequence["text"]))
         if not same:
             shutil.rmtree(folder, ignore_errors=True)

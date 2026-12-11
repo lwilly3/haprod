@@ -86,19 +86,18 @@ def tuning(voice_id: str) -> dict:
     return _tuning(_card(card))
 
 
-def tuning_print(voice_id: str | None) -> str:
-    """Ce que les réglages ajoutent à l'empreinte de ce qui a été dit : rien pour ceux de haprod d'origine, pour
+def values_print(values: dict) -> str:
+    """Ce que des réglages ajoutent à l'empreinte de ce qui a été dit : rien pour ceux de haprod d'origine, pour
     que les séquences déjà dites ne deviennent pas « à refaire »."""
-    if not voice_id:
-        return ""
-    try:
-        values = tuning(voice_id)
-    except ValueError:
-        return ""
     legacy = PRESETS[LEGACY]
     if values["temperature"] == legacy["temperature"] and values["steps"] == legacy["steps"]:
         return ""
     return f"|t{values['temperature']}s{values['steps']}"
+
+
+def legacy() -> dict:
+    """Les réglages de haprod d'origine : {"temperature", "steps"}."""
+    return {k: PRESETS[LEGACY][k] for k in ("temperature", "steps")}
 
 
 def set_tuning(voice_id: str, values: dict) -> dict:

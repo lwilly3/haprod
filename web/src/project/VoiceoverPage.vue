@@ -104,6 +104,8 @@ const sending = ref<number | null>(null);
 
 const voiceJob = computed(() => (view.value?.voice_job?.running ? view.value.voice_job : null));
 const renderJob = computed(() => (view.value?.render_job?.running ? view.value.render_job : null));
+/** Le short présenté est expérimental : visible en développement seulement. */
+const experimental = import.meta.env.DEV;
 const presentedJob = computed(() => (view.value?.presented.job?.running ? view.value.presented.job : null));
 const busy = computed(() => !!voiceJob.value || !!renderJob.value || !!presentedJob.value || !!view.value?.motion.job?.running);
 const waiting = computed(() => view.value?.sequences.filter((s) => s.status !== "ready") ?? []);
@@ -891,8 +893,9 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           </div>
         </div>
       </section>
-      <!-- le short présenté : un second rendu à côté du short, qui ne le remplace pas -->
-      <section class="block">
+      <!-- le short présenté : un second rendu à côté du short, qui ne le remplace pas ; expérimental, il ne
+           s'affiche qu'en développement (pas sur les postes qui reçoivent la version construite) -->
+      <section v-if="experimental" class="block">
         <div class="block-head">
           <span class="h2">{{ t("voiceover.presented.title") }}</span>
           <span v-if="view.presented.render" class="muted small">{{ when(view.presented.render.at) }} · {{ fmtDuration(view.presented.render.seconds) }}</span>
