@@ -57,7 +57,7 @@ def _do(action):
 
 @router.get("")
 def list_chronicles():
-    return {"chronicles": service.list_all(), "settings": service.settings(), "beds": list(service.BEDS),
+    return {"chronicles": service.list_all(), "settings": service.settings(), "beds": list(service.BEDS), "image_modes": list(service.IMAGES),
             "voices": [{"id": v["id"], "nom": v["nom"]} for v in voices.voices()],
             "profiles": [{"key": k, "temperature": p["temperature"], "steps": p["steps"]} for k, p in voices.PROFILES.items()]}
 

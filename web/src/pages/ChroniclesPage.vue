@@ -25,10 +25,11 @@ type Chronicle = {
   render_stale: boolean;
   design?: { base: string; thumbnail: string; cover: string; reasons: string; slides: { topic: string; template: string }[] };
   render?: { at: number; seconds: number; files: Record<string, { file: string; bytes: number }> };
+  design_detail?: { images?: Record<string, { why: string; images: { url: string; page: string; credit: string; license: string; illustration: boolean; shows: string }[] }> };
   jobs: { adapt: Job; voice: Job; render: Job };
 };
 type Listing = { chronicles: { id: string; day: string; title: string; stage: string }[];
-  settings: { voice: string | null; profile: string; bed: string }; beds: string[];
+  settings: { voice: string | null; profile: string; bed: string; images: string }; beds: string[]; image_modes: string[];
   voices: { id: string; nom: string }[]; profiles: { key: string; temperature: number; steps: number }[] };
 
 const { t } = useI18n();
@@ -125,6 +126,9 @@ onBeforeUnmount(() => window.clearInterval(timer));
         </label>
         <select class="input" :value="listing.settings.profile" :aria-label="t('chronicles.profile')" @change="saveSettings({ profile: ($event.target as HTMLSelectElement).value })">
           <option v-for="p in listing.profiles" :key="p.key" :value="p.key">{{ t(`chronicles.profiles.${p.key}`) }} · {{ p.temperature }} · {{ p.steps }}</option>
+        </select>
+        <select class="input" :value="listing.settings.images" :aria-label="t('chronicles.imagesSetting')" :title="t('chronicles.imagesHint')" @change="saveSettings({ images: ($event.target as HTMLSelectElement).value })">
+          <option v-for="m in listing.image_modes" :key="m" :value="m">{{ t(`chronicles.imageModes.${m}`) }}</option>
         </select>
         <select class="input" :value="listing.settings.bed" :aria-label="t('chronicles.bed')" :title="t('chronicles.bedHint')" @change="saveSettings({ bed: ($event.target as HTMLSelectElement).value })">
           <option v-for="b in listing.beds" :key="b" :value="b">{{ t(`chronicles.beds.${b}`) }}</option>
@@ -238,6 +242,21 @@ onBeforeUnmount(() => window.clearInterval(timer));
               <a class="btn sm" :href="fileUrl('video_9x16')" download>9:16 · {{ megabytes(current.render.files.video_9x16.bytes) }}</a>
             </div>
           </div>
+          <div v-if="Object.keys(current.design_detail?.images ?? {}).length" class="found">
+            <span class="h2">{{ t("chronicles.webImages") }}</span>
+            <span class="hint">{{ t("chronicles.webImagesHint") }}</span>
+            <div v-for="(r, uid) in current.design_detail!.images" :key="uid" class="found-row">
+              <b>{{ uid }}</b>
+              <template v-if="r.images.length">
+                <a v-for="(img, i) in r.images" :key="i" :href="img.page" target="_blank" rel="noopener" class="found-img">
+                  <img :src="img.url.replace('/commons/', '/commons/thumb/').replace(/\/([^/]+)$/, '/$1/320px-$1')" :alt="img.shows">
+                  <span>{{ img.shows }}<template v-if="img.illustration"> · {{ t("chronicles.illustration") }}</template></span>
+                  <span class="meta">{{ img.credit }}</span>
+                </a>
+              </template>
+              <span v-else class="muted small">{{ r.why || t("chronicles.noImage") }}</span>
+            </div>
+          </div>
           <div class="media">
             <div v-if="current.render.files.thumbnail_16x9" class="m16">
               <img :src="fileUrl('thumbnail_16x9')" :alt="t('chronicles.thumbnail')">
@@ -287,6 +306,10 @@ onBeforeUnmount(() => window.clearInterval(timer));
 .seg { display: inline-block; margin-right: 8px; font-family: var(--mono); font-size: 11.5px; color: var(--faint); }
 .dst { display: flex; flex-direction: column; gap: 6px; }
 audio { width: 100%; }
+.found { display: flex; flex-direction: column; gap: 8px; }
+.found-row { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; font-size: 13px; }
+.found-img { display: flex; flex-direction: column; gap: 3px; width: 200px; text-decoration: none; color: inherit; }
+.found-img img { width: 200px; height: 112px; object-fit: cover; border-radius: 4px; background: #ddd; }
 .media { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
 .media > div { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .m16 video, .m16 img { width: 560px; max-width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; }

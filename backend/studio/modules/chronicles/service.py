@@ -32,6 +32,7 @@ _ID = re.compile(r"^[0-9a-f]{10}$")
 MAX_TEXT = 20000
 RUBRIC = "La chronique du soir"
 BEDS = ("chronique", "aucune")
+IMAGES = ("libres", "nos-sites")
 CLOSING = re.compile(r"^c['’]était la chronique", re.IGNORECASE)
 
 
@@ -145,7 +146,9 @@ def settings() -> dict:
     profile = raw.get("profile") if raw.get("profile") in voices.PROFILES else "chronique"
     # la nappe sous la voix : celle de la chronique (bed.py), ou aucune
     bed = raw.get("bed") if raw.get("bed") in BEDS else "chronique"
-    return {"voice": voice, "profile": profile, "bed": bed}
+    # les images : celles de nos sites seulement, ou aussi des images libres vérifiées cherchées sur Commons
+    images = raw.get("images") if raw.get("images") in IMAGES else "libres"
+    return {"voice": voice, "profile": profile, "bed": bed, "images": images}
 
 
 def save_settings(values: dict) -> dict:
@@ -154,6 +157,10 @@ def save_settings(values: dict) -> dict:
         if values["voice"] not in {v["id"] for v in voices.voices()}:
             raise ValueError("voix inconnue")
         current["voice"] = values["voice"]
+    if values.get("images") is not None:
+        if values["images"] not in IMAGES:
+            raise ValueError("choix d'images inconnu")
+        current["images"] = values["images"]
     if values.get("bed") is not None:
         if values["bed"] not in BEDS:
             raise ValueError("nappe inconnue")

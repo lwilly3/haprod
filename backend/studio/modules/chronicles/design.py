@@ -330,9 +330,12 @@ def plan(data: dict, found: list[dict]) -> dict:
         reasons.append(f"modèle {base} imposé par les réglages")
     else:
         candidates = [b for b in BASES if b not in excluded] or ["A"]
-        if with_image and len(with_image) * 2 >= len(found) and "C" in candidates and not any(u["grave"] for u in found):
+        # le plein cadre demande des images larges, en paysage : sinon elles passent dans un cadre (A ou B)
+        wide = [u for u in with_image if (u["image"].get("width") or 1600) >= 1280
+                and (u["image"].get("width") or 16) / max(u["image"].get("height") or 9, 1) >= 1.3]
+        if wide and len(wide) * 2 >= len(found) and "C" in candidates and not any(u["grave"] for u in found):
             base = "C"
-            reasons.append("modèle C : la plupart des sujets ont une image libre de droits")
+            reasons.append("modèle C : la plupart des sujets ont une image large, libre de droits")
         elif with_image and previous.get("base") == "A" and "B" in candidates:
             base = "B"
             reasons.append("modèle B : variante claire, la veille était en A")
@@ -362,6 +365,10 @@ def plan(data: dict, found: list[dict]) -> dict:
                                       "S-chiffre": " ; chiffre dit, avec sa base : S-chiffre"}[kind] if figure_slide else "")})
     if not with_image:
         reasons.append("aucune image libre de droits : planches sans image")
+    for u in with_image:
+        if u["image"].get("web"):
+            reasons.append(f"{u['id']} : image libre trouvée sur Commons ({u['image'].get('license')})"
+                           + (", d'illustration" if u["image"].get("illustration") else "") + ", à valider")
     reasons += [f"{s['topic']} : {s['why']}" for s in slides]
     # la vignette
     question = (data.get("adapted") or {}).get("question")

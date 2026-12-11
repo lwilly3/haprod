@@ -18,7 +18,7 @@ from ...core import jobs
 from ...core.system import tool
 from ...core.tasks import TaskContext
 from ..animations import render as hyperframes
-from . import bed, compose, design, service
+from . import bed, compose, design, images, service
 
 KIND = "chronicle_render"
 MAX_SECONDS = 6 * 60
@@ -101,6 +101,17 @@ def run(ctx: TaskContext) -> None:
     stage("relève les titres, lieux et chiffres", 0.02)
     found = design.extract(cid, data, ctx.check_cancel)
     _images(cid, found)
+    searched: dict = {}
+    if service.settings()["images"] == "libres" and any(images.wanted(u) for u in found):
+        stage("cherche des images libres des faits annoncés", 0.03)
+        searched = images.find(cid, found, data["received"]["title"], ctx.check_cancel)
+        for u in found:
+            got = (searched.get(u["id"]) or {}).get("images") or []
+            if got:
+                u["image"] = {k: got[0][k] for k in ("url", "page", "credit", "license", "illustration", "width", "height", "own", "web")}
+                u["image_file"] = got[0]["file"]
+                u["extra_files"] = [g["file"] for g in got[1:]]
+                u["extra_images"] = [{k: g[k] for k in ("credit", "license", "illustration", "page")} for g in got[1:]]
     plan = design.plan(data, found)
     audio = None
     if service.settings()["bed"] != "aucune":
@@ -132,6 +143,9 @@ def run(ctx: TaskContext) -> None:
     data = service.load(cid)
     data["design"] = {k: plan[k] for k in ("base", "thumbnail", "cover", "slides", "reasons")}
     data["design_detail"] = {"plan": plan["plan"], "dropped": plan["dropped"], "highlight": plan["highlight"],
+                             # les images trouvées sur le web : chacune à valider par une personne avant publication
+                             "images": {uid: {"why": r.get("why"), "images": [{k: g[k] for k in ("url", "page", "credit", "license",
+                                        "illustration", "shows")} for g in r.get("images") or []]} for uid, r in searched.items()},
                              "units": [{k: u.get(k) for k in ("id", "label", "place", "figure", "figures", "key_phrase", "grave")} for u in found]}
     data["render"] = {"at": time.time(), "seconds": seconds, "bed": service.settings()["bed"],
                       "voice_print": [v.get("print") for v in (data["voice"].get("segments") or {}).values()],

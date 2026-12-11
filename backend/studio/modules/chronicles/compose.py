@@ -20,6 +20,8 @@ INK, BLUE, PAPER, SIGNAL, GREY = "#0A1628", "#1E56E8", "#F6F7F9", "#FFC42D", "#5
 FORMATS = {"16x9": {"design": (1280, 720), "scale": 1.5}, "9x16": {"design": (540, 960), "scale": 2}}
 STILLS = {"thumbnail_16x9": {"design": (1280, 720), "scale": 1}, "cover_9x16": {"design": (540, 960), "scale": 2}}
 TAIL = 1.5
+# sur une photo, le logo blanc garde une ombre légère : un ciel clair ne l'efface pas
+SHADOW = "filter:drop-shadow(0 1px 6px rgba(0,0,0,.55))"
 FIGURE_SECONDS = 3.5
 FIGURES_SECONDS = 5.0
 MIN_TRANSITION = 1.2
@@ -75,8 +77,54 @@ def logo(color: str, size: int, style: str = "") -> str:
             f'style="width:{round(size * 1.5)}px;height:auto;display:block;{style}">')
 
 
-def image_tag(unit: dict, style: str) -> str:
-    return f'<img src="{h(unit["local_image"])}" alt="" style="object-fit:cover;{style}">' if unit.get("local_image") else ""
+def image_tag(unit: dict, style: str, key: str = "") -> str:
+    """L'image du sujet ; avec `key`, ses images suivantes empilées par-dessus, qui apparaissent en fondu au fil du
+    sujet (build) : deux plans valent mieux qu'une image tenue trente secondes."""
+    if not unit.get("local_image"):
+        return ""
+    files = [unit["local_image"]] + (unit.get("local_extra") or [] if key else [])
+    if len(files) == 1:
+        return f'<img src="{h(files[0])}" alt="" style="object-fit:cover;{style}">'
+    box = style if "position:" in style else style + ";position:relative"
+    return (f'<div style="{box};overflow:hidden">' + "".join(
+        f'<img id="{key}-img{i}" src="{h(f)}" alt="" style="position:absolute;left:0;top:0;width:100%;height:100%;'
+        f'object-fit:cover;opacity:{1 if i == 0 else 0}">' for i, f in enumerate(files)) + "</div>")
+
+
+def heading(unit: dict, place_size: int, label_size: int) -> str:
+    """Le grand titre d'une planche en plein cadre : le lieu précis en capitales ; sans lieu, le titre du sujet à
+    une taille qui tient en deux ou trois lignes (un titre long en capitales géantes ne se lit plus)."""
+    if unit.get("place"):
+        return (f'<div class="in" style="font-family:\'Archivo Black\';font-size:{place_size}px;line-height:1;'
+                f'text-transform:uppercase">{h(unit["place"])}</div>')
+    label = unit.get("label") or ""
+    if not label:
+        return ""
+    size = place_size if len(label) <= 18 else label_size
+    return (f'<div class="in" style="font-family:\'Archivo Black\';font-size:{size}px;line-height:1.08">{h(label)}</div>')
+
+
+def credit_line(image: dict | None) -> str:
+    """« Photo : auteur (licence) », précédé de « Image d'illustration » quand l'image montre une chose du même
+    genre et non la chose même."""
+    if not image:
+        return ""
+    credit = image.get("credit") or ""
+    if image.get("illustration"):
+        return f"Image d'illustration · {credit}" if credit else "Image d'illustration"
+    return f"Photo : {credit}" if credit else ""
+
+
+def credits(unit: dict, key: str) -> str:
+    """Le crédit de chaque image du sujet, superposés : chacun apparaît avec son image (build)."""
+    lines = [credit_line(unit.get("image"))] + [credit_line(x) for x in unit.get("extra_images") or []]
+    if not any(lines):
+        return ""
+    if len(lines) == 1:
+        return h(lines[0])
+    return ('<span style="display:inline-grid">' + "".join(
+        f'<span id="{key}-cr{i}" style="grid-area:1/1;opacity:{1 if i == 0 else 0}">{h(t)}</span>'
+        for i, t in enumerate(lines)) + "</span>")
 
 
 def figure_block(unit: dict, size: int, what_size: int, what_color: str, fid: str) -> str:
@@ -152,7 +200,7 @@ def p_transition(c: dict, u: dict, fmt: str) -> str:
 
 def p_subject(c: dict, u: dict, template: str, fmt: str, key: str, phrase_words: list[dict]) -> str:
     count = f'Sujet {u["n"]} sur {c["count"]}'
-    credit = (u.get("image") or {}).get("credit") or ""
+    credit = credits(u, key)
     label = u["label"] or ""
     vertical = fmt == "9x16"
     phrase = phrase_spans(phrase_words, key) if phrase_words else h(u["key_phrase"])
@@ -180,26 +228,26 @@ def p_subject(c: dict, u: dict, template: str, fmt: str, key: str, phrase_words:
                 + "</div>")
     if template == "C":
         if vertical:
-            return (f'<div class="fill" style="background:{INK}">{image_tag(u, "position:absolute;inset:0;width:100%;height:100%")}</div>'
-                    f'<div class="fill" style="background:linear-gradient(0deg,rgba(10,22,40,.2) 0%,rgba(10,22,40,.85) 30%,rgba(10,22,40,.85) 62%,rgba(10,22,40,0) 85%)"></div>'
+            return (f'<div class="fill" style="background:{INK}">{image_tag(u, "position:absolute;inset:0;width:100%;height:100%", key)}</div>'
+                    f'<div class="fill" style="background:linear-gradient(0deg,rgba(10,22,40,.35) 0%,rgba(10,22,40,.9) 28%,rgba(10,22,40,.9) 66%,rgba(10,22,40,.45) 86%,rgba(10,22,40,.75) 100%)"></div>'
                     f'<div style="position:absolute;left:28px;top:36px;font-size:12px;font-weight:800;letter-spacing:3px;text-transform:uppercase;color:{SIGNAL}">La chronique du soir · {count}</div>'
-                    f'<div style="position:absolute;right:24px;top:24px">{logo("blanc", 56)}</div>'
+                    f'<div style="position:absolute;right:24px;top:24px">{logo("blanc", 56, SHADOW)}</div>'
                     f'<div style="position:absolute;left:32px;right:32px;top:330px;display:flex;flex-direction:column;gap:12px">'
                     f'<div class="in" style="width:48px;height:5px;background:{BLUE}"></div>'
-                    f'<div class="in" style="font-family:\'Archivo Black\';font-size:48px;line-height:1;text-transform:uppercase">{h(u["place"] or label)}</div>'
+                    + heading(u, 48, 28)
                     + (f'<div class="in" style="font-size:24px;font-weight:800;line-height:1.6">{phrase}</div>' if u["key_phrase"] else "")
                     + figure_block(u, 52, 18, "#E3E7EC", f"{key}-fig") + "</div>"
-                    + (f'<div style="position:absolute;left:28px;top:740px;font-size:11px;color:#E3E7EC">Photo : {h(credit)}</div>' if credit else ""))
-        return (f'<div class="fill" style="background:{INK}">{image_tag(u, "position:absolute;inset:0;width:100%;height:100%")}</div>'
-                f'<div class="fill" style="background:linear-gradient(90deg,rgba(10,22,40,.85) 0%,rgba(10,22,40,.45) 50%,rgba(10,22,40,0) 75%)"></div>'
+                    + (f'<div style="position:absolute;left:28px;top:64px;font-size:11px;color:#E3E7EC">{credit}</div>' if credit else ""))
+        return (f'<div class="fill" style="background:{INK}">{image_tag(u, "position:absolute;inset:0;width:100%;height:100%", key)}</div>'
+                f'<div class="fill" style="background:linear-gradient(90deg,rgba(10,22,40,.92) 0%,rgba(10,22,40,.75) 45%,rgba(10,22,40,.15) 80%)"></div>'
                 f'<div style="position:absolute;left:64px;top:48px;font-size:16px;font-weight:800;letter-spacing:4px;text-transform:uppercase;color:#C9D3E3">Chronique du soir · {count}</div>'
-                f'<div style="position:absolute;right:48px;top:36px">{logo("blanc", 72)}</div>'
+                f'<div style="position:absolute;right:48px;top:36px">{logo("blanc", 72, SHADOW)}</div>'
                 f'<div style="position:absolute;left:72px;top:170px;width:720px;display:flex;flex-direction:column;gap:14px">'
                 f'<div class="in" style="width:64px;height:6px;background:{BLUE}"></div>'
-                f'<div class="in" style="font-family:\'Archivo Black\';font-size:68px;line-height:1;text-transform:uppercase">{h(u["place"] or label)}</div>'
+                + heading(u, 68, 40)
                 + (f'<div class="in" style="font-size:30px;font-weight:800;line-height:1.55">{phrase}</div>' if u["key_phrase"] else "")
                 + "</div>"
-                + (f'<div style="position:absolute;right:48px;bottom:132px;font-size:13px;color:#E3E7EC;background:rgba(10,22,40,.7);padding:4px 8px;border-radius:4px">Photo : {h(credit)}</div>' if credit else ""))
+                + (f'<div style="position:absolute;right:48px;bottom:132px;font-size:13px;color:#E3E7EC;background:rgba(10,22,40,.7);padding:4px 8px;border-radius:4px">{credit}</div>' if credit else ""))
     light = template == "B"
     if vertical:
         return (f'<div class="fill" style="background:{PAPER if light else INK}"></div>'
@@ -208,14 +256,14 @@ def p_subject(c: dict, u: dict, template: str, fmt: str, key: str, phrase_words:
                 f'<div style="font-size:13px;font-weight:800;letter-spacing:3px;text-transform:uppercase;color:{BLUE if light else SIGNAL}">La chronique du soir</div>'
                 f'<div style="font-size:13px;font-weight:800;letter-spacing:3px;text-transform:uppercase;color:{GREY if light else "#AFC3F5"}">{count}</div></div>'
                 f'{logo("bleu" if light else "blanc", 52)}</div>'
-                + (f'<div class="in" style="display:flex;flex-direction:column;gap:6px">{image_tag(u, "width:476px;height:260px;border-radius:6px")}'
-                   + (f'<div style="font-size:11px;color:{GREY if light else "#8FA0BC"}">Photo : {h(credit)}</div>' if credit else "") + "</div>")
+                + (f'<div class="in" style="display:flex;flex-direction:column;gap:6px">{image_tag(u, "width:476px;height:260px;border-radius:6px", key)}'
+                   + (f'<div style="font-size:11px;color:{GREY if light else "#8FA0BC"}">{credit}</div>' if credit else "") + "</div>")
                 + (f'<div class="in" style="font-family:\'Archivo Black\';font-size:36px;line-height:1.08">{h(label)}</div>' if label else "")
                 + figure_block(u, 60, 17, GREY if light else "#C9D3E3", f"{key}-fig") + "</div>")
     if light:
         return (f'<div class="fill" style="background:{PAPER}"></div>'
-                f'<div style="position:absolute;left:0;top:0;width:560px;height:720px;overflow:hidden">{image_tag(u, "width:560px;height:720px")}</div>'
-                + (f'<div style="position:absolute;left:20px;top:20px;background:rgba(10,22,40,.75);color:#fff;font-size:12px;padding:4px 8px;border-radius:4px">Photo : {h(credit)}</div>' if credit else "")
+                f'<div style="position:absolute;left:0;top:0;width:560px;height:720px;overflow:hidden">{image_tag(u, "width:560px;height:720px", key)}</div>'
+                + (f'<div style="position:absolute;left:20px;top:20px;background:rgba(10,22,40,.75);color:#fff;font-size:12px;padding:4px 8px;border-radius:4px">{credit}</div>' if credit else "")
                 + f'<div style="position:absolute;left:560px;right:0;top:0;padding:44px 56px;display:flex;flex-direction:column;gap:22px;color:{INK}">'
                 f'<div style="display:flex;justify-content:space-between;align-items:center"><div style="display:flex;align-items:center;gap:12px">'
                 f'<div style="width:4px;height:22px;background:{BLUE}"></div><div style="font-size:17px;font-weight:800;letter-spacing:4px;text-transform:uppercase;color:{BLUE}">{count}</div></div>'
@@ -233,8 +281,8 @@ def p_subject(c: dict, u: dict, template: str, fmt: str, key: str, phrase_words:
             f'<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:28px">'
             + (f'<div class="in" style="font-family:\'Archivo Black\';font-size:48px;line-height:1.06">{h(label)}</div>' if label else "")
             + figure_block(u, 88, 22, "#C9D3E3", f"{key}-fig") + "</div>"
-            + (f'<div class="in" style="width:480px;display:flex;flex-direction:column;gap:8px">{image_tag(u, "width:480px;height:300px;border-radius:6px")}'
-               + (f'<div style="font-size:13px;color:#8FA0BC">Photo : {h(credit)}</div>' if credit else "") + "</div>" if u.get("local_image") else "")
+            + (f'<div class="in" style="width:480px;display:flex;flex-direction:column;gap:8px">{image_tag(u, "width:480px;height:300px;border-radius:6px", key)}'
+               + (f'<div style="font-size:13px;color:#8FA0BC">{credit}</div>' if credit else "") + "</div>" if u.get("local_image") else "")
             + "</div>")
 
 
@@ -564,6 +612,18 @@ def build(directory: Path, data: dict, found: list[dict], plan: dict, fmt: str, 
                 at = max(said[0]["start"] - 0.2, clip["start"])
                 script.append(f'tl.fromTo("#{key}-fig", {{opacity: 0, y: 12}}, {{opacity: 1, y: 0, duration: 0.4, '
                               f'immediateRender: false}}, {at:.3f});')
+        if clip["kind"] == "subject" and u.get("local_extra"):
+            # les images suivantes du sujet, en fondu, à intervalles égaux
+            total_images = 1 + len(u["local_extra"])
+            for i in range(1, total_images):
+                at = clip["start"] + (clip["end"] - clip["start"]) * i / total_images
+                script.append(f'tl.fromTo("#{key}-img{i}", {{opacity: 0}}, {{opacity: 1, duration: 0.8, '
+                              f'immediateRender: false}}, {at:.3f});')
+                # le crédit change avec l'image
+                script.append(f'tl.fromTo("#{key}-cr{i - 1}", {{opacity: 1}}, {{opacity: 0, duration: 0.4, '
+                              f'immediateRender: false}}, {at:.3f});')
+                script.append(f'tl.fromTo("#{key}-cr{i}", {{opacity: 0}}, {{opacity: 1, duration: 0.4, '
+                              f'immediateRender: false}}, {at + 0.4:.3f});')
         if clip["kind"] == "subject":
             box = CAPTION_BOX[fmt][clip["template"]]
             size = 22 if fmt == "9x16" else 28
@@ -725,3 +785,8 @@ def _assets(directory: Path, found: list[dict]) -> None:
         if u.get("image_file"):
             shutil.copy(u["image_file"], target / Path(u["image_file"]).name)
             u["local_image"] = f"assets/{Path(u['image_file']).name}"
+        u["local_extra"] = []
+        for extra in u.get("extra_files") or []:
+            name = f"{u['id']}-{Path(extra).name}"
+            shutil.copy(extra, target / name)
+            u["local_extra"].append(f"assets/{name}")
