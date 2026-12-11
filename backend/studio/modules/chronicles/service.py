@@ -31,6 +31,7 @@ SETTINGS = DIR / "settings.json"
 _ID = re.compile(r"^[0-9a-f]{10}$")
 MAX_TEXT = 20000
 RUBRIC = "La chronique du soir"
+BEDS = ("chronique", "aucune")
 CLOSING = re.compile(r"^c['’]était la chronique", re.IGNORECASE)
 
 
@@ -70,9 +71,9 @@ def list_all() -> list[dict]:
 
 
 def stage(data: dict) -> str:
-    """Où en est la chronique : received, adapted, approved, voiced."""
+    """Où en est la chronique : received, adapted, approved, voiced, rendered."""
     if (data.get("voice") or {}).get("file") and not stale_segments(data):
-        return "voiced"
+        return "rendered" if (data.get("render") or {}).get("files") else "voiced"
     if (data.get("review") or {}).get("approved_at"):
         return "approved"
     if data.get("adapted"):
@@ -142,7 +143,9 @@ def settings() -> dict:
     known = {v["id"] for v in voices.voices()}
     voice = raw.get("voice") if raw.get("voice") in known else voices.default()
     profile = raw.get("profile") if raw.get("profile") in voices.PROFILES else "chronique"
-    return {"voice": voice, "profile": profile}
+    # la nappe sous la voix : celle de la chronique (bed.py), ou aucune
+    bed = raw.get("bed") if raw.get("bed") in BEDS else "chronique"
+    return {"voice": voice, "profile": profile, "bed": bed}
 
 
 def save_settings(values: dict) -> dict:
@@ -151,6 +154,10 @@ def save_settings(values: dict) -> dict:
         if values["voice"] not in {v["id"] for v in voices.voices()}:
             raise ValueError("voix inconnue")
         current["voice"] = values["voice"]
+    if values.get("bed") is not None:
+        if values["bed"] not in BEDS:
+            raise ValueError("nappe inconnue")
+        current["bed"] = values["bed"]
     if values.get("profile") is not None:
         if values["profile"] not in voices.PROFILES:
             raise ValueError("profil de voix inconnu")
@@ -173,7 +180,10 @@ def segments(data: dict) -> list[dict]:
     out = []
     if adapted.get("intro"):
         out.append({"id": "intro", "text": adapted["intro"], "topics": []})
-    topics = {p["id"]: p.get("topics") or [] for p in (data.get("received") or {}).get("paragraphs") or []}
+    received = data.get("received") or {}
+    # sans sujets (texte collé), chaque paragraphe est un sujet : la pause d'un changement de sujet les sépare
+    alone = not received.get("topics")
+    topics = {p["id"]: (p.get("topics") or []) if not alone else [p["id"]] for p in received.get("paragraphs") or []}
     for p in adapted.get("paragraphs") or []:
         if p.get("spoken"):
             out.append({"id": p["id"], "text": p["spoken"], "topics": topics.get(p["id"], [])})
@@ -185,9 +195,14 @@ def segments(data: dict) -> list[dict]:
 
 
 def segment_print(text: str, voice_id: str | None, values: dict) -> str:
+    """L'empreinte de ce qui a été dit : le texte, la voix, son réglage, et le modèle (donc la langue) du moteur."""
     import hashlib
 
-    return hashlib.sha1(f"{text}|{voice_id}|{values['temperature']}|{values['steps']}".encode("utf-8")).hexdigest()[:16]
+    from ..settings import service as settings
+    from ..settings import speech
+
+    model = speech.MODELS.get(settings.language(), "")
+    return hashlib.sha1(f"{text}|{voice_id}|{model}|{values['temperature']}|{values['steps']}".encode("utf-8")).hexdigest()[:16]
 
 
 def stale_segments(data: dict) -> list[str]:

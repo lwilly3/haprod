@@ -1,0 +1,141 @@
+"""
+La fabrication de la vidéo de la chronique : relevé des éléments (design.extract), choix de l'habillage
+(design.plan), puis rendu HyperFrames du 16:9 et du 9:16, de la vignette et de la couverture.
+
+    data/chronicles/<id>/render/<format>/index.html   la composition (refaite à chaque rendu)
+    data/chronicles/<id>/out/video_16x9.mp4, video_9x16.mp4, thumbnail_16x9.jpg, cover_9x16.jpg
+
+Limites du contrat (v3, § 7.5) : 300 Mo par fichier et 6 minutes. Un fichier trop lourd est réencodé à un débit
+plafonné ; une chronique trop longue n'est pas rendue.
+"""
+import shutil
+import subprocess
+import time
+import urllib.request
+from pathlib import Path
+
+from ...core import jobs
+from ...core.system import tool
+from ...core.tasks import TaskContext
+from ..animations import render as hyperframes
+from . import bed, compose, design, service
+
+KIND = "chronicle_render"
+MAX_SECONDS = 6 * 60
+MAX_BYTES = 300 * 1024 * 1024
+# au-delà, la vidéo est réencodée sous ce débit (Mb/s) : de la marge sous 300 Mo jusqu'à six minutes
+SAFE_BYTES = 280 * 1024 * 1024
+FILES = {"video_16x9": "video_16x9.mp4", "video_9x16": "video_9x16.mp4",
+         "thumbnail_16x9": "thumbnail_16x9.jpg", "cover_9x16": "cover_9x16.jpg"}
+
+
+def _job(cid: str) -> jobs.Job | None:
+    found = [j for j in jobs.list_jobs(service.MODULE) if j.kind == KIND and j.payload.get("chronicle") == cid]
+    return found[-1] if found else None
+
+
+def start(cid: str) -> None:
+    data = service.load(cid)
+    if service.stage(data) not in ("voiced", "rendered"):
+        raise ValueError("la voix doit être faite (et à jour) avant l'habillage")
+    if (data["voice"].get("seconds") or 0) + compose.TAIL > MAX_SECONDS:
+        raise ValueError("la chronique dépasse six minutes : le serveur la refuserait")
+    job = _job(cid)
+    if job and not job.finished:
+        raise ValueError("la vidéo est déjà en cours")
+    jobs.create(service.MODULE, KIND, {"chronicle": cid}, {})
+
+
+def _images(cid: str, found: list[dict]) -> None:
+    """Les images de nos sites (`own: true`), téléchargées à part ; une image illisible est laissée de côté."""
+    folder = service._dir(cid) / "images"
+    for u in found:
+        image = u.get("image")
+        if not image:
+            continue
+        suffix = Path(image["url"].split("?")[0]).suffix.lower()
+        target = folder / f"{u['id']}{suffix if suffix in ('.jpg', '.jpeg', '.png', '.webp') else '.jpg'}"
+        if not target.is_file():
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                with urllib.request.urlopen(image["url"], timeout=30) as r:  # noqa: S310 (adresse donnée par le serveur)
+                    target.write_bytes(r.read())
+            except OSError:
+                u["image"] = None
+                continue
+        u["image_file"] = str(target)
+
+
+def _still(directory: Path, out: Path, ctx: TaskContext) -> None:
+    clip = directory / "still.mp4"
+    hyperframes.render(directory, clip, lambda p, s: None, ctx.check_cancel)
+    subprocess.run([tool("ffmpeg"), "-y", "-v", "error", "-ss", "0.25", "-i", str(clip), "-frames:v", "1", "-q:v", "2", str(out)],
+                   check=True)
+    clip.unlink(missing_ok=True)
+
+
+def _cap(path: Path, seconds: float) -> None:
+    """Réencode une vidéo trop lourde à un débit qui tient sous la limite du serveur."""
+    if path.stat().st_size <= SAFE_BYTES:
+        return
+    kbps = int(SAFE_BYTES * 8 / 1000 / max(seconds, 1) * 0.92) - 128
+    smaller = path.with_name(path.stem + ".cap.mp4")
+    subprocess.run([tool("ffmpeg"), "-y", "-v", "error", "-i", str(path), "-c:v", "libx264", "-preset", "medium",
+                    "-b:v", f"{kbps}k", "-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k", "-c:a", "copy", str(smaller)],
+                   check=True)
+    smaller.replace(path)
+
+
+def run(ctx: TaskContext) -> None:
+    cid = ctx.payload["chronicle"]
+    data = service.load(cid)
+    folder = service._dir(cid)
+    out = folder / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    ctx.set_status("working")
+
+    def stage(text: str, progress: float) -> None:
+        ctx.state["activity"], ctx.progress = text, progress
+        ctx.save(force=True)
+
+    stage("relève les titres, lieux et chiffres", 0.02)
+    found = design.extract(cid, data, ctx.check_cancel)
+    _images(cid, found)
+    plan = design.plan(data, found)
+    audio = None
+    if service.settings()["bed"] != "aucune":
+        stage("mêle la nappe à la voix", 0.04)
+        audio = bed.mix(cid, compose.TAIL)
+    steps = [("video_16x9", "16x9", 0.05, 0.5), ("video_9x16", "9x16", 0.5, 0.92)]
+    for name, fmt, low, high in steps:
+        directory = folder / "render" / fmt
+        shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(parents=True)
+        seconds = compose.build(directory, data, found, plan, fmt, audio)
+        target = out / FILES[name]
+
+        def progress(p: float, label: str, low=low, high=high, fmt=fmt) -> None:
+            ctx.progress = low + (high - low) * p
+            ctx.state["activity"] = f"{fmt.replace('x', ':')} · {label}"
+            ctx.save()
+
+        stage(f"{fmt.replace('x', ':')} · préparation", low)
+        hyperframes.render(directory, target, progress, ctx.check_cancel)
+        _cap(target, seconds)
+    for name, progress in (("thumbnail_16x9", 0.94), ("cover_9x16", 0.97)):
+        stage("vignette" if name.startswith("thumbnail") else "couverture", progress)
+        directory = folder / "render" / name
+        shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(parents=True)
+        compose.build_still(directory, data, found, plan, name)
+        _still(directory, out / FILES[name], ctx)
+    data = service.load(cid)
+    data["design"] = {k: plan[k] for k in ("base", "thumbnail", "cover", "slides", "reasons")}
+    data["design_detail"] = {"plan": plan["plan"], "dropped": plan["dropped"], "highlight": plan["highlight"],
+                             "units": [{k: u.get(k) for k in ("id", "label", "place", "figure", "figures", "key_phrase", "grave")} for u in found]}
+    data["render"] = {"at": time.time(), "seconds": seconds, "bed": service.settings()["bed"],
+                      "voice_print": [v.get("print") for v in (data["voice"].get("segments") or {}).values()],
+                      "files": {k: {"file": v, "bytes": (out / v).stat().st_size} for k, v in FILES.items() if (out / v).is_file()}}
+    service.write(data)
+    ctx.progress = 1.0
+    ctx.state["activity"] = None

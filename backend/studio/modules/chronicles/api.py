@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from ...core import jobs
 from ..settings import voices
-from . import adapt, service, voice
+from . import adapt, produce, service, voice
 
 router = APIRouter()
 
@@ -33,7 +33,17 @@ def _view(cid: str) -> dict:
     spoken = data.get("voice") or {}
     return {**data, "stage": service.stage(data), "segments": service.segments(data),
             "stale": service.stale_segments(data) if spoken.get("segments") else [],
-            "jobs": {"adapt": _job_view(adapt._job(cid)), "voice": _job_view(voice._job(cid))}}
+            "render_stale": _render_stale(data),
+            "jobs": {"adapt": _job_view(adapt._job(cid)), "voice": _job_view(voice._job(cid)),
+                     "render": _job_view(produce._job(cid))}}
+
+
+def _render_stale(data: dict) -> bool:
+    """La vidéo ne correspond plus à la voix (texte ou réglage changés depuis)."""
+    done = data.get("render") or {}
+    if not done.get("files"):
+        return False
+    return done.get("voice_print") != [v.get("print") for v in ((data.get("voice") or {}).get("segments") or {}).values()]
 
 
 def _do(action):
@@ -47,7 +57,7 @@ def _do(action):
 
 @router.get("")
 def list_chronicles():
-    return {"chronicles": service.list_all(), "settings": service.settings(),
+    return {"chronicles": service.list_all(), "settings": service.settings(), "beds": list(service.BEDS),
             "voices": [{"id": v["id"], "nom": v["nom"]} for v in voices.voices()],
             "profiles": [{"key": k, "temperature": p["temperature"], "steps": p["steps"]} for k, p in voices.PROFILES.items()]}
 
@@ -124,9 +134,26 @@ def speak(cid: str):
     return _view(cid)
 
 
+@router.post("/{cid}/render")
+def render(cid: str):
+    _do(lambda: produce.start(cid))
+    return _view(cid)
+
+
+@router.get("/{cid}/files/{name}")
+def file(cid: str, name: str):
+    if name not in produce.FILES:
+        raise HTTPException(404, "fichier inconnu")
+    path = _do(lambda: service._dir(cid)) / "out" / produce.FILES[name]
+    if not path.is_file():
+        raise HTTPException(404, "pas encore rendu")
+    return FileResponse(path, media_type="video/mp4" if path.suffix == ".mp4" else "image/jpeg",
+                        filename=f"chronique-{cid}-{produce.FILES[name]}")
+
+
 @router.post("/{cid}/cancel")
 def cancel(cid: str):
-    for job in (adapt._job(cid), voice._job(cid)):
+    for job in (adapt._job(cid), voice._job(cid), produce._job(cid)):
         if job and not job.finished:
             jobs.cancel(job)
     return _view(cid)

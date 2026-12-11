@@ -14,7 +14,7 @@ type Paragraph = { id: string; text: string };
 type AdaptedParagraph = { id: string; source: string; spoken: string; changes: string };
 type Flag = { paragraph: string; sentence: string; why: string };
 type Chronicle = {
-  id: string; source: string; stage: "received" | "adapted" | "approved" | "voiced";
+  id: string; source: string; stage: "received" | "adapted" | "approved" | "voiced" | "rendered";
   received: { day: string; title: string; question: string | null; paragraphs: Paragraph[];
     published_parts: { rubric: string; closing: string; hashtags_line: string } };
   adapted: { intro: string; question: string; closing: string; paragraphs: AdaptedParagraph[]; to_verify: Flag[]; removed: Flag[] } | null;
@@ -22,10 +22,13 @@ type Chronicle = {
   voice: { file?: string; seconds?: number; profile?: string; tuning?: { temperature: number; steps: number };
     missing?: { segment: string; passages: string[] }[] };
   stale: string[];
-  jobs: { adapt: Job; voice: Job };
+  render_stale: boolean;
+  design?: { base: string; thumbnail: string; cover: string; reasons: string; slides: { topic: string; template: string }[] };
+  render?: { at: number; seconds: number; files: Record<string, { file: string; bytes: number }> };
+  jobs: { adapt: Job; voice: Job; render: Job };
 };
 type Listing = { chronicles: { id: string; day: string; title: string; stage: string }[];
-  settings: { voice: string | null; profile: string };
+  settings: { voice: string | null; profile: string; bed: string }; beds: string[];
   voices: { id: string; nom: string }[]; profiles: { key: string; temperature: number; steps: number }[] };
 
 const { t } = useI18n();
@@ -39,16 +42,16 @@ const audioKey = ref(0);
 let timer: number | undefined;
 
 const cid = computed(() => (route.params.cid as string | undefined) || null);
-const running = computed(() => !!(current.value?.jobs.adapt?.running || current.value?.jobs.voice?.running));
+const running = computed(() => !!(current.value?.jobs.adapt?.running || current.value?.jobs.voice?.running || current.value?.jobs.render?.running));
 
 async function loadList() {
   listing.value = await api<Listing>("/api/chronicles");
 }
 async function loadCurrent() {
   if (!cid.value) { current.value = null; return; }
-  const was = current.value?.jobs.voice?.running;
+  const was = current.value?.jobs.voice?.running || current.value?.jobs.render?.running;
   current.value = await api<Chronicle>(`/api/chronicles/${cid.value}`);
-  if (was && !current.value.jobs.voice?.running) audioKey.value++;
+  if (was && !current.value.jobs.voice?.running && !current.value.jobs.render?.running) audioKey.value++;
 }
 async function act(fn: () => Promise<Chronicle>) {
   busy.value = true;
@@ -72,6 +75,9 @@ async function saveSettings(values: Record<string, unknown>) {
 const edit = (segment: string, text: string) => act(() => putJson<Chronicle>(`/api/chronicles/${cid.value}/adapted`, { segment, text }));
 const approve = () => act(() => post<Chronicle>(`/api/chronicles/${cid.value}/approve`));
 const speak = () => act(() => post<Chronicle>(`/api/chronicles/${cid.value}/voice`));
+const renderVideo = () => act(() => post<Chronicle>(`/api/chronicles/${cid.value}/render`));
+const fileUrl = (name: string) => `/api/chronicles/${cid.value}/files/${name}?v=${audioKey.value}`;
+const megabytes = (n: number) => `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} Mo`;
 const readapt = () => act(() => post<Chronicle>(`/api/chronicles/${cid.value}/adapt`));
 const cancel = () => act(() => post<Chronicle>(`/api/chronicles/${cid.value}/cancel`));
 async function remove() {
@@ -119,6 +125,9 @@ onBeforeUnmount(() => window.clearInterval(timer));
         </label>
         <select class="input" :value="listing.settings.profile" :aria-label="t('chronicles.profile')" @change="saveSettings({ profile: ($event.target as HTMLSelectElement).value })">
           <option v-for="p in listing.profiles" :key="p.key" :value="p.key">{{ t(`chronicles.profiles.${p.key}`) }} · {{ p.temperature }} · {{ p.steps }}</option>
+        </select>
+        <select class="input" :value="listing.settings.bed" :aria-label="t('chronicles.bed')" :title="t('chronicles.bedHint')" @change="saveSettings({ bed: ($event.target as HTMLSelectElement).value })">
+          <option v-for="b in listing.beds" :key="b" :value="b">{{ t(`chronicles.beds.${b}`) }}</option>
         </select>
       </div>
     </div>
@@ -206,6 +215,41 @@ onBeforeUnmount(() => window.clearInterval(timer));
         <p v-if="current.stale.length" class="hint">{{ t("chronicles.stale", { n: current.stale.length }) }}</p>
         <p v-for="m in current.voice.missing ?? []" :key="m.segment" class="error">{{ t("chronicles.missing", { seg: m.segment, what: m.passages.join(", ") }) }}</p>
       </section>
+
+      <section v-if="current.stage === 'voiced' || current.stage === 'rendered'" class="card">
+        <div class="bar">
+          <span class="h2">{{ t("chronicles.videoTitle") }}</span>
+          <span class="spacer" />
+          <button class="btn md dark" :disabled="busy || running" @click="renderVideo">
+            {{ current.render?.files ? t("chronicles.renderAgain") : t("chronicles.render") }}
+          </button>
+        </div>
+        <span class="hint">{{ t("chronicles.renderHint") }}</span>
+        <p v-if="current.render_stale" class="hint">{{ t("chronicles.renderStale") }}</p>
+        <template v-if="current.render?.files && current.design">
+          <p class="flag"><b>{{ t("chronicles.choices", { base: current.design.base, thumb: current.design.thumbnail }) }}</b> {{ current.design.reasons }}</p>
+          <div class="media">
+            <div v-if="current.render.files.video_16x9" class="m16">
+              <video :key="`a${audioKey}`" controls :src="fileUrl('video_16x9')" />
+              <a class="btn sm" :href="fileUrl('video_16x9')" download>16:9 · {{ megabytes(current.render.files.video_16x9.bytes) }}</a>
+            </div>
+            <div v-if="current.render.files.video_9x16" class="m9">
+              <video :key="`b${audioKey}`" controls :src="fileUrl('video_9x16')" />
+              <a class="btn sm" :href="fileUrl('video_9x16')" download>9:16 · {{ megabytes(current.render.files.video_9x16.bytes) }}</a>
+            </div>
+          </div>
+          <div class="media">
+            <div v-if="current.render.files.thumbnail_16x9" class="m16">
+              <img :src="fileUrl('thumbnail_16x9')" :alt="t('chronicles.thumbnail')">
+              <a class="btn sm" :href="fileUrl('thumbnail_16x9')" download>{{ t("chronicles.thumbnail") }} · {{ current.design.thumbnail }}</a>
+            </div>
+            <div v-if="current.render.files.cover_9x16" class="m9">
+              <img :src="fileUrl('cover_9x16')" :alt="t('chronicles.cover')">
+              <a class="btn sm" :href="fileUrl('cover_9x16')" download>{{ t("chronicles.cover") }}</a>
+            </div>
+          </div>
+        </template>
+      </section>
     </template>
   </div>
 </template>
@@ -243,4 +287,8 @@ onBeforeUnmount(() => window.clearInterval(timer));
 .seg { display: inline-block; margin-right: 8px; font-family: var(--mono); font-size: 11.5px; color: var(--faint); }
 .dst { display: flex; flex-direction: column; gap: 6px; }
 audio { width: 100%; }
+.media { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+.media > div { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.m16 video, .m16 img { width: 560px; max-width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 4px; }
+.m9 video, .m9 img { width: 220px; aspect-ratio: 9 / 16; background: #000; border-radius: 4px; object-fit: cover; }
 </style>

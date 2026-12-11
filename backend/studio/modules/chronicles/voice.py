@@ -13,7 +13,7 @@ from ...core.tasks import TaskContext
 from ..animations import voiceover as short
 from ..settings import service as settings
 from ..settings import speech
-from . import service
+from . import numbers, service
 
 KIND = "chronicle_voice"
 PAUSE = 0.7
@@ -88,7 +88,8 @@ def run(ctx: TaskContext) -> None:
             ctx.check_cancel()
             result = speech.synthesize(segment["text"], voice_id, out, tuning=values, check_cancel=ctx.check_cancel)
             engine = engine or _engine()
-            words = short.transcribe(out, language, engine, ctx.check_cancel)
+            # Whisper écrit les nombres en chiffres : en lettres, un nombre sauté ne passe plus inaperçu
+            words = numbers.expand(short.transcribe(out, language, engine, ctx.check_cancel))
             timed, missing = short.align(segment["text"], words)
             if not missing:
                 break
@@ -113,7 +114,10 @@ def run(ctx: TaskContext) -> None:
                   for w in said[segment["id"]].get("words") or []]
         start += seconds
         previous = segment
-    scipy.io.wavfile.write(service._dir(cid) / "voix.wav", rate, np.concatenate(chunks))
+    raw = service._dir(cid) / "voix-brute.wav"
+    scipy.io.wavfile.write(raw, rate, np.concatenate(chunks))
+    loudness(raw, service._dir(cid) / "voix.wav")
+    raw.unlink(missing_ok=True)
     known = {s["id"] for s in items}
     for path in folder.glob("*.wav"):
         if path.stem not in known:
@@ -127,6 +131,28 @@ def run(ctx: TaskContext) -> None:
     service.write(data)
     ctx.progress = 1.0
     ctx.state["activity"] = None
+
+
+# le niveau des vidéos sur les réseaux : -16 LUFS intégrés, crêtes sous -1,5 dBTP
+LOUDNESS = "loudnorm=I=-16:TP=-1.5:LRA=11"
+
+
+def loudness(source, target) -> None:
+    """Met la voix au niveau des plateformes, en deux passes (mesure, puis correction linéaire) : sans cela elle
+    sortait vers -30 LUFS, bien trop bas."""
+    import json
+    import subprocess
+
+    from ...core.system import tool
+
+    probe = subprocess.run([tool("ffmpeg"), "-hide_banner", "-nostats", "-i", str(source), "-af",
+                            LOUDNESS + ":print_format=json", "-f", "null", "-"], capture_output=True, text=True)
+    measured = json.loads(probe.stderr[probe.stderr.rindex("{"):probe.stderr.rindex("}") + 1])
+    second = (f"{LOUDNESS}:measured_I={measured['input_i']}:measured_TP={measured['input_tp']}"
+              f":measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}"
+              f":offset={measured['target_offset']}:linear=true")
+    subprocess.run([tool("ffmpeg"), "-y", "-v", "error", "-i", str(source), "-af", second, "-ar", "48000",
+                    "-c:a", "pcm_s16le", str(target)], check=True)
 
 
 def reset(cid: str) -> None:
