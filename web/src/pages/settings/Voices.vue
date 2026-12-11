@@ -11,7 +11,9 @@ import { say, speaking, speechActivity, stopSpeech, type SpeechStatus } from "..
 import { toast } from "../../lib/toast";
 import { droppedFiles, upload } from "../../lib/upload";
 
-type Voice = { id: string; nom: string; duree_s?: number; accord_de: string; quand?: string; prise?: string };
+type Tuning = { temperature: number; steps: number; preset: string };
+type Voice = { id: string; nom: string; duree_s?: number; accord_de: string; quand?: string; prise?: string; tuning: Tuning };
+type Presets = { presets: { key: string; label: string; temperature: number; steps: number }[]; temperatures: number[]; steps: number[] };
 type Imported = { imported: string[]; replaced: string[]; voices: Voice[] };
 
 const { t, locale } = useI18n();
@@ -19,6 +21,8 @@ const voices = ref<Voice[] | null>(null);
 const busy = ref(false);
 const over = ref(false);
 const input = ref<HTMLInputElement>();
+/** Les préréglages de génération (atelier radio, haprod d'origine) et les valeurs proposées. */
+const presets = ref<Presets | null>(null);
 
 /** Le moteur de voix : quelle voix est prête, laquelle sert par défaut. */
 const speech = ref<SpeechStatus | null>(null);
@@ -40,7 +44,22 @@ onMounted(async () => {
     toast((e as Error).message, true);
   }
   refreshSpeech();
+  try {
+    presets.value = await api<Presets>("/api/settings/voices/tuning");
+  } catch {
+    presets.value = null;
+  }
 });
+
+/** Change les réglages d'une voix : un préréglage, ou une température et des étapes. */
+async function tune(v: Voice, values: Record<string, unknown>) {
+  try {
+    voices.value = await putJson<Voice[]>(`/api/settings/voices/${v.id}/tuning`, values);
+    toast(t("settings.voices.tuned", { name: v.nom }));
+  } catch (e) {
+    toast((e as Error).message, true);
+  }
+}
 
 /** Faire dire une phrase d'essai : la première fois, la voix se prépare (et le modèle se télécharge). */
 async function tryVoice(v: Voice) {
@@ -118,6 +137,23 @@ const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(locale.val
         </div>
         <span class="consent muted">{{ t("settings.voices.consent", { who: v.accord_de }) }}</span>
         <audio controls preload="none" :src="`/api/settings/voices/${v.id}/audio`" />
+        <div v-if="presets" class="tuning">
+          <span class="muted small">{{ t("settings.voices.tuning") }}</span>
+          <select :value="v.tuning.preset" @change="tune(v, { preset: ($event.target as HTMLSelectElement).value })">
+            <option v-for="p in presets.presets" :key="p.key" :value="p.key">
+              {{ t(`settings.voices.presets.${p.key}`) }} · {{ t("settings.voices.values", { temp: p.temperature, steps: p.steps }) }}
+            </option>
+            <option v-if="v.tuning.preset === 'custom'" value="custom" disabled>{{ t("settings.voices.presets.custom") }}</option>
+          </select>
+          <select :value="v.tuning.temperature" :aria-label="t('settings.voices.temperature')" :title="t('settings.voices.temperatureHint')"
+                  @change="tune(v, { temperature: Number(($event.target as HTMLSelectElement).value), steps: v.tuning.steps })">
+            <option v-for="x in presets.temperatures" :key="x" :value="x">{{ t("settings.voices.temperatureValue", { n: x }) }}</option>
+          </select>
+          <select :value="v.tuning.steps" :aria-label="t('settings.voices.steps')" :title="t('settings.voices.stepsHint')"
+                  @change="tune(v, { temperature: v.tuning.temperature, steps: Number(($event.target as HTMLSelectElement).value) })">
+            <option v-for="x in presets.steps" :key="x" :value="x">{{ t("settings.voices.stepsValue", { n: x }, x) }}</option>
+          </select>
+        </div>
         <div v-if="speech?.installed && speech.model" class="try">
           <button class="btn sm" @click="tryVoice(v)">
             {{ speaking === `voice-${v.id}` ? `■ ${t("common.stop")}` : `▶ ${t("settings.voices.try")}` }}
@@ -156,7 +192,7 @@ const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(locale.val
 .meta { flex: 1; font-size: 12.5px; }
 .consent { font-size: 12.5px; }
 .voice audio { width: 100%; height: 34px; margin-top: 2px; }
-.try { display: flex; align-items: center; gap: 10px; }
+.try, .tuning { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .small { font-size: 12.5px; }
 .tag { font-size: 11.5px; padding: 1px 7px; border: 1px solid var(--dash); border-radius: 999px; color: var(--muted); }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; }

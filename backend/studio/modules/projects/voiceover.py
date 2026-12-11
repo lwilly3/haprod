@@ -175,7 +175,8 @@ def _said(text: str, voice_id: str | None) -> str:
     """L'empreinte des morceaux dits : le texte tel que la voix le reçoit, la voix, le modèle."""
     said = pronunciation.speak(text)["text"]
     model = speech.MODELS.get(settings.language(), "")
-    return hashlib.sha1(f"{said}|{voice_id}|{model}".encode("utf-8")).hexdigest()[:16]
+    # les réglages de la voix : rien tant qu'ils sont ceux de haprod d'origine (voices.tuning_print)
+    return hashlib.sha1(f"{said}|{voice_id}|{model}{voices.tuning_print(voice_id)}".encode("utf-8")).hexdigest()[:16]
 
 
 def _print(text: str, voice_id: str | None, pace: str = "normal") -> str:
@@ -184,7 +185,7 @@ def _print(text: str, voice_id: str | None, pace: str = "normal") -> str:
     said = pronunciation.speak(text)["text"]
     model = speech.MODELS.get(settings.language(), "")
     tempo = "" if pace == "normal" else f"|{pace}"
-    return hashlib.sha1(f"{said}|{voice_id}|{model}|r{speech.RHYTHM}{tempo}".encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha1(f"{said}|{voice_id}|{model}{voices.tuning_print(voice_id)}|r{speech.RHYTHM}{tempo}".encode("utf-8")).hexdigest()[:16]
 
 
 def _audio(pid: str, sid: str) -> Path:

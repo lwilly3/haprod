@@ -2,7 +2,7 @@
 Les voix de synthèse du studio : pour chacune, une prise de référence et sa fiche.
 
   data/voices/voix-<8 hex>.wav    la prise de référence (le moteur la relit à chaque génération)
-  data/voices/voix-<8 hex>.json   {"id", "nom", "duree_s", "accord_de", "quand", ...}
+  data/voices/voix-<8 hex>.json   {"id", "nom", "duree_s", "accord_de", "quand", "reglages"?, ...}
   data/voices/voix-<8 hex>.<modèle>.safetensors   la voix préparée pour un modèle du moteur (speech.py)
   data/voices/default.txt         la voix que le studio prend quand on ne lui en nomme pas
 
@@ -11,6 +11,12 @@ s'importe telle quelle. Une voix s'exporte en archive .zip (ses deux fichiers) p
 passer à un autre poste, et s'importe depuis cette archive ou depuis les deux fichiers. L'archive emporte
 aussi la voix préparée : un poste qui ne peut pas la préparer lui-même (le moteur réserve le clonage aux
 comptes qui ont accepté ses conditions) s'en sert telle quelle.
+
+Chaque voix a ses réglages de génération (« reglages » : température et étapes du moteur, speech.py), comme dans
+l'atelier du projet radio. Deux préréglages : ceux de l'atelier radio, avec lesquels la voix willy4 a été
+retenue (température 0,7), et ceux que haprod a toujours utilisés (0,3), gardés pour y revenir. Une voix
+importée part des réglages de l'atelier ; une fiche d'avant les réglages garde ceux de haprod, pour que rien de
+ce qui a déjà été dit ne change sans qu'on le demande.
 
 L'accord de la personne est obligatoire (les conditions du moteur interdisent de cloner une voix sans
 accord) : une prise sans fiche, ou une fiche sans accord, est refusée.
@@ -34,6 +40,15 @@ MAX_ARCHIVE_BYTES = 600 * 1024 * 1024
 DEFAULT_FILE = VOICES_DIR / "default.txt"
 _ID = re.compile(r"^voix-[0-9a-f]{8}$")
 _PREPARED = re.compile(r"^(voix-[0-9a-f]{8})\.([a-z0-9_-]{1,40})\.safetensors$")
+# les réglages de génération : la température (plus haute, une diction plus vivante et plus variée, parfois moins
+# sûre) et les étapes du décodage (plus nombreuses, plus lent) ; les valeurs proposées sont celles de l'atelier radio
+TEMPERATURES = (0.2, 0.3, 0.5, 0.7)
+STEPS = (1, 2, 4)
+PRESETS = {
+    "radiodj": {"label": "Atelier radio (willy4)", "temperature": 0.7, "steps": 1},
+    "haprod": {"label": "haprod d'origine", "temperature": 0.3, "steps": 1},
+}
+NEW_VOICE, LEGACY = "radiodj", "haprod"
 
 
 def _paths(voice_id: str) -> tuple[Path, Path]:
@@ -51,8 +66,65 @@ def _card(path: Path) -> dict | None:
 
 
 def voices() -> list[dict]:
-    found = [c for c in (_card(p) for p in VOICES_DIR.glob("voix-*.json")) if c]
+    found = [{**c, "tuning": _tuning(c)} for c in (_card(p) for p in VOICES_DIR.glob("voix-*.json")) if c]
     return sorted(found, key=lambda c: str(c.get("nom") or "").casefold())
+
+
+def _tuning(card: dict | None, fallback: str = LEGACY) -> dict:
+    raw = (card or {}).get("reglages")
+    base = PRESETS[fallback]
+    if isinstance(raw, dict) and raw.get("temperature") in TEMPERATURES and raw.get("steps") in STEPS:
+        base = raw
+    values = {"temperature": float(base["temperature"]), "steps": int(base["steps"])}
+    preset = next((k for k, p in PRESETS.items() if p["temperature"] == values["temperature"] and p["steps"] == values["steps"]), "custom")
+    return {**values, "preset": preset}
+
+
+def tuning(voice_id: str) -> dict:
+    """Les réglages de génération de la voix : {"temperature", "steps", "preset"} ("custom" hors préréglage)."""
+    _, card = _paths(voice_id)
+    return _tuning(_card(card))
+
+
+def tuning_print(voice_id: str | None) -> str:
+    """Ce que les réglages ajoutent à l'empreinte de ce qui a été dit : rien pour ceux de haprod d'origine, pour
+    que les séquences déjà dites ne deviennent pas « à refaire »."""
+    if not voice_id:
+        return ""
+    try:
+        values = tuning(voice_id)
+    except ValueError:
+        return ""
+    legacy = PRESETS[LEGACY]
+    if values["temperature"] == legacy["temperature"] and values["steps"] == legacy["steps"]:
+        return ""
+    return f"|t{values['temperature']}s{values['steps']}"
+
+
+def set_tuning(voice_id: str, values: dict) -> dict:
+    """Change les réglages d'une voix : un préréglage ({"preset"}) ou des valeurs ({"temperature", "steps"})."""
+    _, card_path = _paths(voice_id)
+    card = _card(card_path)
+    if card is None:
+        raise ValueError("voix inconnue")
+    if values.get("preset") is not None:
+        if values["preset"] not in PRESETS:
+            raise ValueError("préréglage de voix inconnu")
+        chosen = PRESETS[values["preset"]]
+    else:
+        chosen = {"temperature": values.get("temperature"), "steps": values.get("steps")}
+        if chosen["temperature"] not in TEMPERATURES or chosen["steps"] not in STEPS:
+            raise ValueError("réglage de voix hors des valeurs proposées")
+    card["reglages"] = {"temperature": float(chosen["temperature"]), "steps": int(chosen["steps"])}
+    temporary = card_path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(card, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(card_path)
+    return _tuning(card)
+
+
+def presets() -> dict:
+    return {"presets": [{"key": k, **v} for k, v in PRESETS.items()], "temperatures": list(TEMPERATURES),
+            "steps": list(STEPS), "new_voice": NEW_VOICE}
 
 
 def prepared_path(voice_id: str, model: str) -> Path:
@@ -170,6 +242,11 @@ def import_files(files: list[tuple[str, bytes]]) -> dict:
         if not str(data.get("accord_de") or "").strip():
             raise ValueError(f"« {data['nom']} » : la fiche ne dit pas qui a donné son accord")
         data = {**data, "id": voice_id, "duree_s": round(_duration(wav), 1)}
+        if not isinstance(data.get("reglages"), dict):
+            # une voix restaurée garde ses réglages ; une nouvelle part de ceux de l'atelier radio
+            known = _card(_paths(voice_id)[1])
+            data["reglages"] = (known or {}).get("reglages") if known and isinstance(known.get("reglages"), dict) else (
+                {k: PRESETS[LEGACY if known else NEW_VOICE][k] for k in ("temperature", "steps")})
         ready.append((voice_id, wav, data))
     VOICES_DIR.mkdir(parents=True, exist_ok=True)
     result: dict = {"imported": [], "replaced": []}

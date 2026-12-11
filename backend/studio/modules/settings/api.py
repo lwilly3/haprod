@@ -148,6 +148,22 @@ async def import_voices(files: list[UploadFile] = File(...)):
     return {**result, "voices": voices.voices()}
 
 
+@router.get("/voices/tuning")
+def get_voice_tuning():
+    """Les préréglages et les valeurs proposées pour régler une voix."""
+    return voices.presets()
+
+
+@router.put("/voices/{voice_id}/tuning")
+def put_voice_tuning(voice_id: str, values: dict):
+    """Les réglages de génération d'une voix : {"preset"} ou {"temperature", "steps"}."""
+    try:
+        voices.set_tuning(voice_id, values)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return voices.voices()
+
+
 @router.get("/voices/{voice_id}/export")
 def export_voice(voice_id: str):
     try:

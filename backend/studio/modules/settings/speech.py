@@ -30,6 +30,8 @@ from . import pronunciation, service, voices
 # le modèle du moteur pour chaque langue de chaîne
 MODELS = {"fr": "french_24l", "en": "english", "de": "german_24l", "es": "spanish_24l", "it": "italian_24l",
           "pt": "portuguese_24l"}
+# la température au chargement du modèle ; chaque voix porte ensuite la sienne et ses étapes (voices.tuning),
+# posées sur le modèle avant chaque texte, sans le recharger
 TEMPERATURE = 0.3
 # le silence posé après un morceau : la phrase suivante est dans le même paragraphe (FLOW), ou en ouvre un
 # autre (BREAK) ; SUSPENSE s'y ajoute après une question ou des points de suspension
@@ -166,13 +168,14 @@ def _pace(text: str, seconds: float) -> float | None:
 
 def synthesize(text: str, voice_id: str, out: Path, entries: list[dict] | None = None,
                on_piece=None, check_cancel=None, pieces_dir: Path | None = None, redo: set[int] | None = None,
-               language: str | None = None, pace: float = 1.0) -> dict:
+               language: str | None = None, pace: float = 1.0, tuning: dict | None = None) -> dict:
     """Dit `text` avec la voix `voice_id` dans `out` (WAV mono 16 bits). `entries` : un lexique à la place
     de celui du studio ; `language` : une autre langue que celle de la chaîne. Rend {"seconds", "voice", "model", "applied", "pieces": [{"text", "spoken",
     "start", "seconds", "warning"}]}.
 
     `pieces_dir` garde chaque morceau à part ; avec `redo`, seuls ces morceaux (leurs rangs) sont redits,
-    les autres sont repris de `pieces_dir` : pour refaire un passage raté sans toucher au reste."""
+    les autres sont repris de `pieces_dir` : pour refaire un passage raté sans toucher au reste.
+    `tuning` : d'autres réglages que ceux de la voix ({"temperature", "steps"}), pour un essai."""
     with _busy:
         import numpy as np
         import scipy.io.wavfile
@@ -182,6 +185,8 @@ def synthesize(text: str, voice_id: str, out: Path, entries: list[dict] | None =
             raise ValueError("rien à dire")
         engine = _load(model(language))
         tts, state = engine["tts"], _voice(engine, voice_id)
+        chosen = tuning or voices.tuning(voice_id)
+        tts.temp, tts.sampler_decode_steps = float(chosen["temperature"]), int(chosen["steps"])
         rate = tts.sample_rate
         chunks, report, applied, start = [], [], [], 0.0
         pauses = rhythm(text, pace)
@@ -228,6 +233,7 @@ def synthesize(text: str, voice_id: str, out: Path, entries: list[dict] | None =
         out.parent.mkdir(parents=True, exist_ok=True)
         scipy.io.wavfile.write(out, rate, samples)
         return {"seconds": round(len(samples) / rate, 2), "voice": voice_id, "model": engine["model"], "applied": applied,
+                "tuning": {"temperature": tts.temp, "steps": tts.sampler_decode_steps},
                 "pieces": report}
 
 
