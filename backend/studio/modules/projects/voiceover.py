@@ -586,8 +586,10 @@ class NothingToSay(ValueError):
 
 
 def _busy(pid: str) -> bool:
+    # le short présenté (voiceover_presented.py) lit les mêmes voix : on ne les refait pas pendant son rendu
     return any(job and not job.finished for job in (_job(pid, VOICE_KIND), _job(pid, RENDER_KIND),
-                                                   _job(pid, "project_voiceover_direction")))
+                                                   _job(pid, "project_voiceover_direction"),
+                                                   _job(pid, "project_voiceover_presented")))
 
 
 def start_voice(pid: str, ids: list[str] | None) -> None:
@@ -677,8 +679,8 @@ def run_voice(ctx: TaskContext) -> None:
     ctx.state["current"] = ctx.state["activity"] = None
 
 
-def _assemble(pid: str, items: list[dict]) -> list[dict]:
-    """Met les séquences bout à bout dans voix.wav. Rend leurs morceaux, datés dans la voix entière :
+def _assemble(pid: str, items: list[dict], dest: Path | None = None) -> list[dict]:
+    """Met les séquences bout à bout dans voix.wav (ou `dest`). Rend leurs morceaux, datés dans la voix entière :
     [{"sequence", "piece", "start", "end"}]."""
     import numpy as np
     import scipy.io.wavfile
@@ -693,7 +695,7 @@ def _assemble(pid: str, items: list[dict]) -> list[dict]:
         pause = SEQUENCE_PAUSE * PACES[data["pace"]]
         chunks += [samples, np.zeros(int(pause * rate), dtype=samples.dtype)]
         start += len(samples) / rate + pause
-    scipy.io.wavfile.write(_dir(pid) / "voix.wav", rate, np.concatenate(chunks[:-1]))
+    scipy.io.wavfile.write(dest or _dir(pid) / "voix.wav", rate, np.concatenate(chunks[:-1]))
     return pieces
 
 

@@ -298,6 +298,7 @@ def render(ctx: TaskContext) -> None:
 
 from . import asset_tasks, autoderush, beat_anim, kit_adapt, montage, montage_tasks, proxy, publish, quality, render as long_render, roast, rush_search, sound_ideas, sound_place, storyboard, storyboard_chat, thumb_tasks, thumbs, voice, visuals, visuals_search, voiceover, voiceover_chain, voiceover_deposit, voiceover_export, voiceover_music, voiceover_topic  # noqa: E402
 from . import voiceover_editorial  # noqa: E402
+from . import voiceover_presented  # noqa: E402
 
 TASKS = {
     # un type de job (et une file) par modèle d'image : les modèles tournent en parallèle
@@ -331,6 +332,8 @@ TASKS = {
     # l'épisode sans tournage : la voix dans la file du moteur de voix, le short dans celle de Whisper
     voiceover.VOICE_KIND: Task(queue="speech", run=voiceover.run_voice),
     voiceover.RENDER_KIND: Task(queue="gpu", run=voiceover.run_render),
+    # le short présenté : la même file que le short actuel (Whisper), un rendu à la fois
+    voiceover_presented.KIND: Task(queue="gpu", run=voiceover_presented.run_render),
     voiceover_music.KIND: Task(queue="voiceover_music", run=voiceover_music.run),
     voiceover_export.KIND: Task(queue="voiceover_music", run=voiceover_export.run),
     # sa propre file : l'envoi d'un short au serveur ne retarde ni les textes ni l'envoi à YouTube

@@ -74,6 +74,12 @@ interface View {
   deposit: Deposit;
   /** le short ouvert dans le monteur ; `stale` : refait depuis */
   edit: { opened: boolean; stale: boolean };
+  /** le short présenté : un second rendu, monté plus nerveusement (plans par phrase, zooms, bruitages) */
+  presented: { settings: { rhythm: string; sfx_on: boolean }; rhythms: string[]; job: Job | null;
+    render: { at: number; seconds: number; stale: boolean; missing: string[]; shown_error: string | null;
+      montage: { plans?: number; zooms?: number; bruitages?: number; transitions?: string[]; direction?: "assistant" | "rules";
+        approche?: string; erreur_direction?: string | null;
+        choix?: { at: number; kind: "cut" | "zoom"; transition?: string; word?: string; sound: string; why: string }[] } } | null };
   /** ce que l'auteur doit vérifier avant de publier : la mise en garde de la proposition, les doutes du script */
   checks: { id: string; text: string; origin: "proposal" | "script" | "support" | "length"; done: boolean }[];
   music_suggest: { status: string; running: boolean; error: string | null; wish: string; activity: string | null; proposals: Proposal[] | null; queries: string[] } | null;
@@ -98,7 +104,8 @@ const sending = ref<number | null>(null);
 
 const voiceJob = computed(() => (view.value?.voice_job?.running ? view.value.voice_job : null));
 const renderJob = computed(() => (view.value?.render_job?.running ? view.value.render_job : null));
-const busy = computed(() => !!voiceJob.value || !!renderJob.value || !!view.value?.motion.job?.running);
+const presentedJob = computed(() => (view.value?.presented.job?.running ? view.value.presented.job : null));
+const busy = computed(() => !!voiceJob.value || !!renderJob.value || !!presentedJob.value || !!view.value?.motion.job?.running);
 const waiting = computed(() => view.value?.sequences.filter((s) => s.status !== "ready") ?? []);
 const canSpeak = computed(() => !!view.value?.speech.installed && !!view.value.speech.model && !!view.value.settings.voice);
 
@@ -162,6 +169,9 @@ const savePublish = (values: Record<string, unknown>) => act(() => putJson<View>
 const publish = () => act(() => post<View>(`${base.value}/publish`));
 const cancelPublish = () => act(() => post<View>(`${base.value}/publish/cancel`));
 const cancel = () => act(() => post<View>(`${base.value}/cancel`));
+const savePresented = (values: Record<string, unknown>) => act(() => putJson<View>(`${base.value}/presented`, values));
+const renderPresented = () => act(() => post<View>(`${base.value}/presented/render`));
+const cancelPresented = () => act(() => post<View>(`${base.value}/presented/cancel`));
 
 function pickMusic(e: Event) {
   const el = e.target as HTMLInputElement;
@@ -880,6 +890,65 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
             <p class="hint">{{ t("voiceover.listenRule") }}</p>
           </div>
         </div>
+      </section>
+      <!-- le short présenté : un second rendu à côté du short, qui ne le remplace pas -->
+      <section class="block">
+        <div class="block-head">
+          <span class="h2">{{ t("voiceover.presented.title") }}</span>
+          <span v-if="view.presented.render" class="muted small">{{ when(view.presented.render.at) }} · {{ fmtDuration(view.presented.render.seconds) }}</span>
+          <span class="spacer" />
+          <a v-if="view.presented.render" class="btn sm" :href="`${base}/presented/video`" :download="`${store.project?.title ?? 'short'}-presente.mp4`">{{ t("voiceover.download") }}</a>
+        </div>
+        <p class="hint">{{ t("voiceover.presented.hint") }}</p>
+        <div class="bar sub">
+          <span class="muted">{{ t("voiceover.presented.rhythm") }}</span>
+          <select :value="view.presented.settings.rhythm" :disabled="busy" @change="savePresented({ rhythm: ($event.target as HTMLSelectElement).value })">
+            <option v-for="r in view.presented.rhythms" :key="r" :value="r">{{ t(`voiceover.presented.rhythms.${r}`) }}</option>
+          </select>
+          <label class="check">
+            <input type="checkbox" :checked="view.presented.settings.sfx_on" :disabled="busy" @change="savePresented({ sfx_on: ($event.target as HTMLInputElement).checked })">
+            {{ t("voiceover.presented.sfx") }}
+          </label>
+        </div>
+        <div class="bar">
+          <button v-if="presentedJob" class="btn lg" @click="cancelPresented">{{ t("common.stop") }}</button>
+          <button v-else class="btn lg red" :disabled="busy || !!waiting.length" @click="renderPresented">
+            {{ view.presented.render ? t("voiceover.presented.again") : t("voiceover.presented.make") }}
+          </button>
+          <span v-if="presentedJob" class="muted small">{{ presentedJob.activity ?? t("voiceover.queued") }} · {{ Math.round(presentedJob.progress * 100) }} %</span>
+          <span v-else-if="waiting.length" class="muted small">{{ t("voiceover.renderNeedsVoice", { n: waiting.length }, waiting.length) }}</span>
+        </div>
+        <p v-if="view.presented.job?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.presented.job.error }) }}</p>
+        <template v-if="view.presented.render">
+          <p v-if="view.presented.render.stale" class="warn">{{ t("voiceover.renderStale") }}</p>
+          <div class="result">
+            <video :key="view.presented.render.at" class="video" controls preload="metadata" :src="`${base}/presented/video?v=${view.presented.render.at}`" />
+            <div class="notes">
+              <p class="muted">{{ t("voiceover.presented.summary", { plans: view.presented.render.montage.plans ?? 0, zooms: view.presented.render.montage.zooms ?? 0, sounds: view.presented.render.montage.bruitages ?? 0 }) }}</p>
+              <p v-if="view.presented.render.montage.approche" class="muted">{{ t("voiceover.presented.approach") }} {{ view.presented.render.montage.approche }}</p>
+              <p v-if="view.presented.render.montage.direction === 'rules'" class="warn">
+                {{ t("voiceover.presented.rules") }}<template v-if="view.presented.render.montage.erreur_direction"> ({{ view.presented.render.montage.erreur_direction }})</template>
+              </p>
+              <details v-if="view.presented.render.montage.choix?.length">
+                <summary>{{ t("voiceover.presented.choices", { n: view.presented.render.montage.choix.length }) }}</summary>
+                <ul class="small">
+                  <li v-for="c in view.presented.render.montage.choix" :key="`${c.kind}-${c.at}`">
+                    <b>{{ c.at.toFixed(1) }} s</b> ·
+                    <template v-if="c.kind === 'zoom'">{{ t("voiceover.presented.zoomOn", { word: c.word }) }}</template>
+                    <template v-else-if="c.transition && c.transition !== 'cut'">{{ t("voiceover.presented.transition", { fx: c.transition }) }}</template>
+                    <template v-else>{{ t("voiceover.presented.plainCut") }}</template>
+                    <template v-if="c.sound !== 'none'"> · {{ t(`voiceover.presented.sounds.${c.sound}`) }}</template>
+                    <span v-if="c.why" class="muted"> — {{ c.why }}</span>
+                  </li>
+                </ul>
+              </details>
+              <p v-if="view.presented.render.missing.length" class="warn">{{ t("voiceover.missing") }}</p>
+              <ul v-if="view.presented.render.missing.length"><li v-for="m in view.presented.render.missing" :key="m">{{ m }}</li></ul>
+              <p v-if="view.presented.render.shown_error" class="warn">{{ t("voiceover.shownError", { error: view.presented.render.shown_error }) }}</p>
+              <p class="hint">{{ t("voiceover.presented.later") }}</p>
+            </div>
+          </div>
+        </template>
       </section>
       <!-- l'envoi direct vers YouTube : pas dans un studio relié à un serveur RadioManager, qui est alors le seul à publier -->
       <section v-if="view.render && !view.deposit.server" class="block">

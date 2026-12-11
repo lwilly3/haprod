@@ -1728,14 +1728,15 @@ def _voiceover(pid: str) -> dict:
     from . import voiceover_chain as chain
     from . import voiceover_music as music_ideas
 
-    from . import visuals, voiceover_deposit, voiceover_edit, voiceover_export, voiceover_editorial
+    from . import visuals, voiceover_deposit, voiceover_edit, voiceover_export, voiceover_editorial, voiceover_presented
 
     return {**voiceover.view(pid, service.load(pid)), "music_suggest": music_ideas.view(pid), "chain": chain.view(pid),
             "topic_job": voiceover_topic.view(pid),
             "checks": grounding.checks(pid), "visuals": visuals.view(pid),
             "cards": {"items": visuals.cards(pid), "job": visuals.cards_job(pid)},
             "motion": voiceover_editorial.view(pid, voiceover.sequences(pid)),
-            "export": voiceover_export.view(pid), "deposit": voiceover_deposit.view(pid), "edit": voiceover_edit.view(pid, service.load(pid))}
+            "export": voiceover_export.view(pid), "deposit": voiceover_deposit.view(pid), "edit": voiceover_edit.view(pid, service.load(pid)),
+            "presented": voiceover_presented.view(pid, service.load(pid))}
 
 
 def _voiceover_do(action) -> None:
@@ -2135,6 +2136,47 @@ def voiceover_audio(pid: str, sid: str):
     _check(pid)
     try:
         return FileResponse(voiceover.audio(pid, sid), media_type="audio/wav")
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+# --- Le short présenté : un second rendu, monté plus nerveusement (voiceover_presented.py) ---------------
+
+@router.put("/{pid}/voiceover/presented")
+def put_voiceover_presented(pid: str, values: dict):
+    """Le rythme du montage et les bruitages."""
+    from . import voiceover_presented
+
+    _check(pid)
+    _voiceover_do(lambda: voiceover_presented.set_settings(pid, values))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/presented/render")
+def start_voiceover_presented(pid: str):
+    from . import voiceover_presented
+
+    _check(pid)
+    _voiceover_do(lambda: voiceover_presented.start_render(pid, service.load(pid)))
+    return _voiceover(pid)
+
+
+@router.post("/{pid}/voiceover/presented/cancel")
+def cancel_voiceover_presented(pid: str):
+    from . import voiceover_presented
+
+    _check(pid)
+    voiceover_presented.cancel(pid)
+    return _voiceover(pid)
+
+
+@router.get("/{pid}/voiceover/presented/video")
+def voiceover_presented_video(pid: str):
+    from . import voiceover_presented
+
+    _check(pid)
+    try:
+        return FileResponse(voiceover_presented.video(pid), media_type="video/mp4")
     except ValueError as e:
         raise HTTPException(404, str(e)) from e
 

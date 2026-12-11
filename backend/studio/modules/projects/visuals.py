@@ -252,13 +252,14 @@ def _shown(v: dict) -> bool:
     return bool(v["sequence"]) and (not v.get("found") or bool(v.get("checked")))
 
 
-def by_sequence(pid: str) -> dict[str, list[dict]]:
+def by_sequence(pid: str, limit: int | None = MAX_SHOTS) -> dict[str, list[dict]]:
     """Les images de chaque séquence qui en a, dans l'ordre où elles passent : ce que le short montre.
-    {séquence: [{"path", "frame", "move", "mention"}]}, `mention` : le short la dit « image d'illustration »."""
+    {séquence: [{"path", "frame", "move", "mention"}]}, `mention` : le short la dit « image d'illustration ».
+    `limit` : au plus tant d'images par séquence (None : toutes, pour le short présenté qui coupe plus souvent)."""
     mentions = voiceover._read(pid)["mentions"]
     out: dict[str, list[dict]] = {}
     for v in _read(pid):
-        if _shown(v) and (_dir(pid) / v["file"]).is_file() and len(out.get(v["sequence"], [])) < MAX_SHOTS:
+        if _shown(v) and (_dir(pid) / v["file"]).is_file() and (limit is None or len(out.get(v["sequence"], [])) < limit):
             out.setdefault(v["sequence"], []).append(
                 {"path": _dir(pid) / v["file"], "frame": _frame(v), "move": _move(v), "mention": mentions and bool(v.get("illustration"))})
     return out

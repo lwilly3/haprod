@@ -157,6 +157,10 @@ def unused(pid: str) -> dict[str, list[Path]]:
     short = voiceover._dir(pid) / "short"
     if (short / "video.mp4").is_file() and (short / "renders" / "short.mp4").is_file() and not voiceover._busy(pid):
         out["short_video"].append(short / "video.mp4")
+    # le short présenté : sa vidéo avant habillage, une fois le rendu fini
+    presented = voiceover._dir(pid) / "presented" / "short"
+    if (presented / "video.mp4").is_file() and (presented / "renders" / "short.mp4").is_file() and not voiceover._busy(pid):
+        out["short_video"].append(presented / "video.mp4")
     if _deposited(pid):
         out["short_export"] += [p for p in _files(voiceover_export._dir(pid)) if p.suffix == ".mp4"]
     return out

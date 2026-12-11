@@ -240,11 +240,13 @@ def _camera(move: str, travel: float, frames: int) -> str:
 
 
 def _picture(index: int, source: Path | None, seconds: float, frame: str = "full", move: str = "push",
-             travel: float = ZOOM) -> tuple[list[str], str]:
+             travel: float = ZOOM, camera=None) -> tuple[list[str], str]:
     """Une image du short pendant `seconds` : les options de son entrée ffmpeg, et le filtre qui la met au cadre.
     `source` : une image (la caméra y fait le mouvement `move`, voir `_camera`), une vidéo (en boucle, sans son), ou None pour
     le dégradé de la charte. `frame` : voir `framed` ; en cadre, l'image est montrée entière, bordée, sur
-    elle-même agrandie et floutée."""
+    elle-même agrandie et floutée. `camera` : une autre fonction que `_camera` pour le mouvement (le short
+    présenté y ajoute ses zooms)."""
+    _camera_of = camera or _camera
     width, height = SIZE
     # un fond remplit le cadre, puis est assombri : les sous-titres et la slide doivent rester lisibles
     dim = "eq=brightness=-0.12:saturation=0.9"
@@ -267,13 +269,13 @@ def _picture(index: int, source: Path | None, seconds: float, frame: str = "full
                     f"crop={width // 4}:{height // 4},boxblur=10:2,scale={width}:{height},"
                     f"eq=brightness=-0.22:saturation=0.75[fc{index}];"
                     f"[fb{index}]scale={fw * 2}:{fh * 2},"
-                    f"zoompan={_camera(move, travel / 2, frames)}:d=1:"
+                    f"zoompan={_camera_of(move, travel / 2, frames)}:d=1:"
                     f"s={fw}x{fh}:fps={FPS},pad={fw + 2 * edge}:{fh + 2 * edge}:{edge}:{edge}:color=white[fd{index}];"
                     f"[fc{index}][fd{index}]overlay=(W-w)/2:{int(height * FRAME_CENTER)}-h/2:shortest=1,fps={FPS}")
         return (inputs,
                 f"[{index}:v]scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase,"
                 f"crop={width * 2}:{height * 2},"
-                f"zoompan={_camera(move, travel, frames)}:d=1:"
+                f"zoompan={_camera_of(move, travel, frames)}:d=1:"
                 f"s={width}x{height}:fps={FPS},{dim}")
     design = kit.design()
     colors = ":".join(f"c{i}=0x{design[k].lstrip('#')}" for i, k in enumerate(("card", "card-2", "card", "line")))
@@ -619,7 +621,7 @@ def render_atomic(directory: Path, output: Path, on_progress, check_cancel) -> N
 def produce(directory: Path, voice: Path, script: str | None = None, *, title: str = "", kicker: str = "",
             music: Path | None | bool = None, music_gain: float = 0.0, background: Path | None = None, language: str = "fr",
             numbers: bool = False, shown: str | None = None, redo=None, engine=None, visuals=None, cards=None, explanations=None, motion_accent: str = "#9FDDE4", motion_profile: str | None = None,
-            log=lambda message: None, on_stage=lambda stage: None, on_progress=None,
+            video_builder=None, log=lambda message: None, on_stage=lambda stage: None, on_progress=None,
             check_cancel=lambda: None) -> dict:
     # `visuals()` : les repères des plans (split), dont ceux qui portent la mention « image d'illustration »
     """De la voix au fichier `directory/renders/short.mp4`. Rend les mesures (aussi écrites dans mesures.json).
@@ -627,7 +629,9 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
     `script` : le texte dit, qui devient celui des sous-titres. `numbers` : l'assistant propose le texte
     affiché (nombres en chiffres) ; `shown` le donne à la main. `redo(instants) -> bool` : refait la voix là où
     un passage n'a pas été dit, et dit s'il a refait quelque chose (le fichier `voice` est alors réécrit).
-    `on_stage` reçoit "transcription", "display", "video", "render" ; `on_progress` l'avancement du rendu."""
+    `on_stage` reçoit "transcription", "display", "video", "render" ; `on_progress` l'avancement du rendu.
+    `video_builder` : fabrique la vidéo source à la place de `build_video` (le short présenté, dynamic.py) ; il
+    reçoit en plus les mots dits, calés, et ce que `visuals()` rend lui est passé tel quel."""
     (directory / "slides").mkdir(parents=True, exist_ok=True)
     measures: dict = {"voix": voice.name, "musique": music.name if music else "aucune" if music is False else "nappe de synthèse",
                       "fond": background.name if background else "dégradé de la charte"}
@@ -690,7 +694,11 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
     on_stage("video")
     t0 = time.monotonic()
     # `visuals()` : les plans des séquences, lus ici parce que la voix a pu être redite entre-temps
-    parts = build_video(voice, music, background, duration, directory / VIDEO_FILE, music_gain, visuals() if visuals else None, motion_profile)
+    if video_builder:
+        parts = video_builder(voice, music, background, duration, directory / VIDEO_FILE, music_gain,
+                              visuals() if visuals else None, motion_profile, spoken_words)
+    else:
+        parts = build_video(voice, music, background, duration, directory / VIDEO_FILE, music_gain, visuals() if visuals else None, motion_profile)
     measures["plans"] = len(parts)
     measures["mouvements"] = [p["move"] for p in parts if p["move"]]
     timed("video_source_s", t0)
@@ -718,7 +726,12 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
     slides += card_slides(directory, cards() if cards else [], after, duration, occupied)
     measures["explications"] = len(diagrams)
     measures['motion'] = motion_report
-    slides += mention_slides(directory, parts, MENTION.get(language, MENTION["en"]))
+    if video_builder:
+        from .dynamic import mention_runs
+
+        slides += mention_slides(directory, mention_runs(parts), MENTION.get(language, MENTION["en"]))
+    else:
+        slides += mention_slides(directory, parts, MENTION.get(language, MENTION["en"]))
     captions.build(directory, duration, SIZE)
     montage.write_index(directory, VIDEO_FILE, duration, SIZE, slides, True, fps=str(FPS))
     output = directory / "renders" / "short.mp4"
