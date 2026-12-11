@@ -49,6 +49,16 @@ PRESETS = {
     "haprod": {"label": "haprod d'origine", "temperature": 0.3, "steps": 1},
 }
 NEW_VOICE, LEGACY = "radiodj", "haprod"
+# les profils de voix selon le sujet (retenus à l'écoute le 2026-12-11) : la série en impose un, ou l'assistant
+# choisit celui qui convient au script quand la série le laisse libre (voiceover_editorial)
+PROFILES = {
+    "info": {"temperature": 0.3, "steps": 1,
+             "use": "factual news, sport, acronyms and many proper names: a steady, serious voice that does not slip on names"},
+    "chronique": {"temperature": 0.2, "steps": 2,
+                  "use": "an explanation or a story with figures to let breathe: a calm, warm voice"},
+    "short": {"temperature": 0.7, "steps": 1,
+              "use": "a lively short with a strong hook, a story told with energy"},
+}
 
 
 def _paths(voice_id: str) -> tuple[Path, Path]:

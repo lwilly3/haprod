@@ -31,6 +31,9 @@ interface Publish {
 interface Proposal { source: "library" | "free"; rel?: string; id?: string; title: string; creator?: string; license?: string; preview?: string; duration: number | null; why: string }
 interface View {
   publish: Publish;
+  /** les réglages de la voix pour l'épisode : gardés, ou ceux qu'elle prendra au premier mot dit, et d'où ils viennent */
+  voice_tuning: { temperature: number; steps: number; kept: boolean; by?: "series" | "assistant" | "voice" | "legacy";
+    profile?: string | null; reason?: string };
   settings: { voice: string | null; title: string; kicker: string; pace: "tight" | "normal" | "calm"; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null; backdrop: Backdrop | null; topic: string | null;
     /** annoncer à l'écran les images d'illustration */
     mentions: boolean; motion_on: boolean; motion_profile: string; motion_profile_shown: string };
@@ -104,6 +107,15 @@ const sending = ref<number | null>(null);
 
 const voiceJob = computed(() => (view.value?.voice_job?.running ? view.value.voice_job : null));
 const renderJob = computed(() => (view.value?.render_job?.running ? view.value.render_job : null));
+/** D'où vient le réglage de la voix de l'épisode, en une ligne (le pourquoi de l'assistant en infobulle). */
+const tuningLine = computed(() => {
+  const v = view.value?.voice_tuning;
+  if (!v) return "";
+  const values = t("voiceover.tuning.values", { temp: v.temperature, steps: v.steps });
+  if (v.kept) return t("voiceover.tuning.kept", { values });
+  const profile = v.profile ? t(`voiceover.tuning.profiles.${v.profile}`) : "";
+  return t(`voiceover.tuning.by.${v.by ?? "voice"}`, { values, profile });
+});
 /** Le short présenté est expérimental : visible en développement seulement. */
 const experimental = import.meta.env.DEV;
 const presentedJob = computed(() => (view.value?.presented.job?.running ? view.value.presented.job : null));
@@ -443,6 +455,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
                 <option v-for="v in view.speech.voices" :key="v.id" :value="v.id">{{ v.nom }}</option>
               </select>
             </label>
+            <span class="muted small" :title="view.voice_tuning.reason || ''">{{ tuningLine }}</span>
             <span class="spacer" />
             <span v-if="voiceJob" class="muted small">{{ t("voiceover.speakingAll", { pct: Math.round(voiceJob.progress * 100) }) }}</span>
             <button v-if="voiceJob" class="btn md" @click="cancel">{{ t("common.stop") }}</button>

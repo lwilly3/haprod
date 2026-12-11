@@ -82,7 +82,9 @@ def _read(pid: str) -> dict:
             # pour chaque voix qui a parlé dans l'épisode, les réglages avec lesquels elle a commencé :
             # {voix: {"temperature", "steps"}}
             "tunings": {k: v for k, v in (data.get("tunings") or {}).items() if isinstance(v, dict)}
-            if isinstance(data.get("tunings"), dict) else {}}
+            if isinstance(data.get("tunings"), dict) else {},
+            # le profil de voix choisi par l'assistant à l'écriture du script : {"profile", "reason"}
+            "voice_profile": data.get("voice_profile") if isinstance(data.get("voice_profile"), dict) else None}
 
 
 def _topic(data: dict) -> str | None:
@@ -186,11 +188,33 @@ def _tuning(pid: str, data: dict, voice_id: str | None) -> dict:
         return {"temperature": float(pinned["temperature"]), "steps": int(pinned["steps"])}
     if not voice_id or (data["sequences"] and _said_before(pid, data, voice_id)):
         return voices.legacy()
+    chosen = _chosen_tuning(pid, data, voice_id)
+    return {"temperature": chosen["temperature"], "steps": chosen["steps"]}
+
+
+def _chosen_tuning(pid: str, data: dict, voice_id: str) -> dict:
+    """Les réglages qu'une voix prendrait pour commencer à parler dans l'épisode : le profil imposé par la série,
+    sinon celui que l'assistant a choisi avec le script (série « auto », ou épisode hors série), sinon ceux de la
+    fiche de la voix. Rend {"temperature", "steps", "profile", "by", "reason"} ; `by` : series, assistant, voice."""
+    from . import voiceover_editorial
+
     try:
-        current = voices.tuning(voice_id)
-    except ValueError:
-        return voices.legacy()
-    return {"temperature": current["temperature"], "steps": current["steps"]}
+        mode = voiceover_editorial.voice_profile(service.load(pid))
+    except (KeyError, ValueError, OSError):
+        mode = "auto"
+    picked = (data.get("voice_profile") or {})
+    if mode in voices.PROFILES:
+        profile, by, reason = mode, "series", ""
+    elif mode == "auto" and picked.get("profile") in voices.PROFILES:
+        profile, by, reason = picked["profile"], "assistant", str(picked.get("reason") or "")
+    else:
+        try:
+            own = voices.tuning(voice_id)
+        except ValueError:
+            own = voices.legacy()
+        return {"temperature": own["temperature"], "steps": own["steps"], "profile": None, "by": "voice", "reason": ""}
+    values = voices.PROFILES[profile]
+    return {"temperature": values["temperature"], "steps": values["steps"], "profile": profile, "by": by, "reason": reason}
 
 
 def _said_before(pid: str, data: dict, voice_id: str) -> bool:
@@ -542,6 +566,10 @@ def view(pid: str, project: dict) -> dict:
         # les séquences de la trame que le script n'a pas encore écrites, et la durée que la trame vise
         "unwritten": [s["title"] for s in outline if " ".join(s["title"].split()).casefold() not in written],
         "target": sum(int(s.get("seconds") or 0) for s in outline),
+        # les réglages de la voix pour cet épisode, et d'où ils viennent (gardés, ou à choisir au premier mot dit)
+        "voice_tuning": {**tuning, **({"kept": True} if voice_id and data["tunings"].get(voice_id) else
+                                      {"kept": False, **(_chosen_tuning(pid, data, voice_id) if voice_id and not (
+                                          data["sequences"] and _said_before(pid, data, voice_id)) else {"by": "legacy"})})},
         "settings": {"voice": voice_id, "title": _title(data, project), "kicker": _kicker(data, project),
                      "pace": data["pace"],
                      "numbers": data["numbers"], "mentions": data["mentions"],

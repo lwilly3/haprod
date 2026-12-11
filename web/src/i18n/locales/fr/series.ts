@@ -14,6 +14,15 @@ export default {
   toneHint: "Comment la série parle : posé, complice, journalistique, vocabulaire à employer.",
   avoid: "Sujets et tournures à éviter",
   format: "Format des épisodes",
+  voiceProfile: "Réglage de la voix",
+  voiceProfiles: { auto: "Choisi par l’assistant (recommandé)", info: "Info · 0,3 · 1 étape", chronique: "Chronique · 0,2 · 2 étapes", short: "Short · 0,7 · 1 étape", voice: "Celui de la fiche de la voix" },
+  voiceProfileHints: {
+    auto: "À l’écriture du script, l’assistant choisit Info, Chronique ou Short selon le sujet, et dit pourquoi. Un épisode déjà commencé garde son réglage.",
+    info: "Actualité factuelle, sport, sigles et noms propres : une voix stable et sérieuse.",
+    chronique: "Explication ou récit avec des chiffres à laisser respirer : une voix posée et chaleureuse.",
+    short: "Short vif à l’accroche forte : une voix plus vivante.",
+    voice: "Les réglages de la voix dans Réglages → Voix, pour tous les épisodes.",
+  },
   ending: "Fin du short",
   endings: { auto: "Automatique (recommandé)", none: "Sans question", question: "Question privilégiée" },
   endingHints: {

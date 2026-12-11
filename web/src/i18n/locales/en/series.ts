@@ -14,6 +14,15 @@ export default {
   toneHint: "How the series speaks: calm, friendly, journalistic, the vocabulary to use.",
   avoid: "Topics and phrasings to avoid",
   format: "Episode format",
+  voiceProfile: "Voice setting",
+  voiceProfiles: { auto: "Chosen by the assistant (recommended)", info: "News · 0.3 · 1 step", chronique: "Feature · 0.2 · 2 steps", short: "Short · 0.7 · 1 step", voice: "The voice’s own setting" },
+  voiceProfileHints: {
+    auto: "When writing the script, the assistant picks News, Feature or Short for the subject and says why. An episode already started keeps its setting.",
+    info: "Factual news, sport, acronyms and proper names: a steady, serious voice.",
+    chronique: "An explanation or story with figures to let breathe: a calm, warm voice.",
+    short: "A lively short with a strong hook: a livelier voice.",
+    voice: "The voice’s settings in Settings → Voices, for every episode.",
+  },
   ending: "End of the short",
   endings: { auto: "Automatic (recommended)", none: "No question", question: "Question preferred" },
   endingHints: {

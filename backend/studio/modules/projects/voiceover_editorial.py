@@ -10,6 +10,7 @@ import re
 
 from ...core import agent, jobs
 from ..settings import service as settings
+from ..settings import voices
 from ..animations import backdrops, motion, motion_timing
 from . import grounding, service, short_text
 
@@ -41,6 +42,9 @@ media is image for a concrete named place/person/event that should be shown, mot
 or either when both can serve it. Keep photographs for identification and context; do not turn the whole video
 into text slides. A timeline requires actual chronology in the narration; a comparison requires two explicit
 situations; use orbit for related factors without inventing a causal order. Never invent a gauge or chart value. For metric provide metric.value, label and qualifier; the value must be spoken and supported by the sequence source quotes. For quote provide quote.text verbatim from narration AND source, with attribution only when spoken. Empty metric/quote fields for other templates. Options select motion_style (calm/balanced/snappy), enter (fade/slide/reveal/scale), emphasis (accent/pulse/underline), ambient (subtle drift only) and surface (plain/glow/grid). These never change the factual content.
+Also choose voice_profile (profile, reason): among the voice profiles listed in the prompt, the one that suits
+this script best, read as a whole (its subject, its tone, how many names and figures it carries). Unless the
+author's instructions ask for one, it is your choice; say why in one short sentence, in the language of the draft.
 Also select art_direction (style, animated, reason) for the background from the allowed styles. The topic sets
 the fixed colour palette: do not choose colours. Dense explanations, charts, health and sensitive news usually
 need a still, restrained background; sport and cultural subjects may use a slow animated background. Avoid
@@ -56,27 +60,45 @@ ENDING_RULES = {
             "transport, water, power, the market…) and asks about what they live (\"Et chez vous, la quatre G passe ?\").",
     "none": "Always a closing line (what is at stake, what comes next, or an echo of the opening). Never end with a "
             "question to the viewer.",
-    "question": "Look for one short, spoken question about what the viewer lives that this story truly raises, after "
-                "a closing line. When the story raises none, end on the closing line alone: never force a question.",
+    "question": "End with a closing line, then one short, spoken question about what the viewer lives "
+                "(\"Et chez vous, la quatre G passe ?\"). The series prefers a question: ask one whenever the subject "
+                "touches the viewer's life, even loosely (their network, their money, their team, their town). "
+                "Leave it out only when no honest question about their own experience exists: never force one.",
 }
 ENDING_GUARD = ("Whatever the setting: never a summary of what was just heard, never a quiz, an opinion poll, a "
                 "choice between two answers or a question the short should have answered, never a request to share, "
                 "like, comment or subscribe. This setting comes before any outline hint about the ending.")
 
 
-def ending(project: dict) -> str:
-    """Le réglage « Fin du short » de la série de l'épisode : celui de la série, sinon celui de la copie gardée par
-    l'épisode, sinon « auto »."""
+def _series_setting(project: dict, key: str):
+    """Un réglage de la série de l'épisode : celui de la série, sinon celui de la copie gardée par l'épisode."""
     copy_ = project.get("series") or {}
-    mode = (copy_.get("charter") or {}).get("ending")
+    value = (copy_.get("charter") or {}).get(key)
     if copy_.get("id"):
         try:
             from ..series import service as series
 
-            mode = series.get(copy_["id"])["charter"]["ending"]
+            value = series.get(copy_["id"])["charter"].get(key, value)
         except (KeyError, ValueError, OSError):
             pass
+    return value
+
+
+def ending(project: dict) -> str:
+    """Le réglage « Fin du short » de la série de l'épisode, sinon « auto »."""
+    mode = _series_setting(project, "ending")
     return mode if mode in ENDING_RULES else "auto"
+
+
+def voice_profile(project: dict) -> str:
+    """Le réglage de la voix de la série de l'épisode : « auto », « voice » ou un profil imposé ; « auto » hors série."""
+    mode = _series_setting(project, "voice_profile")
+    return mode if mode in ("voice", *voices.PROFILES) else "auto"
+
+
+def voice_profiles_prompt() -> str:
+    rows = "\n".join(f"- {k}: {p['use']}." for k, p in voices.PROFILES.items())
+    return f"\n\n=== Voice profiles ===\n{rows}"
 
 
 def _project(pid: str) -> dict:
@@ -94,6 +116,11 @@ def refine(ctx, pid: str, draft: dict, schema: dict, max_words: int, notes: str 
     contract = copy.deepcopy(schema)
     contract["required"].append("screen_title")
     contract["properties"]["screen_title"] = {"type": "string", "maxLength": 70}
+    contract["required"].append("voice_profile")
+    contract["properties"]["voice_profile"] = {
+        "type": "object", "additionalProperties": False, "required": ["profile", "reason"],
+        "properties": {"profile": {"type": "string", "enum": list(voices.PROFILES)},
+                       "reason": {"type": "string", "maxLength": 240}}}
     contract["required"].append("art_direction")
     contract["properties"]["art_direction"] = {
         "type": "object", "additionalProperties": False, "required": ["style", "animated", "reason"],
@@ -109,7 +136,7 @@ def refine(ctx, pid: str, draft: dict, schema: dict, max_words: int, notes: str 
               + f"\n\n=== Unresolved checks ===\n{checks}\n\n=== Sources ===\n{grounding.material(pid)}"
               + f"\n\n=== Available motion templates ===\n{motion.guidance()}"
               + f"\n\n=== Allowed background styles ===\n{', '.join(backdrops.STYLES)}"
-              + ending_prompt(_project(pid))
+              + ending_prompt(_project(pid)) + voice_profiles_prompt()
               + "\n\n=== Draft ===\n" + json.dumps(draft, ensure_ascii=False))
     output = None
     for event in agent.stream(prompt, service.project_dir(pid) / service.SCRIPT_DIR, SYSTEM, None,

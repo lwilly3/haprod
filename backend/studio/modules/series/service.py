@@ -26,6 +26,9 @@ TEXTS = ("audience", "tone", "avoid", "typical_duration")
 # la fin du short, réglée par série : « auto » (une phrase de fin, une question seulement sur le vécu du public),
 # « none » (jamais de question), « question » (une question sur le vécu si l'histoire en pose une, sinon une phrase)
 ENDINGS = ("auto", "none", "question")
+# le réglage de la voix, par série : « auto » (l'assistant choisit un profil selon le script), « voice » (celui de la
+# fiche de la voix), ou un profil imposé (settings/voices.py, PROFILES)
+VOICE_PROFILES = ("auto", "voice", "info", "chronique", "short")
 MAX_ROWS = 40
 
 
@@ -54,7 +57,8 @@ def clean_charter(raw) -> dict:
             shots.append({"label": _text(row.get("label"), 200), "kind": _text(row.get("kind"), 100),
                           "framing": _text(row.get("framing"), 200)})
     ending = raw.get("ending") if raw.get("ending") in ENDINGS else "auto"
-    return {**charter, "ending": ending, "sections": sections, "shots": shots}
+    voice = raw.get("voice_profile") if raw.get("voice_profile") in VOICE_PROFILES else "auto"
+    return {**charter, "ending": ending, "voice_profile": voice, "sections": sections, "shots": shots}
 
 
 def _path(sid: str) -> Path:

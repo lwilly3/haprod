@@ -309,6 +309,11 @@ def write_script(ctx: TaskContext, pid: str, project: dict, notes: str = "") -> 
         data = voiceover._read(pid)
         data["art_direction"] = direction
         voiceover._write(pid, data)
+    chosen = output.get("voice_profile") or {}
+    if chosen.get("profile") in voices.PROFILES:
+        data = voiceover._read(pid)
+        data["voice_profile"] = {"profile": chosen["profile"], "reason": str(chosen.get("reason") or "")[:240]}
+        voiceover._write(pid, data)
     if not voiceover._read(pid)["title"]:
         voiceover.set_settings(pid, {"title": output["screen_title"]})
     narration = " ".join(s["text"] for s in output["sequences"])

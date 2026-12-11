@@ -14,6 +14,17 @@ export default {
   editScript: "Edit the script",
   empty: "The script has no text yet. Write it at the Script step: each section becomes a sequence to say.",
   voice: "Voice",
+  tuning: {
+    values: "{temp} · {steps} st.",
+    kept: "Setting kept: {values}",
+    profiles: { info: "News", chronique: "Feature", short: "Short" },
+    by: {
+      series: "{profile} ({values}), set by the series",
+      assistant: "{profile} ({values}), chosen by the assistant",
+      voice: "Voice setting: {values}",
+      legacy: "Original setting kept: {values}",
+    },
+  },
   speakWaiting: "Say the remaining sequence | Say the {n} remaining sequences",
   allSpoken: "Everything is said",
   speakingAll: "The voice is speaking… {pct}%",

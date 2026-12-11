@@ -82,5 +82,30 @@ class VoiceTuningTests(unittest.TestCase):
         self.assertEqual(voices.values_print(radio), "|t0.7s1")
 
 
+    def test_the_voice_profile_comes_from_the_series_then_the_assistant_then_the_voice(self):
+        from studio.modules.projects import voiceover, voiceover_editorial
+
+        voices.set_tuning("voix-0000aaaa", {"preset": "haprod"})
+        picked = {"sequences": {}, "tunings": {}, "voice_profile": {"profile": "chronique", "reason": "des chiffres"}}
+        with patch.object(voiceover.service, "load", return_value={}), \
+                patch.object(voiceover_editorial, "voice_profile", return_value="info"):
+            # la série impose un profil : il passe avant le choix de l'assistant
+            self.assertEqual(voiceover._chosen_tuning("p", picked, "voix-0000aaaa")["by"], "series")
+            self.assertEqual(voiceover._tuning("p", picked, "voix-0000aaaa"), {"temperature": 0.3, "steps": 1})
+        with patch.object(voiceover.service, "load", return_value={}), \
+                patch.object(voiceover_editorial, "voice_profile", return_value="auto"):
+            # la série laisse choisir : le profil de l'assistant
+            self.assertEqual(voiceover._tuning("p", picked, "voix-0000aaaa"), {"temperature": 0.2, "steps": 2})
+            # rien de choisi : la fiche de la voix
+            alone = {**picked, "voice_profile": None}
+            self.assertEqual(voiceover._chosen_tuning("p", alone, "voix-0000aaaa")["by"], "voice")
+            # un épisode commencé garde son réglage, quel que soit le profil choisi ensuite
+            kept = {**picked, "tunings": {"voix-0000aaaa": {"temperature": 0.7, "steps": 1}}}
+            self.assertEqual(voiceover._tuning("p", kept, "voix-0000aaaa"), {"temperature": 0.7, "steps": 1})
+        with patch.object(voiceover.service, "load", return_value={}), \
+                patch.object(voiceover_editorial, "voice_profile", return_value="voice"):
+            self.assertEqual(voiceover._chosen_tuning("p", picked, "voix-0000aaaa")["by"], "voice")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,17 @@ export default {
   editScript: "Modifier le script",
   empty: "Le script n’a pas encore de texte. Écris-le à l’étape Script : chaque section devient une séquence à dire.",
   voice: "Voix",
+  tuning: {
+    values: "{temp} · {steps} ét.",
+    kept: "Réglage gardé : {values}",
+    profiles: { info: "Info", chronique: "Chronique", short: "Short" },
+    by: {
+      series: "{profile} ({values}), imposé par la série",
+      assistant: "{profile} ({values}), choisi par l’assistant",
+      voice: "Réglage de la voix : {values}",
+      legacy: "Réglage d’origine gardé : {values}",
+    },
+  },
   speakWaiting: "Dire la séquence qui reste | Dire les {n} séquences qui restent",
   allSpoken: "Tout est dit",
   speakingAll: "La voix parle… {pct} %",

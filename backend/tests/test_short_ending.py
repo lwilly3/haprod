@@ -10,6 +10,9 @@ class ShortEndingTests(unittest.TestCase):
         self.assertEqual(series.clean_charter({})["ending"], "auto")
         self.assertEqual(series.clean_charter({"ending": "none"})["ending"], "none")
         self.assertEqual(series.clean_charter({"ending": "toujours"})["ending"], "auto")
+        self.assertEqual(series.clean_charter({})["voice_profile"], "auto")
+        self.assertEqual(series.clean_charter({"voice_profile": "short"})["voice_profile"], "short")
+        self.assertEqual(series.clean_charter({"voice_profile": "rapide"})["voice_profile"], "auto")
 
     def test_the_series_setting_wins_over_the_episode_copy(self):
         project = {"series": {"id": "abcdef0123", "charter": {"ending": "question"}}}
