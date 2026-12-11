@@ -22,6 +22,7 @@ export default {
   newProject: "Nouveau projet",
   newProjectBtn: "+ Nouveau projet",
   series: "Séries",
+  chronicles: "Chroniques",
   production: "Production",
   library: "Bibliothèque",
   settings: "Réglages",
