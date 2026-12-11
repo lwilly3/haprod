@@ -14,6 +14,13 @@ export default {
   toneHint: "Comment la série parle : posé, complice, journalistique, vocabulaire à employer.",
   avoid: "Sujets et tournures à éviter",
   format: "Format des épisodes",
+  ending: "Fin du short",
+  endings: { auto: "Automatique (recommandé)", none: "Sans question", question: "Question privilégiée" },
+  endingHints: {
+    auto: "Une phrase de fin. Une question seulement si le sujet touche la vie de tous les jours du public (réseau, prix, transport…).",
+    none: "Toujours une phrase de fin, jamais de question au public.",
+    question: "Le script cherche une question sur ce que vit le public ; si l’histoire n’en pose aucune, il finit sur une phrase.",
+  },
   noShoot: "Épisodes sans tournage",
   noShootHint: "La voix de synthèse lit le script et le studio fabrique un short : les épisodes n’affichent ni tournage, ni dérushage, ni montage.",
   noShootTag: "sans tournage",

@@ -13,7 +13,7 @@ import type { Project } from "../project/types";
 
 type Section = { title: string; hint: string; seconds: number; done: string };
 type Shot = { label: string; kind: string; framing: string };
-type Charter = { audience: string; tone: string; avoid: string; typical_duration: string; sections: Section[]; shots: Shot[] };
+type Charter = { audience: string; tone: string; avoid: string; typical_duration: string; ending: string; sections: Section[]; shots: Shot[] };
 type Series = { id: string; name: string; archived: boolean; no_shoot: boolean; charter: Charter; episodes: { id: string; title: string }[] };
 
 const { t } = useI18n();
@@ -35,7 +35,7 @@ onMounted(() => {
 });
 
 /** La fiche en cours de saisie : `id` vide pour une nouvelle série. */
-const empty = (): Charter => ({ audience: "", tone: "", avoid: "", typical_duration: "", sections: [], shots: [] });
+const empty = (): Charter => ({ audience: "", tone: "", avoid: "", typical_duration: "", ending: "auto", sections: [], shots: [] });
 const form = reactive({ open: false, id: "", name: "", no_shoot: false, charter: empty() });
 
 function edit(s?: Series) {
@@ -151,6 +151,13 @@ const summary = (s: Series) => [
       <div class="field">
         <label>{{ t("series.duration") }}</label>
         <input v-model="form.charter.typical_duration" class="input" maxlength="100" :placeholder="t('series.durationPlaceholder')">
+      </div>
+      <div class="field">
+        <label>{{ t("series.ending") }}</label>
+        <select v-model="form.charter.ending" class="input">
+          <option v-for="e in ['auto', 'none', 'question']" :key="e" :value="e">{{ t(`series.endings.${e}`) }}</option>
+        </select>
+        <span class="hint">{{ t(`series.endingHints.${form.charter.ending || "auto"}`) }}</span>
       </div>
       <div class="field">
         <label>{{ t("series.format") }}</label>

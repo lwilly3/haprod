@@ -23,6 +23,9 @@ from ..projects import service as projects
 SERIES_DIR = DATA_DIR / "series"
 _ID = re.compile(r"^[0-9a-f]{10}$")
 TEXTS = ("audience", "tone", "avoid", "typical_duration")
+# la fin du short, réglée par série : « auto » (une phrase de fin, une question seulement sur le vécu du public),
+# « none » (jamais de question), « question » (une question sur le vécu si l'histoire en pose une, sinon une phrase)
+ENDINGS = ("auto", "none", "question")
 MAX_ROWS = 40
 
 
@@ -50,7 +53,8 @@ def clean_charter(raw) -> dict:
         if isinstance(row, dict) and _text(row.get("label")):
             shots.append({"label": _text(row.get("label"), 200), "kind": _text(row.get("kind"), 100),
                           "framing": _text(row.get("framing"), 200)})
-    return {**charter, "sections": sections, "shots": shots}
+    ending = raw.get("ending") if raw.get("ending") in ENDINGS else "auto"
+    return {**charter, "ending": ending, "sections": sections, "shots": shots}
 
 
 def _path(sid: str) -> Path:

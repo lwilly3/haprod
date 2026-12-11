@@ -14,6 +14,13 @@ export default {
   toneHint: "How the series speaks: calm, friendly, journalistic, the vocabulary to use.",
   avoid: "Topics and phrasings to avoid",
   format: "Episode format",
+  ending: "End of the short",
+  endings: { auto: "Automatic (recommended)", none: "No question", question: "Question preferred" },
+  endingHints: {
+    auto: "A closing line. A question only when the subject touches the audience’s daily life (network, prices, transport…).",
+    none: "Always a closing line, never a question to the audience.",
+    question: "The script looks for a question about what the audience lives; when the story raises none, it ends on a line.",
+  },
   noShoot: "Episodes without a shoot",
   noShootHint: "The synthetic voice reads the script and the studio makes a short: episodes show no shoot, rough cut or editing steps.",
   noShootTag: "no shoot",

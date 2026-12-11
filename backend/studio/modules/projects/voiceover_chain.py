@@ -65,11 +65,40 @@ SYSTEM = """You write the narration of a short vertical video (under a minute), 
 Rules:
 - The text is SPOKEN. Plain sentences only: no Markdown, no brackets, no stage directions, no lists, no emoji.
 - Short sentences, one idea each. The first sentence must make people want the rest.
+- Vary the opening. A question is only one way in, and the weakest when it is a school question ("Que promet… ?",
+  "Pourquoi s'en inquiéter ?"). Choose what the story offers best: the striking figure, a precise scene, a
+  surprising fact stated flat, or a short question that only this story raises.
+- Every sentence brings something new: a fact, a figure, a cause, a consequence. Never say the same idea twice in
+  other words. When the material is thin, write a shorter narration rather than pad it: the lengths asked are
+  ceilings.
+- Never sum up what the listener has just heard ("Il promet une salle et un voyage."): a minute later, they
+  remember. The last sequence leaves them with something: what is at stake, what comes next, or a line that
+  echoes the opening, all drawn from the facts given.
+- The closing line is held to the same truth as the rest: it must not restate the resolution in other words, and
+  must not turn an advantage into a requirement ("pour grimper, il faut…" when the facts say "rapporte plus"),
+  a tendency into a rule, or one case into a law.
+- A projection, an estimate, a plan or a claim stays one: keep the conditional and who says it ("selon ses
+  projections, les revenus auraient progressé"), and never wrap it in words that make it a measured result
+  ("fait ses comptes", "a augmenté", "les chiffres le prouvent").
+- The ending follows the series setting given in the prompt ("The ending"). Whatever it says: never a quiz,
+  never a choice between two answers ("juillet ou décembre ?"), never a question the short itself should have
+  answered, never a request to share, like, comment or subscribe: the engagement must come from the story. The
+  setting comes before any outline hint about the ending.
+- Say where the facts come from once, where it matters most ("Selon Audace Magazine…"), not at every sentence.
+- Spoken words, not the words of the file: say "les entreprises ne peuvent plus le déduire de leurs impôts" rather
+  than "déduire de leur bénéfice imposable", "transformer les déchets" rather than "valorisation". Translate the
+  jargon without adding anything the sources do not say.
+- Concrete over abstract: when the sources name what the audience knows (Orange and MTN rather than "les
+  opérateurs", a neighbourhood, a market, a price), use those names. A comparison with everyday life (a Mobile
+  Money number for a public address) may explain a mechanism, as long as it is plainly a comparison and not a
+  new fact.
 - ONE promise. The opening raises one question or tension, and every sequence after it works toward answering
   it. Leave out whatever does not serve that promise, however true or interesting: a second story opened along
   the way loses the viewer. By the last sequence the promise is kept.
 - Few figures. Someone listening once on a phone keeps two or three numbers, not eight: say only the ones the
-  promise needs, and give each the words that make it mean something. The others stay in the article.
+  promise needs, and give each the words that make it mean something. The others stay in the article. Round
+  a figure whose precision adds nothing for the ear ("plus de la moitié" rather than "cinquante-six pour cent",
+  "environ dix-huit mille" rather than "dix-huit mille cent"), unless the exact figure is the point.
 - Heard once, never reread: every "il", "elle", "ce", "son", every "ce fleuve" or "cette entreprise" must point
   to something already named in the short, close enough to be obvious. Name it again rather than leave a doubt.
 - Before answering, reread the whole text as a listener who knows nothing of the subject: cut what strays from
@@ -196,9 +225,11 @@ def _write_prompt(pid: str, project: dict, notes: str = "") -> str:
     sources = f"\n\n=== Source material ===\n{material}" if material else ""
     wishes = f"\n\n=== The author's instructions for this episode ===\n{notes}" if notes else ""
     checks = "\n".join(c["text"] for c in grounding.checks(pid) if not c.get("done"))
+    from .voiceover_editorial import ending_prompt
+
     return (f"=== Brief of the episode ===\n{brief}{sources}{wishes}"
             + (f"\n\n=== Unresolved source uncertainties: omit unestablished figures ===\n{checks}" if checks else "")
-            + f"\n\n=== What to write ===\n{plan}")
+            + f"\n\n=== What to write ===\n{plan}" + ending_prompt(project))
 
 
 def _save(pid: str, sequences: list[dict]) -> None:
@@ -364,6 +395,10 @@ def rewrite_sequence(ctx: TaskContext, pid: str, project: dict, sid: str, instru
                  else f" Keep about the same length ({len(target['text'].split())} words) unless the instruction says otherwise.")
               + (f" Done when: {section['done']}." if section.get("done") else "")
               + f"\n\n=== The author's instruction ===\n{instruction}")
+    from .voiceover_editorial import ending_prompt
+
+    if target is items[-1]:  # la dernière séquence porte la fin du short
+        prompt += ending_prompt(project)
     output = None
     system = SYSTEM.format(wps=WORDS_PER_SECOND, lang=settings.language_name()) + ONE
     for event in agent.stream(prompt, service.project_dir(pid) / service.SCRIPT_DIR, system, None,
