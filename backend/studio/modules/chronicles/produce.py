@@ -147,7 +147,12 @@ def run(ctx: TaskContext) -> None:
                              "images": {uid: {"why": r.get("why"), "images": [{k: g[k] for k in ("url", "page", "credit", "license",
                                         "illustration", "shows")} for g in r.get("images") or []]} for uid, r in searched.items()},
                              "units": [{k: u.get(k) for k in ("id", "label", "place", "figure", "figures", "key_phrase", "grave")} for u in found]}
+    shown = [x for u in found if u.get("image_file") for x in [u.get("image") or {}, *(u.get("extra_images") or [])]]
     data["render"] = {"at": time.time(), "seconds": seconds, "bed": service.settings()["bed"],
+                      # les crédits des images montrées, pour le dépôt ; `web` : une image trouvée sur le web en fait partie
+                      "credits": list(dict.fromkeys(x["credit"] + (" (image d'illustration)" if x.get("illustration") else "")
+                                                    for x in shown if x.get("credit"))),
+                      "web": any(u.get("image_file") and (u.get("image") or {}).get("web") for u in found),
                       "voice_print": [v.get("print") for v in (data["voice"].get("segments") or {}).values()],
                       "files": {k: {"file": v, "bytes": (out / v).stat().st_size} for k, v in FILES.items() if (out / v).is_file()}}
     service.write(data)

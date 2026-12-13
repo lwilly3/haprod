@@ -262,6 +262,23 @@ export default {
     failed: "La dernière commande s’est arrêtée : {error}. Elle sera reprise au prochain tour.",
     delivered: "déposé (short n° {id}, {min} min)",
     refused: "refusée, {reason}",
+    deliveredChronicle: "chronique déposée (vidéo n° {id})",
+    withdrawn: "retirée par la rédaction, le studio s’est arrêté",
+    lost: "sortie de la file du serveur (date limite passée ou retirée) avant d’être validée dans le studio",
+    chronicles: {
+      title: "Chroniques du soir en vidéo",
+      hint: "Quand la chronique est parue sur Facebook, RadioManager peut en commander la vidéo. Le studio l’adapte à l’oral sans rien changer aux faits, la fait dire, l’habille, puis dépose les deux formats. Tant que la réception est coupée, le serveur ne confie aucune chronique à ce studio.",
+      receive: "Recevoir les chroniques",
+      reviewLabel: "Relecture du texte dit",
+      review: { always: "Relire le texte dit chaque soir", doubts: "Relire seulement s’il y a un point à vérifier" },
+      depositLabel: "Dépôt de la vidéo",
+      deposit: { approved: "Déposer après avoir regardé la vidéo ici", auto: "Déposer seul (validation dans RadioManager)" },
+      waiting: {
+        review: "Commande n° {id}, « {title} » : le texte dit attend ta relecture.",
+        video: "Commande n° {id}, « {title} » : la vidéo attend ta validation avant le dépôt.",
+      },
+      open: "ouvrir",
+    },
     reasons: { unreadable_source: "source illisible", insufficient_sources: "sources insuffisantes", no_free_image: "aucune image libre", deadline_passed: "date limite passée", other: "autre motif" },
   },
   server: {

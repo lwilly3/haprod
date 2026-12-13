@@ -9,7 +9,10 @@ relit et valide, puis la voix la dit (voice.py).
     data/chronicles/<id>/chronicle.json   {"id", "source", "created_at", "received", "adapted", "review", "voice"}
     data/chronicles/<id>/voix.wav         la voix entière, segments bout à bout
     data/chronicles/<id>/segments/<seg>.wav
-    data/chronicles/settings.json         {"voice", "profile"}
+    data/chronicles/settings.json         {"voice", "profile", "bed", "images", "receive", "review", "deposit"}
+
+Une chronique reçue du serveur porte en plus `order` (sa commande), puis `delivery` (la vidéo validée pour le
+dépôt) et `deposit` (le dépôt fait) : voir received.py.
 
 Les segments dits, dans l'ordre : `intro` (rubrique et titre), les paragraphes (`p1`…), `question` si elle est
 gardée, `closing` (la signature). Les hashtags ne sont jamais dits.
@@ -33,6 +36,9 @@ MAX_TEXT = 20000
 RUBRIC = "La chronique du soir"
 BEDS = ("chronique", "aucune")
 IMAGES = ("libres", "nos-sites")
+# les chroniques reçues du serveur (received.py) : quand une personne relit le texte dit, et qui lance le dépôt
+REVIEWS = ("always", "doubts")
+DEPOSITS = ("approved", "auto")
 CLOSING = re.compile(r"^c['’]était la chronique", re.IGNORECASE)
 
 
@@ -66,8 +72,11 @@ def list_all() -> list[dict]:
         except (OSError, ValueError):
             continue
         received = data.get("received") or {}
+        order = data.get("order") or {}
         out.append({"id": data["id"], "day": received.get("day"), "title": received.get("title"),
-                    "source": data.get("source"), "created_at": data.get("created_at"), "stage": stage(data)})
+                    "source": data.get("source"), "created_at": data.get("created_at"), "stage": stage(data),
+                    "order": {"id": order.get("id"), "state": order.get("state"), "waiting": order.get("waiting")}
+                    if order else None})
     return sorted(out, key=lambda c: c.get("created_at") or 0, reverse=True)
 
 
@@ -80,6 +89,14 @@ def stage(data: dict) -> str:
     if data.get("adapted"):
         return "adapted"
     return "received"
+
+
+def render_stale(data: dict) -> bool:
+    """La vidéo ne correspond plus à la voix (texte ou réglage changés depuis)."""
+    done = data.get("render") or {}
+    if not done.get("files"):
+        return False
+    return done.get("voice_print") != [v.get("print") for v in ((data.get("voice") or {}).get("segments") or {}).values()]
 
 
 # --- Le texte collé à la main ---------------------------------------------------------------------
@@ -148,7 +165,12 @@ def settings() -> dict:
     bed = raw.get("bed") if raw.get("bed") in BEDS else "chronique"
     # les images : celles de nos sites seulement, ou aussi des images libres vérifiées cherchées sur Commons
     images = raw.get("images") if raw.get("images") in IMAGES else "libres"
-    return {"voice": voice, "profile": profile, "bed": bed, "images": images}
+    # les chroniques du serveur : les recevoir ou non (éteint au départ) ; relire le texte dit chaque soir, ou
+    # seulement quand l'adaptation relève un point à vérifier ; déposer après validation de la vidéo, ou seul
+    review = raw.get("review") if raw.get("review") in REVIEWS else "always"
+    deposit = raw.get("deposit") if raw.get("deposit") in DEPOSITS else "approved"
+    return {"voice": voice, "profile": profile, "bed": bed, "images": images,
+            "receive": bool(raw.get("receive")), "review": review, "deposit": deposit}
 
 
 def save_settings(values: dict) -> dict:
@@ -169,6 +191,16 @@ def save_settings(values: dict) -> dict:
         if values["profile"] not in voices.PROFILES:
             raise ValueError("profil de voix inconnu")
         current["profile"] = values["profile"]
+    if values.get("receive") is not None:
+        current["receive"] = bool(values["receive"])
+    if values.get("review") is not None:
+        if values["review"] not in REVIEWS:
+            raise ValueError("choix de relecture inconnu")
+        current["review"] = values["review"]
+    if values.get("deposit") is not None:
+        if values["deposit"] not in DEPOSITS:
+            raise ValueError("choix de dépôt inconnu")
+        current["deposit"] = values["deposit"]
     DIR.mkdir(parents=True, exist_ok=True)
     SETTINGS.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
     return current

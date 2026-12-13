@@ -49,7 +49,9 @@ class OrderTests(unittest.TestCase):
                 (orders.settings, "language", lambda: "fr"), (orders.projects, "exists", lambda pid: True),
                 (orders, "_chain", lambda ctx, oid, pid: self.calls.append(("chain", pid, None))),
                 (orders, "_repair", lambda ctx, oid, pid, instruction="": self.calls.append(("repair", pid, instruction)) or False),
-                (orders, "_deliver", lambda ctx, oid, pid: 31)]:
+                (orders, "_deliver", lambda ctx, oid, pid: 31),
+                # la réception des chroniques est coupée : elle a ses propres tests (test_chronicle_orders.py)
+                (orders._chronicles(), "enabled", lambda: False), (orders._chronicles(), "view", lambda: {})]:
             patcher = patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -253,7 +255,7 @@ class OrderTests(unittest.TestCase):
         orders.save(True, "serie", "  Mac du   studio ")
         orders.check()
         said = self.contacts()[0]
-        self.assertEqual((said["contract"], said["state"], said["capabilities"]), (2, "ready", ["pause", "emergency", "rework_remarks"]))
+        self.assertEqual((said["contract"], said["state"], said["capabilities"]), (3, "ready", ["pause", "emergency", "rework_remarks", "cancel"]))
         self.assertEqual(said["installation"]["name"], "Mac du studio")
         self.assertEqual(said["installation"]["version"], "a1b2c3d")
         self.assertIn(said["installation"]["platform"], ("macos", "windows", "linux"))

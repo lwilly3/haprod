@@ -1,5 +1,5 @@
 """
-Les commandes de shorts du serveur RadioManager (contrat de contact version 2, droit `studio.orders`).
+Les commandes du serveur RadioManager (contrat de contact version 3, droit `studio.orders`).
 
 Le serveur tient une file de sujets à traiter en vidéo. Le studio prend contact à intervalles : il dit dans
 quel état il est, et reçoit sa file avec ce que la rédaction a réglé (une pause, le studio d'essai, l'arrêt
@@ -19,6 +19,15 @@ serveur ; la commande reprise retrouve la demande et le projet déjà créés au
 Une commande de reprise renvoie un short refusé (`rework`) : le studio rouvre son projet. Elle demande de tout
 refaire (`rework.rewrite`), ou porte des remarques sur des séquences (`rework.remarks` : la voix, une image, le
 texte). Seules les séquences visées changent alors, et le dépôt dit ce qui a été fait de chaque remarque.
+
+Une commande de chronique (`kind: "chronicle"`, contrat § 7) passe par la même file, mais sa fabrication est
+celle de la chronique (chronicles/received.py) : rien des shorts n'y entre. Le studio ne déclare la capacité
+`chronicle` que si la réception des chroniques est activée ; sans elle, le serveur ne lui en confie aucune. Une
+chronique qui attend une personne (relecture, validation de la vidéo) n'occupe pas le studio : elle est reprise
+quand la personne a validé.
+
+Une commande retirée par la rédaction (capacité `cancel`) répond 409 `withdrawn` : le studio s'arrête là, sans y
+voir une panne.
 
 Une commande n'apporte que des liens et des consignes. Les liens sont lus par le studio ; le sujet, l'angle
 et les consignes sont des données remises à l'assistant pour ce short, jamais des ordres sur le studio.
@@ -54,8 +63,8 @@ STALL = 30 * 60
 ATTEMPTS = 3
 REASONS = ("unreadable_source", "insufficient_sources", "no_free_image", "deadline_passed", "other")
 # le contact : la version du contrat, ce que ce studio sait appliquer de ce que le serveur règle
-CONTRACT = 2
-CAPABILITIES = ["pause", "emergency", "rework_remarks"]
+CONTRACT = 3
+CAPABILITIES = ["pause", "emergency", "rework_remarks", "cancel"]
 # une reprise ciblée (cadrage des shorts, § 9.3 quinquies) : les remarques de la rédaction, une par séquence
 REMARKS, REMARK_CHARS, NOTE_CHARS, REWORD_CHARS = 30, 1000, 300, 4000
 TYPES = ("voice", "image", "text")
@@ -65,6 +74,16 @@ RETRY_CONTACT = 3600
 # la commande n'est pas pour ce studio (vraie commande et studio d'essai, ou l'inverse)
 NOT_NOW = ("paused", "not_for_this_studio")
 NAME_SIZE = 120
+
+
+class Withdrawn(Exception):
+    """La rédaction a retiré la commande (409 `withdrawn`) : le studio arrête sa fabrication, sans la refuser."""
+
+
+def _chronicles():
+    from ..chronicles import received
+
+    return received
 
 
 class Refused(Exception):
@@ -108,7 +127,7 @@ def _series() -> list[dict]:
 def view() -> dict:
     data, job = _read(), _job()
     return {"enabled": data["enabled"], "series": data["series"], "name": data["name"], "choices": _series(),
-            "log": data["log"][::-1], "server": _server_said(),
+            "log": data["log"][::-1], "server": _server_said(), "chronicles": _chronicles().view(),
             "job": {"running": not job.finished, "status": job.status, "error": job.error, "progress": job.progress,
                     "activity": job.state.get("activity"), "subject": (job.state.get("order") or {}).get("subject")}
             if job else None}
@@ -196,7 +215,10 @@ def _safe(message: str) -> str:
 def _declare(data: dict, job: jobs.Job | None) -> dict:
     """Ce que le studio dit de lui au contact : prêt, en fabrication, en pause (ici ou à la demande de la
     rédaction) ou bloqué. La pause sur place prime : le serveur ne peut pas la lever."""
-    out: dict = {"contract": CONTRACT, "installation": _installation(data), "capabilities": CAPABILITIES}
+    chronicles = _chronicles().enabled()
+    # la capacité `chronicle` n'est déclarée que si une personne a activé la réception des chroniques
+    out: dict = {"contract": CONTRACT, "installation": _installation(data),
+                 "capabilities": CAPABILITIES + (["chronicle"] if chronicles else [])}
     pause = _server_said()["pause"]
     if job and not job.finished:
         told = job.state.get("told") or []
@@ -205,9 +227,9 @@ def _declare(data: dict, job: jobs.Job | None) -> dict:
         if step:
             current["step"] = step
         out.update(state="busy", current=current)
-    elif not data["enabled"]:
+    elif not data["enabled"] and not chronicles:
         out.update(state="paused", state_origin="local", state_reason="La réception des commandes est coupée dans le studio")
-    elif data["series"] not in [s["id"] for s in _series()]:
+    elif data["enabled"] and data["series"] not in [s["id"] for s in _series()]:
         out.update(state="blocked", state_reason="La série qui fabrique les commandes est absente ou archivée")
     elif pause:
         out.update(state="paused", state_origin="server", state_reason=pause["reason"] or "Pause demandée par la rédaction")
@@ -241,18 +263,20 @@ def check() -> dict | None:
     """Prend contact avec le serveur et met une commande en fabrication : celle que ce studio a déjà réservée
     (un arrêt l'a interrompue), sinon la première en attente. Rend la commande prise, ou None s'il n'y a rien à
     faire. Le contact a lieu même quand le studio fabrique ou ne reçoit pas les commandes : la rédaction voit
-    ainsi son état. Sous une pause demandée par la rédaction, seule une commande déjà réservée est reprise."""
+    ainsi son état. Sous une pause demandée par la rédaction, seule une commande déjà réservée est reprise.
+    Les shorts et les chroniques se reçoivent séparément ; une chronique qui attend une personne est laissée."""
     data = _read()
     if not radiomanager.settings():
         return None
     job = _job()
     busy = bool(job and not job.finished)
-    free = data["enabled"] and bool(data["series"]) and not busy
+    shorts, chronicles = data["enabled"] and bool(data["series"]), _chronicles().enabled()
+    free = (shorts or chronicles) and not busy
     try:
         queue = _contact(data, job)
     except radiomanager.Failed as e:
         # un studio relié seulement pour déposer n'a pas le droit des commandes : il ne se déclare pas, sans bruit
-        if e.status == 403 and not data["enabled"]:
+        if e.status == 403 and not (data["enabled"] or chronicles):
             return None
         raise
     paused = False
@@ -262,14 +286,35 @@ def check() -> dict | None:
         queue = radiomanager.call("GET", "/studio/orders")
     else:
         paused = _server_said()["pause"] is not None
+        if chronicles and not busy:
+            _gone(queue)
     jobs.set_meta("orders_poll", {"at": time.time(), "every": int(queue.get("poll_seconds") or POLL_SECONDS)})
     if not free:
         return None
-    found = (queue.get("claimed") or []) + ([] if paused else (queue.get("waiting") or []))
+
+    def workable(order: dict) -> bool:
+        if order.get("kind") == "chronicle":
+            return chronicles and _chronicles().ready(order)
+        return shorts
+
+    # le serveur ne laisse réserver qu'une commande à la fois : tant qu'une commande est tenue, rien d'autre
+    # n'est pris, même si elle attend une personne (sa réservation tombera seule)
+    held = queue.get("claimed") or []
+    found = [o for o in (held if held else [] if paused else (queue.get("waiting") or [])) if workable(o)]
     if not found:
         return None
     jobs.create(MODULE, KIND, {"order": found[0]}, {})
     return found[0]
+
+
+def _gone(queue: dict) -> None:
+    """Une chronique gardée pour une personne dont la commande n'est plus dans la file : la rédaction l'a
+    retirée, ou sa date limite est passée. Le studio l'oublie, et la chronique le retient."""
+    listed = {o.get("order_id") for o in (queue.get("claimed") or []) + (queue.get("waiting") or [])}
+    for key, slot in _read()["open"].items():
+        if slot.get("chronicle") and int(key) not in listed:
+            _chronicles().close(int(key), "lost")
+            _log({"order_id": int(key), "subject": slot.get("subject") or ""}, "lost", kind="chronicle")
 
 
 def _tick() -> None:
@@ -293,7 +338,12 @@ def startup() -> None:
 # --- La fabrication d'une commande ------------------------------------------------------------------
 
 def _server(ctx: TaskContext, order_id: int, action: str, body: dict | None = None) -> dict:
-    return radiomanager.call("POST", f"/studio/orders/{order_id}/{action}", body)
+    try:
+        return radiomanager.call("POST", f"/studio/orders/{order_id}/{action}", body)
+    except radiomanager.Failed as e:
+        if e.code == "withdrawn":
+            raise Withdrawn(str(e)) from e
+        raise
 
 
 def _brief(order: dict) -> str:
@@ -332,7 +382,12 @@ def _wait(ctx: TaskContext, order_id: int, find, low: float, high: float, on_sta
         elif time.monotonic() - moved > STALL:
             raise RuntimeError(f"une étape n'avance plus depuis {STALL // 60} minutes")
         if time.monotonic() - kept > KEEP_ALIVE:
-            _server(ctx, order_id, "claim")
+            try:
+                _server(ctx, order_id, "claim")
+            except Withdrawn:
+                # la commande est retirée : l'étape en cours est arrêtée avec elle
+                jobs.cancel(job)
+                raise
             kept = time.monotonic()
         ctx.state["activity"] = job.state.get("activity") or ctx.state.get("activity")
         ctx.progress = low + (high - low) * (job.progress or 0)
@@ -699,12 +754,23 @@ def _deliver(ctx: TaskContext, order_id: int, pid: str) -> int:
 def run(ctx: TaskContext) -> None:
     order = ctx.payload["order"]
     order_id = order["order_id"]
+    chronicle = order.get("kind") == "chronicle"
     data = _read()
     ctx.state.update(order={"order_id": order_id, "subject": order.get("subject")}, activity="réserve la commande")
     ctx.set_status("working")
     ctx.save(force=True)
+
+    def withdrawn() -> None:
+        if chronicle:
+            _chronicles().close(order_id, "withdrawn")
+        _log(order, "withdrawn", project=_slot(order_id).get("project"), **({"kind": "chronicle"} if chronicle else {}))
+        ctx.state["activity"] = None
+
     try:
         _server(ctx, order_id, "claim")
+    except Withdrawn:
+        withdrawn()
+        return
     except ValueError as e:
         # prise par un autre studio, retirée, ou serveur injoignable : rien n'a commencé, rien à défaire. Une
         # pause de la rédaction, ou une commande qui n'est pas pour ce studio : ce n'est pas une panne, et le
@@ -719,12 +785,24 @@ def run(ctx: TaskContext) -> None:
     try:
         if attempts > ATTEMPTS:
             raise Refused("other", f"le studio a échoué {ATTEMPTS} fois sur cette commande : {_slot(order_id).get('error') or ''}"[:1000])
-        _slot(order_id, attempts=attempts)
-        if _expired(order):
+        _slot(order_id, attempts=attempts, subject=str(order.get("subject") or "")[:300])
+        # une chronique déjà commencée va au bout : sa vidéo n'attendait qu'une personne
+        if _expired(order) and not _slot(order_id).get("chronicle"):
             raise Refused("deadline_passed", "la date limite de la commande est passée")
         language = str(order.get("language") or "")
         if language and language != settings.language():
             raise Refused("other", f"ce studio produit en « {settings.language()} », pas en « {language} »")
+        if chronicle:
+            short_id = _chronicles().make(ctx, order)
+            if short_id is None:
+                # une personne est attendue dans le studio : la commande reprendra après sa validation
+                return
+            jobs.set_meta("orders_error", None)
+            _chronicles().close(order_id, "delivered")
+            _log(order, "delivered", kind="chronicle", chronicle=_slot(order_id).get("chronicle"), short_id=short_id,
+                 seconds=round(time.time() - start))
+            ctx.state["activity"] = None
+            return
         if not data["series"]:
             raise Refused("other", "aucune série ne reçoit les commandes dans ce studio")
         rework = order.get("rework") if isinstance(order.get("rework"), dict) else None
@@ -756,12 +834,21 @@ def run(ctx: TaskContext) -> None:
                 _repair(ctx, order_id, pid)
         _server(ctx, order_id, "progress", {"step": "rendered"})
         short_id = _deliver(ctx, order_id, pid)
+    except Withdrawn:
+        withdrawn()
+        return
     except Refused as e:
         try:
             _server(ctx, order_id, "refuse", {"reason": e.reason if e.reason in REASONS else "other", "detail": e.detail[:1000]})
+        except Withdrawn:
+            withdrawn()
+            return
         except ValueError as failed:
             raise RuntimeError(f"{e.detail} (et le refus n'a pas pu être envoyé : {failed})") from e
-        _log(order, "refused", reason=e.reason, detail=e.detail, project=_slot(order_id).get("project"))
+        if chronicle:
+            _chronicles().close(order_id, "refused")
+        _log(order, "refused", reason=e.reason, detail=e.detail, project=_slot(order_id).get("project"),
+             **({"kind": "chronicle"} if chronicle else {}))
         ctx.state["activity"] = None
         return
     except (ValueError, RuntimeError) as e:

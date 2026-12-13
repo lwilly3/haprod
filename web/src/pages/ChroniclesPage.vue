@@ -27,8 +27,15 @@ type Chronicle = {
   render?: { at: number; seconds: number; files: Record<string, { file: string; bytes: number }> };
   design_detail?: { images?: Record<string, { why: string; images: { url: string; page: string; credit: string; license: string; illustration: boolean; shows: string }[] }> };
   jobs: { adapt: Job; voice: Job; render: Job };
+  /** Une chronique reçue du serveur : sa commande, ce qu'elle attend d'une personne, son dépôt. */
+  order?: { id: number; deadline: string | null; trial: boolean; state: "open" | "delivered" | "refused" | "withdrawn" | "lost";
+    waiting: "review" | "video" | null;
+    rework?: { rewrite: boolean; instructions: string; remarks: { id: number; type: string; topic: string | null; paragraph: string | null; thumbnail: boolean; text: string }[] } };
+  gate: "review" | "video" | null;
+  delivery?: { approved_at: number; render_at: number };
+  deposit?: { short_id: number; at: number; warnings: string[] };
 };
-type Listing = { chronicles: { id: string; day: string; title: string; stage: string }[];
+type Listing = { chronicles: { id: string; day: string; title: string; stage: string; order: { id: number; state: string; waiting: string | null } | null }[];
   settings: { voice: string | null; profile: string; bed: string; images: string }; beds: string[]; image_modes: string[];
   voices: { id: string; nom: string }[]; profiles: { key: string; temperature: number; steps: number }[] };
 
@@ -76,6 +83,7 @@ async function saveSettings(values: Record<string, unknown>) {
 const edit = (segment: string, text: string) => act(() => putJson<Chronicle>(`/api/chronicles/${cid.value}/adapted`, { segment, text }));
 const approve = () => act(() => post<Chronicle>(`/api/chronicles/${cid.value}/approve`));
 const speak = () => act(() => post<Chronicle>(`/api/chronicles/${cid.value}/voice`));
+const deliver = () => act(() => post<Chronicle>(`/api/chronicles/${cid.value}/deliver`));
 const renderVideo = () => act(() => post<Chronicle>(`/api/chronicles/${cid.value}/render`));
 const fileUrl = (name: string) => `/api/chronicles/${cid.value}/files/${name}?v=${audioKey.value}`;
 const megabytes = (n: number) => `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} Mo`;
@@ -102,13 +110,16 @@ const rows = computed(() => {
   ];
 });
 const flagged = (id: string) => (current.value?.adapted?.to_verify ?? []).some((f) => f.paragraph === id);
+const moment = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+/** Une commande ouverte avance sans qu'on touche à la page : le studio y travaille de son côté. */
+const followed = computed(() => current.value?.order?.state === "open");
 const day = (iso?: string) => (iso ? new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "");
 
 watch(cid, loadCurrent);
 onMounted(async () => {
   await loadList();
   await loadCurrent();
-  timer = window.setInterval(() => { if (running.value) loadCurrent().then(() => { if (!running.value) loadList(); }); }, 2000);
+  timer = window.setInterval(() => { if (running.value || followed.value) loadCurrent().then(() => { if (!running.value) loadList(); }); }, 2000);
 });
 onBeforeUnmount(() => window.clearInterval(timer));
 </script>
@@ -152,7 +163,10 @@ onBeforeUnmount(() => window.clearInterval(timer));
       <section v-if="listing?.chronicles.length" class="list">
         <RouterLink v-for="c in listing.chronicles" :key="c.id" :to="`/chroniques/${c.id}`" class="item">
           <span class="name">{{ c.title }}</span>
-          <span class="meta">{{ day(c.day) }} · {{ t(`chronicles.stages.${c.stage}`) }}</span>
+          <span class="meta">
+            <template v-if="c.order">{{ t("chronicles.order.fromServer") }} n° {{ c.order.id }} · </template>{{ day(c.day) }} ·
+            {{ c.order?.state === "open" && c.order.waiting ? t(`chronicles.order.waiting.${c.order.waiting}`) : t(`chronicles.stages.${c.stage}`) }}
+          </span>
         </RouterLink>
       </section>
     </template>
@@ -167,6 +181,30 @@ onBeforeUnmount(() => window.clearInterval(timer));
         <button class="btn sm" :disabled="busy || running" @click="readapt">{{ t("chronicles.readapt") }}</button>
         <button class="btn sm" :disabled="busy || running" @click="remove">{{ t("common.remove") }}</button>
       </div>
+
+      <section v-if="current.order" class="card" :class="{ warn: current.order.state === 'open' && !!current.gate }">
+        <p class="flag">
+          <b>{{ t("chronicles.order.open", { id: current.order.id }) }}</b>
+          <template v-if="current.order.trial"> {{ t("chronicles.order.trial") }}</template>
+          <template v-if="current.order.state === 'open' && current.order.deadline"> {{ t("chronicles.order.deadline", { when: moment(current.order.deadline) }) }}</template>
+        </p>
+        <p v-if="current.order.state === 'open'" class="flag">
+          {{ current.gate ? t(`chronicles.order.${current.gate}`) : current.delivery && current.stage === "rendered" ? t("chronicles.order.delivering") : t("chronicles.order.working") }}
+        </p>
+        <p v-else-if="current.order.state === 'delivered'" class="flag">{{ t("chronicles.order.delivered", { id: current.deposit?.short_id }) }}</p>
+        <p v-else class="flag">{{ t(`chronicles.order.${current.order.state}`) }}</p>
+        <p v-for="(w, i) in current.deposit?.warnings ?? []" :key="i" class="hint">{{ w }}</p>
+      </section>
+
+      <section v-if="current.order?.rework && current.order.state === 'open'" class="card warn">
+        <span class="h2">{{ t("chronicles.rework.title") }}</span>
+        <p v-if="current.order.rework.rewrite" class="flag">{{ t("chronicles.rework.rewrite") }}</p>
+        <p v-if="current.order.rework.instructions" class="flag">{{ current.order.rework.instructions }}</p>
+        <p v-for="r in current.order.rework.remarks" :key="r.id" class="flag">
+          <b>{{ r.thumbnail ? t("chronicles.rework.thumbnail") : r.paragraph || r.topic }}</b> · {{ t(`chronicles.rework.types.${r.type}`) }} — {{ r.text }}
+        </p>
+        <span class="hint">{{ t("chronicles.rework.hint") }}</span>
+      </section>
 
       <section v-for="(job, kind) in current.jobs" :key="kind">
         <div v-if="job?.running" class="bar">
@@ -230,6 +268,10 @@ onBeforeUnmount(() => window.clearInterval(timer));
         </div>
         <span class="hint">{{ t("chronicles.renderHint") }}</span>
         <p v-if="current.render_stale" class="hint">{{ t("chronicles.renderStale") }}</p>
+        <div v-if="current.gate === 'video'" class="bar">
+          <button class="btn md dark" :disabled="busy || running" @click="deliver">{{ t("chronicles.order.deliver") }}</button>
+          <span class="hint">{{ t("chronicles.order.video") }}</span>
+        </div>
         <template v-if="current.render?.files && current.design">
           <p class="flag"><b>{{ t("chronicles.choices", { base: current.design.base, thumb: current.design.thumbnail }) }}</b> {{ current.design.reasons }}</p>
           <div class="media">

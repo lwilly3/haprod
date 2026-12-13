@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from ...core import jobs
 from ..settings import voices
-from . import adapt, produce, service, voice
+from . import adapt, produce, received, service, voice
 
 router = APIRouter()
 
@@ -33,17 +33,9 @@ def _view(cid: str) -> dict:
     spoken = data.get("voice") or {}
     return {**data, "stage": service.stage(data), "segments": service.segments(data),
             "stale": service.stale_segments(data) if spoken.get("segments") else [],
-            "render_stale": _render_stale(data),
+            "render_stale": service.render_stale(data), "gate": received.gate(data),
             "jobs": {"adapt": _job_view(adapt._job(cid)), "voice": _job_view(voice._job(cid)),
                      "render": _job_view(produce._job(cid))}}
-
-
-def _render_stale(data: dict) -> bool:
-    """La vidéo ne correspond plus à la voix (texte ou réglage changés depuis)."""
-    done = data.get("render") or {}
-    if not done.get("files"):
-        return False
-    return done.get("voice_print") != [v.get("print") for v in ((data.get("voice") or {}).get("segments") or {}).values()]
 
 
 def _do(action):
@@ -125,6 +117,16 @@ def approve(cid: str):
         data["review"] = {"approved_at": time.time()}
         service.write(data)
     _do(ok)
+    # une chronique du serveur attendait cette relecture : sa commande reprend au prochain tour
+    received.nudge(cid)
+    return _view(cid)
+
+
+@router.post("/{cid}/deliver")
+def deliver(cid: str):
+    """Une personne a regardé la vidéo d'une chronique du serveur : elle peut être déposée."""
+    _do(lambda: received.approve_delivery(cid))
+    received.nudge(cid)
     return _view(cid)
 
 

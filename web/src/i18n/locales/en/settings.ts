@@ -262,6 +262,23 @@ export default {
     failed: "The last order stopped: {error}. It will be resumed on the next round.",
     delivered: "handed in (short no. {id}, {min} min)",
     refused: "refused, {reason}",
+    deliveredChronicle: "chronicle handed in (video no. {id})",
+    withdrawn: "withdrawn by the newsroom, the studio stopped",
+    lost: "left the server queue (deadline passed or withdrawn) before it was approved in the studio",
+    chronicles: {
+      title: "Evening chronicles as video",
+      hint: "Once the chronicle is out on Facebook, RadioManager can order its video. The studio adapts it for the ear without changing any fact, has it spoken, dresses it, then hands in both formats. While reception is off, the server hands no chronicle to this studio.",
+      receive: "Receive chronicles",
+      reviewLabel: "Review of the spoken text",
+      review: { always: "Review the spoken text every evening", doubts: "Review only when there is a point to check" },
+      depositLabel: "Handing in the video",
+      deposit: { approved: "Hand in after watching the video here", auto: "Hand in alone (review in RadioManager)" },
+      waiting: {
+        review: "Order no. {id}, “{title}”: the spoken text is waiting for your review.",
+        video: "Order no. {id}, “{title}”: the video is waiting for your approval before it is handed in.",
+      },
+      open: "open",
+    },
     reasons: { unreadable_source: "unreadable source", insufficient_sources: "insufficient sources", no_free_image: "no free image", deadline_passed: "deadline passed", other: "other reason" },
   },
   server: {
