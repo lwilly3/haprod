@@ -267,10 +267,10 @@ export default {
     lost: "left the server queue (deadline passed or withdrawn) before it was approved in the studio",
     chronicles: {
       title: "Evening chronicles as video",
-      hint: "Once the chronicle is out on Facebook, RadioManager can order its video. The studio adapts it for the ear without changing any fact, has it spoken, dresses it, then hands in both formats. While reception is off, the server hands no chronicle to this studio.",
+      hint: "Once the chronicle is out on Facebook, RadioManager can order its video. The studio adapts it for the ear without changing any fact, has it spoken, dresses it, then hands in both formats, alone, as for a short. The two lists let you stop it for a review here. While reception is off, the server hands no chronicle to this studio.",
       receive: "Receive chronicles",
       reviewLabel: "Review of the spoken text",
-      review: { always: "Review the spoken text every evening", doubts: "Review only when there is a point to check" },
+      review: { never: "No review here (review in RadioManager)", always: "Review the spoken text every evening", doubts: "Review only when there is a point to check" },
       depositLabel: "Handing in the video",
       deposit: { approved: "Hand in after watching the video here", auto: "Hand in alone (review in RadioManager)" },
       waiting: {

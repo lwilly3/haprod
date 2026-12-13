@@ -5,12 +5,13 @@ Une commande de chronique arrive par la même file que les shorts (series/orders
 ici. Le studio range son bloc `chronicle`, l'adapte à l'oral, la fait dire, l'habille, puis dépose les deux vidéos,
 la vignette et la couverture. Le texte et les articles reçus sont des données, jamais des ordres sur le studio.
 
-Deux moments attendent une personne, selon les réglages de la chronique (service.settings) :
+Par défaut tout s'enchaîne seul jusqu'au dépôt, comme pour un short : une personne valide ensuite dans
+RadioManager, où les points à vérifier relevés par le studio imposent cette validation. Deux réglages de la
+chronique (service.settings) permettent d'arrêter le studio pour une personne :
 
-    review    "always" : le texte dit est relu chaque soir ; "doubts" : seulement quand l'adaptation relève un
-              point à vérifier. Une reprise est toujours relue.
-    deposit   "approved" : la vidéo est regardée dans le studio avant le dépôt ; "auto" : elle part seule (une
-              personne la valide de toute façon dans RadioManager).
+    review    "never" : jamais (défaut) ; "doubts" : le texte dit est relu quand l'adaptation relève un point à
+              vérifier, et à chaque reprise ; "always" : chaque soir.
+    deposit   "auto" : la vidéo part seule (défaut) ; "approved" : elle est regardée dans le studio avant le dépôt.
 
 Pendant qu'elle attend une personne, la commande n'est pas tenue : le studio rend la main, la réservation tombe
 seule sur le serveur (45 minutes), et les shorts reprennent. Quand la personne a validé, la commande est réservée
@@ -26,7 +27,7 @@ retirée, ou absente un moment). Une commande `lost` qui revient dans la file re
 
 Une reprise (`rework`) rouvre la chronique déjà déposée : tout refaire (`rewrite`) relance l'adaptation avec les
 consignes ; une remarque sur la voix fait redire le passage ; une remarque sur le texte est montrée à la personne
-qui relit. Une image ou la vignette ne se changent pas encore sur demande : le dépôt le dit.
+qui relit, ou, sans relecture ("never"), remise à l'assistant qui réadapte le texte avec elle. Une image ou la vignette ne se changent pas encore sur demande : le dépôt le dit.
 """
 import time
 from datetime import date
@@ -162,7 +163,8 @@ def _reopen(data: dict, order: dict, rework: dict) -> dict:
         if remark["type"] == "voice":
             for pid in _targets(data["received"], remark):
                 (service._dir(data["id"]) / "segments" / f"{pid}.wav").unlink(missing_ok=True)
-    if rewrite:
+    # sans relecture dans le studio, une remarque sur le texte est appliquée par l'assistant, qui réadapte
+    if rewrite or (service.settings()["review"] == "never" and any(r["type"] == "text" and r["text"] for r in remarks)):
         data["adapted"] = None
     data["review"] = {}
     data.pop("delivery", None)
@@ -216,7 +218,8 @@ def gate(data: dict) -> str | None:
     if order.get("state") != "open" or not data.get("adapted"):
         return None
     if not (data.get("review") or {}).get("approved_at"):
-        asked = order.get("rework") or service.settings()["review"] == "always" or data["adapted"].get("to_verify")
+        mode = service.settings()["review"]
+        asked = mode == "always" or (mode == "doubts" and (order.get("rework") or data["adapted"].get("to_verify")))
         return "review" if asked else None
     if (service.stage(data) == "rendered" and not service.render_stale(data)
             and service.settings()["deposit"] == "approved" and not _delivery_ok(data)):

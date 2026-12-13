@@ -267,10 +267,10 @@ export default {
     lost: "sortie de la file du serveur (date limite passée ou retirée) avant d’être validée dans le studio",
     chronicles: {
       title: "Chroniques du soir en vidéo",
-      hint: "Quand la chronique est parue sur Facebook, RadioManager peut en commander la vidéo. Le studio l’adapte à l’oral sans rien changer aux faits, la fait dire, l’habille, puis dépose les deux formats. Tant que la réception est coupée, le serveur ne confie aucune chronique à ce studio.",
+      hint: "Quand la chronique est parue sur Facebook, RadioManager peut en commander la vidéo. Le studio l’adapte à l’oral sans rien changer aux faits, la fait dire, l’habille, puis dépose les deux formats, seul, comme pour un short. Les deux listes permettent de l’arrêter pour une relecture ici. Tant que la réception est coupée, le serveur ne confie aucune chronique à ce studio.",
       receive: "Recevoir les chroniques",
       reviewLabel: "Relecture du texte dit",
-      review: { always: "Relire le texte dit chaque soir", doubts: "Relire seulement s’il y a un point à vérifier" },
+      review: { never: "Sans relecture ici (validation dans RadioManager)", always: "Relire le texte dit chaque soir", doubts: "Relire seulement s’il y a un point à vérifier" },
       depositLabel: "Dépôt de la vidéo",
       deposit: { approved: "Déposer après avoir regardé la vidéo ici", auto: "Déposer seul (validation dans RadioManager)" },
       waiting: {

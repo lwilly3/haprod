@@ -37,8 +37,8 @@ RUBRIC = "La chronique du soir"
 BEDS = ("chronique", "aucune")
 IMAGES = ("libres", "nos-sites")
 # les chroniques reçues du serveur (received.py) : quand une personne relit le texte dit, et qui lance le dépôt
-REVIEWS = ("always", "doubts")
-DEPOSITS = ("approved", "auto")
+REVIEWS = ("never", "doubts", "always")
+DEPOSITS = ("auto", "approved")
 CLOSING = re.compile(r"^c['’]était la chronique", re.IGNORECASE)
 
 
@@ -165,10 +165,11 @@ def settings() -> dict:
     bed = raw.get("bed") if raw.get("bed") in BEDS else "chronique"
     # les images : celles de nos sites seulement, ou aussi des images libres vérifiées cherchées sur Commons
     images = raw.get("images") if raw.get("images") in IMAGES else "libres"
-    # les chroniques du serveur : les recevoir ou non (éteint au départ) ; relire le texte dit chaque soir, ou
-    # seulement quand l'adaptation relève un point à vérifier ; déposer après validation de la vidéo, ou seul
-    review = raw.get("review") if raw.get("review") in REVIEWS else "always"
-    deposit = raw.get("deposit") if raw.get("deposit") in DEPOSITS else "approved"
+    # les chroniques du serveur : les recevoir ou non (éteint au départ). Par défaut tout s'enchaîne seul jusqu'au
+    # dépôt, comme pour un short : la validation se fait dans RadioManager. Une personne peut demander à relire le
+    # texte dit (chaque soir, ou sur un point à vérifier) et à regarder la vidéo avant le dépôt
+    review = raw.get("review") if raw.get("review") in REVIEWS else "never"
+    deposit = raw.get("deposit") if raw.get("deposit") in DEPOSITS else "auto"
     return {"voice": voice, "profile": profile, "bed": bed, "images": images,
             "receive": bool(raw.get("receive")), "review": review, "deposit": deposit}
 

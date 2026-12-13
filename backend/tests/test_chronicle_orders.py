@@ -109,9 +109,13 @@ class GateTests(Base):
         self.assertEqual(received.gate(data), "review")
         self.settings["review"] = "doubts"
         self.assertIsNone(received.gate(data))
+        # sans relecture demandée, rien n'attend, même sur un doute : RadioManager le fera valider
+        self.settings["review"] = "never"
+        self.assertIsNone(received.gate({**data, "adapted": {**ADAPTED, "to_verify": [{"paragraph": "p1", "sentence": "x", "why": "y"}]}}))
+        self.settings["review"] = "doubts"
         data["adapted"] = {**ADAPTED, "to_verify": [{"paragraph": "p1", "sentence": "x", "why": "y"}]}
         self.assertEqual(received.gate(data), "review")
-        # une reprise est toujours relue
+        # une reprise est relue dès qu'une relecture est demandée
         data["adapted"], data["order"]["rework"] = dict(ADAPTED), {"remarks": []}
         self.assertEqual(received.gate(data), "review")
 
@@ -270,6 +274,14 @@ class MakeTests(Base):
         self.run_order()
         self.assertEqual(self.steps, ["adapt", "voice", "render", "deposit"])
         self.assertEqual(service.load(orders._read()["log"][-1]["chronicle"])["review"]["by"], "studio")
+
+    def test_by_default_a_rework_on_the_text_is_readapted_and_goes_through_alone(self):
+        self.settings.update(review="never", deposit="auto")
+        data = self.chronicle(adapted=dict(ADAPTED), review={"approved_at": 1.0})
+        rework = {"short_id": 12, "client_ref": data["id"], "rewrite": False,
+                  "remarks": [{"id": 2, "type": "text", "paragraph": "p2", "text": "dire « solennelle »"}]}
+        orders.run(Context({**ORDER, "order_id": 72, "rework": rework}))
+        self.assertEqual(self.steps, ["adapt", "voice", "render", "deposit"])
 
     def test_a_chronicle_longer_than_six_minutes_is_refused(self):
         self.settings.update(review="doubts", deposit="auto")
