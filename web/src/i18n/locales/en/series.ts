@@ -90,6 +90,14 @@ export default {
     bare: "{n} unsupported sequence | {n} unsupported sequences",
     seconds: "{n} s",
     target: "target {n} s",
+    chronicle: {
+      label: "Evening chronicle",
+      next: { script: "Adapt the text for the ear", review: "Review the spoken text", voice: "Have the chronicle spoken", short: "Make the video", publish: "Video ready", online: "Handed in to RadioManager" },
+      running: { chain: "the assistant adapts the text", voice: "the voice speaks the chronicle", render: "the video is being made", upload: "handing in to RadioManager", order: "the studio is working on it" },
+      failed: { chain: "Adaptation failed", voice: "Voice failed", render: "Video failed", read: "Unreadable chronicle" },
+      waiting: { review: "Waiting for your review of the spoken text", video: "Waiting for you to watch the video before it is handed in" },
+      closed: { refused: "Order refused by the studio", withdrawn: "Order withdrawn by the newsroom", lost: "Order left the server queue" },
+    },
     proposals: "Proposals from sources",
   },
   proposals: {

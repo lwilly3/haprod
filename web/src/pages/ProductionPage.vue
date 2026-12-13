@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * Le tableau de production (projects/production.py) : les épisodes sans tournage rangés par étape, avec ce
- * qui tourne, ce qui a échoué et ce qui reste à vérifier. Un clic ouvre l'épisode.
+ * qui tourne, ce qui a échoué et ce qui reste à vérifier. Un clic ouvre l'épisode. Les chroniques du soir y sont
+ * aussi (chronicles/board.py), avec leurs propres libellés : un clic ouvre la chronique.
  */
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
@@ -10,7 +11,7 @@ import { usePolling } from "../lib/composables";
 import { close } from "../project/store";
 
 type Stage = "script" | "review" | "voice" | "short" | "publish" | "online";
-type Row = { id: string; title: string; series: string; created_at: number | null; stage: Stage;
+type Row = { id: string; kind?: "chronicle"; order?: string | null; waiting?: "review" | "video" | null; title: string; series: string; created_at: number | null; stage: Stage;
   running: { what: string; activity: string | null; progress: number } | null;
   error: { what: string; message: string } | null;
   unchecked: number; bare: number; sequences: number; seconds: number | null; target: number };
@@ -25,6 +26,11 @@ usePolling(async () => {
   return rows.value.some((r) => r.running) ? 2000 : 10000;
 });
 
+/** Une chronique a ses mots à elle (« la vidéo », « déposer ») ; un épisode garde ceux des shorts. */
+const words = (r: Row) => (r.kind === "chronicle" ? "series.production.chronicle" : "series.production");
+const next = (r: Row) => r.waiting ? t(`series.production.chronicle.waiting.${r.waiting}`)
+  : r.kind === "chronicle" && r.order && !["open", "delivered"].includes(r.order) ? t(`series.production.chronicle.closed.${r.order}`)
+  : t(`${words(r)}.next.${r.stage}`);
 /** Dans une colonne : d'abord ce qui a échoué, puis ce qui attend l'auteur, puis ce qui tourne seul. */
 const weight = (r: Row) => (r.error ? 0 : r.running ? 2 : 1);
 const columns = computed(() => STAGES.map((stage) => ({
@@ -46,14 +52,15 @@ const columns = computed(() => STAGES.map((stage) => ({
           <span>{{ t(`series.production.stage.${c.stage}`) }}</span><span class="count">{{ c.rows.length }}</span>
         </div>
         <span v-if="!c.rows.length" class="none">{{ t("series.production.none") }}</span>
-        <RouterLink v-for="r in c.rows" :key="r.id" :to="`/p/${r.id}/sans-tournage`" class="card" :class="{ failed: !!r.error, busy: !!r.running }">
+        <RouterLink v-for="r in c.rows" :key="r.id" :to="r.kind === 'chronicle' ? `/chroniques/${r.id}` : `/p/${r.id}/sans-tournage`" class="card" :class="{ failed: !!r.error, busy: !!r.running }">
           <span class="name">{{ r.title }}</span>
-          <span v-if="r.series" class="meta">{{ r.series }}</span>
+          <span v-if="r.kind === 'chronicle'" class="meta">{{ t("series.production.chronicle.label") }}<template v-if="r.series"> · RadioManager {{ r.series }}</template></span>
+          <span v-else-if="r.series" class="meta">{{ r.series }}</span>
           <span v-if="r.running" class="state">
-            {{ t(`series.production.running.${r.running.what}`) }} · {{ Math.round(r.running.progress * 100) }} %
+            {{ t(`${words(r)}.running.${r.running.what}`) }}<template v-if="r.kind === 'chronicle' && r.running.activity"> ({{ r.running.activity }})</template> · {{ Math.round(r.running.progress * 100) }} %
           </span>
-          <span v-else-if="r.error" class="state bad" :title="r.error.message">{{ t(`series.production.failed.${r.error.what}`) }} : {{ r.error.message }}</span>
-          <span v-else class="state next">{{ t(`series.production.next.${r.stage}`) }}</span>
+          <span v-else-if="r.error" class="state bad" :title="r.error.message">{{ t(`${words(r)}.failed.${r.error.what}`) }} : {{ r.error.message }}</span>
+          <span v-else class="state next">{{ next(r) }}</span>
           <span v-if="r.unchecked || r.bare || r.seconds" class="tags">
             <span v-if="r.unchecked" class="tag warn">{{ t("series.production.unchecked", { n: r.unchecked }, r.unchecked) }}</span>
             <span v-if="r.bare" class="tag warn">{{ t("series.production.bare", { n: r.bare }, r.bare) }}</span>

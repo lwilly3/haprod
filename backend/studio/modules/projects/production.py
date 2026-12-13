@@ -10,6 +10,8 @@ Un épisode avance dans cet ordre, et son étape se lit sur ce qu'il a déjà, s
     publish   le short est prêt, pas encore en ligne
     online    le short affiché est en ligne
 
+Les chroniques du soir y figurent aussi, à leur étape (chronicles/board.py).
+
 S'y ajoutent ce qui tourne (l'enchaînement, la voix, le rendu, l'envoi), la dernière erreur, et le nombre de
 points à vérifier que l'auteur n'a pas cochés.
 """
@@ -66,4 +68,7 @@ def board() -> list[dict]:
                          "series": (project.get("series") or {}).get("name") or "", "created_at": project.get("created_at"),
                          "error": {"what": "read", "message": str(e)}, "unchecked": 0, "bare": 0, "sequences": 0,
                          "seconds": None, "target": 0})
-    return rows
+    # les chroniques du soir : un format à part, rangé sous les mêmes colonnes (chronicles/board.py)
+    from ..chronicles import board as chronicles
+
+    return rows + chronicles.rows()

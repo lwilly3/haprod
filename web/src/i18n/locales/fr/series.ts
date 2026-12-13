@@ -79,7 +79,7 @@ export default {
   createEpisode: "Créer l’épisode",
   production: {
     title: "Production",
-    intro: "Les épisodes sans tournage, chacun à son étape. Ce qui t’attend est en haut de chaque colonne.",
+    intro: "Les épisodes sans tournage et les chroniques du soir, chacun à son étape. Ce qui t’attend est en haut de chaque colonne.",
     empty: "Aucun épisode sans tournage pour l’instant. Crée-en un depuis une série ou depuis des propositions.",
     none: "rien ici",
     stage: { script: "Script à écrire", review: "Script à relire", voice: "Voix à dire", short: "Short à fabriquer", publish: "À publier", online: "En ligne" },
@@ -90,6 +90,14 @@ export default {
     bare: "{n} séquence sans appui | {n} séquences sans appui",
     seconds: "{n} s",
     target: "cible {n} s",
+    chronicle: {
+      label: "Chronique du soir",
+      next: { script: "Adapter le texte à l’oral", review: "Relire le texte dit", voice: "Faire dire la chronique", short: "Fabriquer la vidéo", publish: "Vidéo prête", online: "Déposée sur RadioManager" },
+      running: { chain: "l’assistant adapte le texte", voice: "la voix dit la chronique", render: "la vidéo se fabrique", upload: "dépôt sur RadioManager", order: "le studio y travaille" },
+      failed: { chain: "Adaptation en échec", voice: "Voix en échec", render: "Vidéo en échec", read: "Chronique illisible" },
+      waiting: { review: "Attend ta relecture du texte dit", video: "Attend que tu regardes la vidéo avant le dépôt" },
+      closed: { refused: "Commande refusée par le studio", withdrawn: "Commande retirée par la rédaction", lost: "Commande sortie de la file du serveur" },
+    },
     proposals: "Propositions depuis des sources",
   },
   proposals: {
