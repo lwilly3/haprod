@@ -20,7 +20,8 @@ de nouveau et reprend où elle en était.
                      "delivery"  {"approved_at", "render_at"} : la vidéo validée pour le dépôt
                      "deposit"   {"short_id", "at", "order_id", "warnings"}
 
-`order.state` : open, delivered, refused, withdrawn (retirée par la rédaction) ou lost (sortie de la file : expirée).
+`order.state` : open, delivered, refused, withdrawn (retirée par la rédaction) ou lost (sortie de la file : expirée,
+retirée, ou absente un moment). Une commande `lost` qui revient dans la file retrouve sa chronique (`_held`).
 `order.waiting` : "review" ou "video" quand une personne est attendue.
 
 Une reprise (`rework`) rouvre la chronique déjà déposée : tout refaire (`rewrite`) relance l'adaptation avec les
@@ -57,6 +58,22 @@ def _exists(cid: str) -> bool:
 
 def _line(value, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
+
+
+def _held(order_id: int) -> str | None:
+    """La chronique que le studio a déjà pour cette commande. Une commande sortie de la file un moment (le statut
+    « essai » a changé, la réception a été coupée) puis revenue retrouve la sienne, relecture comprise : le
+    travail d'une personne n'est jamais refait pour une absence."""
+    from ..series import orders
+
+    cid = orders._slot(order_id).get("chronicle")
+    if cid and _exists(cid):
+        return cid
+    for c in service.list_all():
+        if c.get("order") and c["order"].get("id") == order_id and c["order"].get("state") in ("open", "lost"):
+            orders._slot(order_id, chronicle=c["id"])
+            return c["id"]
+    return None
 
 
 # --- La commande rangée dans le studio ---------------------------------------------------------------
@@ -158,8 +175,8 @@ def _open(order: dict) -> str:
     from ..series import orders
 
     order_id = order["order_id"]
-    cid = orders._slot(order_id).get("chronicle")
-    if cid and _exists(cid):
+    cid = _held(order_id)
+    if cid:
         data = service.load(cid)
         data["received"].update(_rules(order))
         data["order"] = {**(data.get("order") or {}), "state": "open", "waiting": None}
@@ -209,10 +226,12 @@ def gate(data: dict) -> str | None:
 
 def ready(order: dict) -> bool:
     """Le studio a-t-il quelque chose à faire pour cette commande, ou attend-elle une personne ?"""
-    from ..series import orders
-
-    cid = orders._slot(order["order_id"]).get("chronicle")
-    return not cid or not _exists(cid) or gate(service.load(cid)) is None
+    cid = _held(order["order_id"])
+    if not cid:
+        return True
+    data = service.load(cid)
+    # revenue dans la file après une absence : elle est de nouveau ouverte, et attend ce qu'elle attendait
+    return gate({**data, "order": {**data["order"], "state": "open"}}) is None
 
 
 def approve_delivery(cid: str) -> None:

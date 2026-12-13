@@ -189,6 +189,21 @@ class QueueTests(Base):
         self.assertEqual(service.load(data["id"])["order"]["state"], "lost")
         self.assertEqual((orders._read()["open"], orders._read()["log"][-1]["status"]), ({}, "lost"))
 
+    def test_an_order_back_in_the_queue_finds_its_chronicle_and_its_review_again(self):
+        data = self.chronicle(adapted=dict(ADAPTED))
+        orders._slot(69, chronicle=data["id"], subject="Chronique du soir")
+        self.queue["waiting"] = []
+        orders.check()
+        # de retour : elle attend toujours la relecture, rien n'est refait
+        self.queue["waiting"] = [ORDER]
+        self.assertIsNone(orders.check())
+        self.assertEqual(orders._slot(69)["chronicle"], data["id"])
+        lost = service.load(data["id"])
+        service.write({**lost, "review": {"approved_at": 1.0}})
+        self.assertEqual(orders.check()["order_id"], 69)
+        self.assertEqual(received._open(ORDER), data["id"])
+        self.assertEqual((service.load(data["id"])["order"]["state"], len(service.list_all())), ("open", 1))
+
 
 class MakeTests(Base):
     def setUp(self):

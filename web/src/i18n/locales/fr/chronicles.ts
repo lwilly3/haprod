@@ -43,7 +43,7 @@ export default {
     delivered: "Déposée sur RadioManager (vidéo n° {id}). Elle y attend sa validation.",
     refused: "Commande refusée par le studio.",
     withdrawn: "Commande retirée par la rédaction : le studio s’est arrêté.",
-    lost: "La commande n’est plus dans la file du serveur (date limite passée ou retirée) : cette vidéo ne peut plus y être déposée.",
+    lost: "La commande n’est plus dans la file du serveur (date limite passée ou retirée) : rien ne peut y être déposé pour l’instant. Si elle y revient, le studio reprend où il en était, relecture comprise.",
     deliver: "Déposer sur RadioManager",
     delivering: "Validée : le dépôt part au prochain tour du studio (moins d’une minute).",
     fromServer: "RadioManager",

@@ -43,7 +43,7 @@ export default {
     delivered: "Handed in to RadioManager (video no. {id}). It is waiting there for its review.",
     refused: "Order refused by the studio.",
     withdrawn: "Order withdrawn by the newsroom: the studio stopped.",
-    lost: "The order is no longer in the server queue (deadline passed or withdrawn): this video can no longer be handed in.",
+    lost: "The order is no longer in the server queue (deadline passed or withdrawn): nothing can be handed in for now. If it comes back, the studio resumes where it was, your review included.",
     deliver: "Hand in to RadioManager",
     delivering: "Approved: it is handed in on the studio's next round (less than a minute).",
     fromServer: "RadioManager",
