@@ -8,6 +8,8 @@ Lanceur du studio (depuis studio/backend, avec le .venv du repo) :
   python -m studio stop     arrete le studio qui tourne
   python -m studio update   prend la derniere version (git), reinstalle ce qui a change, relance (--restart)
   python -m studio shortcuts  (Windows) pose sur le bureau les icones Studio / Arreter / Mettre a jour
+  python -m studio autostart on|off  (Windows) lance le studio au demarrage de l'ordinateur, en service
+  python -m studio service    ce que lance la tache de demarrage : le studio, sans ouvrir de page
 
 Lance une seconde fois, `python -m studio` ouvre seulement la page du studio qui tourne deja. Lance par
 pythonw (les icones du bureau), il n'a pas de fenetre et ecrit dans data/logs/studio.log (voir core/update.py).
@@ -26,7 +28,7 @@ import webbrowser
 from pathlib import Path
 
 from .config import API_PORT, PACKAGE_DIR, STUDIO_DIR, UI_PORT, WEB_DIST
-from .core import datalock, update
+from .core import autostart, datalock, update
 from .core.system import stop_tree
 
 BACKEND_DIR = PACKAGE_DIR.parent
@@ -166,13 +168,30 @@ def dev() -> None:
     ], settle=2, https=(WEB_DIR / ".certs" / "cert.pem").is_file())
 
 
-def start() -> None:
+def _port_open() -> bool:
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", UI_PORT)) == 0
+
+
+def start(service: bool = False) -> None:
     if datalock.busy():
         # déjà lancé (second double-clic sur l'icône) : on montre sa page
         print(datalock.message())
         if not os.environ.get("STUDIO_NO_BROWSER"):
             webbrowser.open(f"http://localhost:{UI_PORT}")
         sys.exit(datalock.BUSY_EXIT)
+    if not service and autostart.run():
+        # le studio est réglé pour tourner en service : l'icône le lance par sa tâche, pour qu'il survive à la
+        # fermeture de la session, et montre sa page quand il répond
+        end = time.time() + 60
+        while time.time() < end and not _port_open():
+            time.sleep(0.5)
+        if _port_open():
+            _open_browser()
+            return
+        if datalock.busy():
+            sys.exit(datalock.BUSY_EXIT)
     if not WEB_DIST.is_dir():
         pm = _package_manager()
         print("Interface pas encore buildee : build en cours…")
@@ -209,6 +228,11 @@ def main(argv: list[str]) -> None:
         sys.exit(update.main_update(argv))
     elif command == "shortcuts":
         sys.exit(update.main_shortcuts())
+    elif command == "service":
+        os.environ["STUDIO_NO_BROWSER"] = "1"
+        start(service=True)
+    elif command == "autostart":
+        sys.exit(autostart.main(argv))
     else:
         print(__doc__)
         sys.exit(1)

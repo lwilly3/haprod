@@ -9,7 +9,7 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from ...core import access, agent, claude, codex, jobs, radiomanager, system, update, youtube_api
+from ...core import access, agent, autostart, claude, codex, jobs, radiomanager, system, update, youtube_api
 from . import pronunciation, service, speech, voices
 
 router = APIRouter()
@@ -378,7 +378,7 @@ def put_encoder(values: dict):
 # --- Le programme lui-même : sa version, sa mise à jour, son arrêt (voir core/update.py) ----
 
 def _app(force: bool = False) -> dict:
-    return {**update.known(force), "running": jobs.running()}
+    return {**update.known(force), "running": jobs.running(), "autostart": autostart.state()}
 
 
 @router.get("/app")
@@ -399,6 +399,17 @@ def update_app(request: Request):
                             else "des fichiers du programme ont été modifiés sur ce poste")
     update.start_from_app()
     return {"started": True}
+
+
+@router.post("/app/autostart")
+def set_autostart(values: dict, request: Request):
+    """(Windows) Lance ou non le studio au démarrage de l'ordinateur, en service (voir core/autostart.py)."""
+    access.local_only(request, "le lancement au démarrage")
+    try:
+        autostart.enable() if values.get("enabled") else autostart.disable()
+    except autostart.Failed as e:
+        raise HTTPException(400, str(e)) from e
+    return autostart.state()
 
 
 @router.post("/app/quit")

@@ -59,6 +59,7 @@ usePolling(async () => {
 interface AppState {
   version: string | null; date: string | null; behind: number | null; changes: string[];
   ready: boolean; managed: boolean; running: number;
+  autostart?: { available: boolean; enabled: boolean };
 }
 const app = ref<AppState | null>(null);
 /** "updating" : la mise à jour tourne, on attend le retour du studio ; "stopped" : il a été arrêté d'ici */
@@ -106,6 +107,23 @@ async function updateApp() {
     else setTimeout(wait, 3000);
   };
   setTimeout(wait, 4000);
+}
+// (Windows) le studio en service : lancé au démarrage de l'ordinateur
+const autostartBusy = ref(false);
+async function setAutostart(box: HTMLInputElement) {
+  if (!app.value?.autostart) return;
+  const enabled = box.checked;
+  autostartBusy.value = true;
+  appError.value = "";
+  try {
+    app.value.autostart = await post<{ available: boolean; enabled: boolean }>("/api/settings/app/autostart", { enabled });
+  } catch (e) {
+    appError.value = (e as Error).message;
+    await loadApp().catch(() => {});
+  }
+  // la case dit ce qui est vraiment réglé, même après un refus
+  box.checked = !!app.value?.autostart?.enabled;
+  autostartBusy.value = false;
 }
 async function quitApp() {
   appError.value = "";
@@ -236,6 +254,14 @@ function openProject(id: string) {
           <button class="link" :disabled="checking" @click="checkApp">{{ checking ? t("nav.app.checking") : t("nav.app.check") }}</button>
         </div>
         <div v-if="!app.ready && app.behind === 0" class="app-note">{{ t("nav.app.upToDate") }}</div>
+        <template v-if="app.autostart?.available">
+          <label class="app-auto">
+            <input type="checkbox" :checked="app.autostart.enabled" :disabled="autostartBusy"
+                   @change="setAutostart($event.target as HTMLInputElement)">
+            <span>{{ t("nav.app.autostart") }}</span>
+          </label>
+          <div class="app-note">{{ autostartBusy ? t("nav.app.autostartBusy") : t("nav.app.autostartNote") }}</div>
+        </template>
         <div v-if="appError" class="app-warn">{{ appError }}</div>
         <template v-if="app.managed">
           <div class="sep" />
@@ -358,6 +384,7 @@ header {
 .menu.right { left: auto; right: 0; }
 .app-title { padding: 8px 10px 2px; font-size: 13.5px; font-weight: 600; }
 .changes { margin: 0; padding: 2px 10px 6px 26px; font-size: 12px; color: var(--ink-2); line-height: 1.5; }
+.app-auto { display: flex; align-items: center; gap: 8px; padding: 6px 10px 2px; font-size: 13px; cursor: pointer; }
 .app-note { padding: 2px 10px 6px; font-size: 12px; color: var(--faint); line-height: 1.45; }
 .app-warn { padding: 2px 10px 6px; font-size: 12px; color: var(--red-dark); line-height: 1.45; }
 .app-version { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 6px 10px; font-size: 12px; color: var(--faint); }

@@ -11,6 +11,9 @@ export default {
     checking: "Vérification…",
     upToDate: "Le studio est à jour.",
     quit: "Quitter le studio",
+    autostart: "Lancer le studio au démarrage de l’ordinateur",
+    autostartNote: "Le studio tourne alors en arrière-plan dès que le PC s’allume, même sans session ouverte. La première activation demande les droits d’administrateur.",
+    autostartBusy: "Windows demande peut-être une confirmation sur l’ordinateur du studio…",
     away: {
       updating: { title: "Mise à jour en cours…", text: "Le studio se met à jour et se rouvre tout seul : cette page se rechargera quand il sera prêt. Cela prend une à quelques minutes ; ne fermez pas la fenêtre de mise à jour." },
       stuck: { title: "La mise à jour tarde", text: "Regardez la fenêtre de mise à jour : elle dit où elle en est, ou ce qui a échoué. Vous pouvez ensuite rouvrir le studio avec son icône." },

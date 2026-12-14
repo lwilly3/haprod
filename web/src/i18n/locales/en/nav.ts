@@ -11,6 +11,9 @@ export default {
     checking: "Checking…",
     upToDate: "The studio is up to date.",
     quit: "Quit the studio",
+    autostart: "Start the studio when the computer starts",
+    autostartNote: "The studio then runs in the background as soon as the PC is on, even with no session open. Turning it on the first time asks for administrator rights.",
+    autostartBusy: "Windows may be asking for confirmation on the studio’s computer…",
     away: {
       updating: { title: "Updating…", text: "The studio is updating and will reopen by itself: this page reloads when it is ready. It takes one to a few minutes; do not close the update window." },
       stuck: { title: "The update is taking long", text: "Look at the update window: it says where it is, or what failed. You can then reopen the studio with its icon." },

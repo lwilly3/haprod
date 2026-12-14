@@ -28,7 +28,7 @@ import urllib.request
 from pathlib import Path
 
 from ..config import DATA_DIR, PACKAGE_DIR, STUDIO_DIR, UI_PORT, WEB_DIST
-from . import datalock
+from . import autostart, datalock
 
 BACKEND_DIR = PACKAGE_DIR.parent
 WEB_DIR = STUDIO_DIR / "web"
@@ -138,7 +138,9 @@ def stop() -> bool:
 # --- lancer -------------------------------------------------------------------------------------
 
 def launch() -> None:
-    """Lance le studio détaché de nous : il nous survit."""
+    """Lance le studio détaché de nous : il nous survit. Réglé pour tourner en service, il repart par sa tâche."""
+    if autostart.run():
+        return
     if os.name == "nt":
         exe = Path(python()).with_name("pythonw.exe")
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -225,7 +227,8 @@ def start_from_app() -> None:
         # `start` : une fenêtre à elle, où l'on suit la mise à jour ; son parent (cmd) a déjà fini quand le studio
         # s'arrête, elle n'est donc pas emportée avec lui
         # (le titre entre guillemets : sans eux, `start` prendrait le premier mot pour le programme)
-        command = 'start "Studio" ' + subprocess.list2cmdline([*args, "--pause"])
+        # en service, personne ne voit cette fenêtre : elle ne doit pas attendre qu'on la ferme
+        command = 'start "Studio" ' + subprocess.list2cmdline([*args, *(["--pause"] if autostart.interactive() else [])])
         subprocess.Popen(command, shell=True, cwd=BACKEND_DIR, creationflags=NO_WINDOW,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
