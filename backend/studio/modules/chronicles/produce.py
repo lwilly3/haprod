@@ -1,5 +1,5 @@
 """
-La fabrication de la vidéo de la chronique : relevé des éléments (design.extract), choix de l'habillage
+La fabrication de la vidéo de la chronique : relevé des éléments (design.extract_with_identity), choix de l'habillage
 (design.plan), puis rendu HyperFrames du 16:9 et du 9:16, de la vignette et de la couverture.
 
     data/chronicles/<id>/render/<format>/index.html   la composition (refaite à chaque rendu)
@@ -18,7 +18,7 @@ from ...core import jobs
 from ...core.system import tool
 from ...core.tasks import TaskContext
 from ..animations import render as hyperframes
-from . import bed, compose, design, images, service
+from . import bed, compose, creative_review, design, images, service
 
 KIND = "chronicle_render"
 MAX_SECONDS = 6 * 60
@@ -98,8 +98,8 @@ def run(ctx: TaskContext) -> None:
         ctx.state["activity"], ctx.progress = text, progress
         ctx.save(force=True)
 
-    stage("relève les titres, lieux et chiffres", 0.02)
-    found = design.extract(cid, data, ctx.check_cancel)
+    stage("prépare l’angle éditorial et la direction artistique", 0.02)
+    found, proposal = design.extract_with_identity(cid, data, ctx.check_cancel)
     _images(cid, found)
     searched: dict = {}
     if service.settings()["images"] == "libres" and any(images.wanted(u) for u in found):
@@ -112,7 +112,14 @@ def run(ctx: TaskContext) -> None:
                 u["image_file"] = got[0]["file"]
                 u["extra_files"] = [g["file"] for g in got[1:]]
                 u["extra_images"] = [{k: g[k] for k in ("credit", "license", "illustration", "page")} for g in got[1:]]
-    plan = design.plan(data, found)
+    stage("vérifie le traitement créatif, les sources et le minutage", 0.04)
+    plan = design.plan(data, found, proposal)
+    compose.fit_montage_blocks(data, found, plan)
+    waves = [row for row in plan["plan"] if row.get("block") == "waveform"]
+    levels = compose.voice_levels(folder / "voix.wav") if waves else []
+    if not levels:
+        for row in waves:
+            row.update(block=None, block_reason="La piste de voix ne permet pas de calculer l’onde sonore.")
     audio = None
     if service.settings()["bed"] != "aucune":
         stage("mêle la nappe à la voix", 0.04)
@@ -122,7 +129,7 @@ def run(ctx: TaskContext) -> None:
         directory = folder / "render" / fmt
         shutil.rmtree(directory, ignore_errors=True)
         directory.mkdir(parents=True)
-        seconds = compose.build(directory, data, found, plan, fmt, audio)
+        seconds = compose.build(directory, data, found, plan, fmt, audio, levels=levels)
         target = out / FILES[name]
 
         def progress(p: float, label: str, low=low, high=high, fmt=fmt) -> None:
@@ -141,12 +148,15 @@ def run(ctx: TaskContext) -> None:
         compose.build_still(directory, data, found, plan, name)
         _still(directory, out / FILES[name], ctx)
     data = service.load(cid)
-    data["design"] = {k: plan[k] for k in ("base", "thumbnail", "cover", "slides", "reasons")}
+    data["design"] = {k: plan[k] for k in ("identity", "identity_reason", "base", "thumbnail", "cover", "slides", "reasons")}
+    blocks = {s["topic"]: {k: s[k] for k in ("block", "block_reason", "image_framing")} for s in plan["plan"]}
     data["design_detail"] = {"plan": plan["plan"], "dropped": plan["dropped"], "highlight": plan["highlight"],
+                             "creative": plan["creative"],
                              # les images trouvées sur le web : chacune à valider par une personne avant publication
                              "images": {uid: {"why": r.get("why"), "images": [{k: g[k] for k in ("url", "page", "credit", "license",
                                         "illustration", "shows")} for g in r.get("images") or []]} for uid, r in searched.items()},
-                             "units": [{k: u.get(k) for k in ("id", "label", "place", "figure", "figures", "key_phrase", "grave")} for u in found]}
+                             "units": [{**{k: u.get(k) for k in ("id", "label", "place", "figure", "figures", "key_phrase", "grave")},
+                                        **blocks[u["id"]]} for u in found]}
     shown = [x for u in found if u.get("image_file") for x in [u.get("image") or {}, *(u.get("extra_images") or [])]]
     data["render"] = {"at": time.time(), "seconds": seconds, "bed": service.settings()["bed"],
                       # les crédits des images montrées, pour le dépôt ; `web` : une image trouvée sur le web en fait partie
@@ -156,5 +166,13 @@ def run(ctx: TaskContext) -> None:
                       "voice_print": [v.get("print") for v in (data["voice"].get("segments") or {}).values()],
                       "files": {k: {"file": v, "bytes": (out / v).stat().st_size} for k, v in FILES.items() if (out / v).is_file()}}
     service.write(data)
+    stage("relit l’ouverture, les images fixes et la planche du sujet", 0.98)
+    opening_at, focus_at = compose.review_times(data, found, plan)
+    review = creative_review.run(out, FILES, data["received"]["title"], plan["creative"], ctx.check_cancel,
+                                 opening_seconds=opening_at, focus_seconds=focus_at)
+    latest = service.load(cid)
+    if (latest.get("render") or {}).get("at") == data["render"]["at"]:
+        latest["design_detail"]["creative_review"] = review
+        service.write(latest)
     ctx.progress = 1.0
     ctx.state["activity"] = None

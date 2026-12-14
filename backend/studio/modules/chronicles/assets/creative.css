@@ -1,0 +1,91 @@
+.editorial.creative-opening {
+  --body-top: 146px;
+}
+.editorial.creative-opening.portrait {
+  --body-top: 124px;
+}
+.creative-opening .editorial-copy {
+  max-width: 960px;
+}
+.creative-opening .editorial-date {
+  margin-top: 3px;
+}
+.creative-sequences {
+  --columns: 2;
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  gap: 16px;
+}
+.portrait .creative-sequences {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+.creative-sequence {
+  position: relative;
+  min-width: 0;
+  padding: 12px 16px 14px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 700;
+}
+.portrait .creative-sequence {
+  padding: 7px 12px 9px;
+  font-size: 16px;
+}
+.creative-trace {
+  display: block;
+  position: relative;
+  height: 14px;
+  margin-bottom: 9px;
+  color: var(--accent);
+  transform-origin: 0 50%;
+  background: linear-gradient(currentColor, currentColor) 0 50% / 100% 2px no-repeat;
+}
+.creative-trace::before, .creative-trace::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  width: 8px;
+  height: 8px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: var(--panel);
+}
+.creative-trace::before { left: 0; }
+.creative-trace::after { right: 0; background: currentColor; }
+.creative-trace.secondary {
+  background: repeating-linear-gradient(90deg, currentColor 0 12px, transparent 12px 20px) 0 50% / 100% 2px no-repeat;
+}
+.part .creative-sequence + .creative-sequence { border-left: 3px solid var(--accent); }
+.evolution .creative-sequence + .creative-sequence { border-top: 3px solid var(--accent); }
+.creative-figures .creative-trace { margin-bottom: 0; }
+.creative-opening .creative-note {
+  display: block;
+  font-size: .75em;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.creative-documentary .editorial-copy {
+  padding-left: 19px;
+  border-left: 3px solid var(--accent);
+}
+.creative-documentary .editorial-photo-frame {
+  padding: 9px;
+}
+.creative-opening.creative-documentary.cover .editorial-photo { grid-row: 1; }
+.creative-phrase .editorial-title {
+  text-wrap: pretty;
+}
+.creative-phrase .editorial-copy::before {
+  content: '';
+  width: 64px;
+  height: 5px;
+  background: var(--accent);
+}
+.creative-phrase-focus .editorial-phrase {
+  padding-left: 12px;
+  border-left: 3px solid var(--accent);
+}

@@ -86,8 +86,11 @@ def own_model(model: str | None) -> str | None:
 
 
 def stream(prompt: str, cwd: Path, system_prompt: str, session_id: str | None,
-           model: str | None, check_cancel: Callable[[], None], **options) -> Iterator[dict]:
+           model: str | None, check_cancel: Callable[[], None], *, image_paths: list[Path] | None = None,
+           **options) -> Iterator[dict]:
     """Un tour de conversation avec l'assistant choisi (mêmes paramètres que claude.stream)."""
     active = provider()
     run = codex.stream if active == "codex" else claude.stream
+    if active == "codex" and image_paths:
+        options["image_paths"] = image_paths
     return run(prompt, cwd, system_prompt, resumable(session_id), own_model(model), check_cancel, **options)

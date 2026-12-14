@@ -1,6 +1,6 @@
 """
-La composition HyperFrames de la chronique, d'un seul tenant : la voix à la racine, et chaque planche de la palette
-« L'Onde » (maquettes du porteur) comme un clip minuté sur les segments dits (voice.py). Les planches sont dessinées
+La composition HyperFrames de la chronique : la voix à la racine et chaque planche comme un clip
+minuté sur les segments dits (voice.py). Les planches sont dessinées
 à la taille des maquettes (1280×720, 540×960) puis agrandies à la taille de sortie (1920×1080, 1080×1920).
 
 Pistes : 1 les planches qui se suivent (générique, sujets, transitions, question, fin), 2 le chiffre en planche à
@@ -15,6 +15,7 @@ from datetime import date
 from pathlib import Path
 
 from . import design as design_rules
+from .identities import has_documentary_photo, resolve_identity
 
 INK, BLUE, PAPER, SIGNAL, GREY = "#0A1628", "#1E56E8", "#F6F7F9", "#FFC42D", "#5C6672"
 FORMATS = {"16x9": {"design": (1280, 720), "scale": 1.5}, "9x16": {"design": (540, 960), "scale": 2}}
@@ -26,6 +27,11 @@ FIGURE_SECONDS = 3.5
 FIGURES_SECONDS = 5.0
 MIN_TRANSITION = 1.2
 ASSETS = Path(__file__).resolve().parent / "assets"
+EDITORIAL_STYLES = (ASSETS / "identities.css").read_text(encoding="utf-8")
+MONTAGE_STYLES = (ASSETS / "montage.css").read_text(encoding="utf-8")
+CREATIVE_STYLES = (ASSETS / "creative.css").read_text(encoding="utf-8")
+WAVE_RATE = 16
+WAVE_STEP = 9
 DAYS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
 MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
           "novembre", "décembre")
@@ -420,6 +426,244 @@ def p_end(c: dict, fmt: str) -> str:
             f'<div class="in" style="font-size:16px;line-height:1.5;color:#8FA0BC;max-width:1000px">{h(credits)}</div></div>')
 
 
+# --- Atlas, Repère et Cahier --------------------------------------------------------------------------
+
+def framing_of(row: dict, fmt: str) -> str:
+    """« full », « framed », ou "" quand l'assistant n'a rien demandé pour la photo de ce sujet (design.plan)."""
+    return (row.get("image_framing") or {}).get(fmt) or ""
+
+
+def shown_template(row: dict, fmt: str) -> str:
+    """Le modèle de la planche dans ce format : le plein écran (C) seulement là où le recadrage a été accepté."""
+    template, framing = row["template"], framing_of(row, fmt)
+    if template == "S-sans-image" or not framing:
+        return template
+    if framing == "full":
+        return "C"
+    return "A" if template == "C" else template
+
+
+def editorial_frame(c: dict, fmt: str, kind: str, copy: str, photo: str = "", template: str = "",
+                    block_class: str = "", overlay: str = "", backdrop: str = "") -> str:
+    vertical = fmt == "9x16"
+    orientation = "portrait" if vertical else "landscape"
+    pictured = " photo-full" if backdrop else " has-photo" if photo else ""
+    variant = f" layout-{template.lower()}" if template in design_rules.BASES else ""
+    mark = logo("bleu" if c["identity"] == "cahier" else "blanc", 54 if vertical else 66)
+    return (
+        f'<div class="editorial {c["identity"]} {kind} {orientation}{pictured}{variant}{block_class}" data-identity="{c["identity"]}">'
+        f'<div class="editorial-motif" aria-hidden="true"></div>{backdrop}'
+        f'<div class="editorial-mast"><div class="editorial-rubric">{h(c["rubric"])}</div>{mark}</div>'
+        f'<div class="editorial-body"><div class="editorial-copy">{copy}</div>{photo}</div>{overlay}</div>'
+    )
+
+
+def editorial_text(text: str, role: str) -> str:
+    return f'<div class="in editorial-{role}">{h(text)}</div>' if text else ""
+
+
+def editorial_title(text: str, size: int, measure: int) -> str:
+    if not text:
+        return ""
+    fitted = round(size * min(1, (measure / len(text)) ** 0.6))
+    return f'<div class="in editorial-title" style="--title-size:{fitted}px">{h(text)}</div>'
+
+
+def editorial_photo(unit: dict | None, key: str = "") -> str:
+    if not unit or not unit.get("local_image"):
+        return ""
+    credit = credits(unit, key) if key else h(credit_line(unit.get("image")))
+    image = image_tag(unit, "width:100%;height:100%;display:block", key)
+    caption = f"<figcaption>{credit}</figcaption>" if credit else ""
+    return (f'<figure class="in editorial-photo"><div class="editorial-photo-frame">'
+            f'<div class="editorial-photo-viewport">{image}</div></div>{caption}</figure>')
+
+
+def editorial_backdrop(unit: dict | None, key: str = "") -> str:
+    """La photo du sujet en plein écran, sous le texte ; son crédit reste lisible, posé sur l'image."""
+    if not unit or not unit.get("local_image"):
+        return ""
+    credit = credits(unit, key) if key else h(credit_line(unit.get("image")))
+    image = image_tag(unit, "width:100%;height:100%;display:block", key)
+    caption = f'<div class="editorial-credit">{credit}</div>' if credit else ""
+    return f'<div class="editorial-backdrop"><div class="editorial-photo-viewport">{image}</div></div>{caption}'
+
+
+def editorial_number(figure: dict | None, size: int, measure: int, fid: str = "") -> str:
+    if not figure:
+        return ""
+    ident = f' id="{fid}"' if fid else ""
+    value = figure["value"]
+    return (f'<div{ident} class="editorial-figure" style="--value-size:{_fit(value, size, measure)}px">'
+            f'{h(value)}<small>{h(figure["what"])}</small></div>')
+
+
+def creative_trace(index: int) -> str:
+    style = " secondary" if index % 2 else ""
+    return f'<span aria-hidden="true" class="creative-trace{style}"></span>'
+
+
+def editorial_figures(u: dict, fmt: str, key: str, *, creative: bool = False) -> str:
+    figures = u["figures"]
+    relation, items = figures["relation"], figures["items"]
+    vertical = fmt == "9x16"
+    size = 43 if vertical else 76
+    measure = 14 if vertical or len(items) == 2 else 10
+    cards = []
+    for i, item in enumerate(items):
+        part = relation == "part" and i > 0
+        notes = " · ".join(x for x in ("dont" if part else "", item.get("when")) if x)
+        note = f'<div class="editorial-card-note">{h(notes)}</div>' if notes else ""
+        value = item["value"]
+        # Une barre représente une part seulement lorsque les deux unités écrites concordent.
+        bar = ""
+        if part:
+            total = items[0]["value"]
+            unit_suffix = r"^\s*[\d\s.,\u202f]+"
+            same_unit = re.sub(unit_suffix, "", value).casefold() == re.sub(unit_suffix, "", total).casefold()
+            whole, share = amount(total), amount(value)
+            if same_unit and whole and share and 0 < share <= whole:
+                bar = f'<div class="editorial-share" aria-hidden="true"><span style="width:{share / whole:.2%}"></span></div>'
+        cards.append(
+            f'<div id="{key}-i{i}" class="editorial-card">{note}'
+            + (creative_trace(i) if creative else "")
+            + f'<div id="{key}-i{i}-value" class="editorial-card-value" style="--value-size:{_fit(value, size, measure)}px">{h(value)}</div>'
+            f'<div class="editorial-card-label">{h(item["label"])}</div>{bar}</div>'
+        )
+    return (
+        editorial_text(" · ".join(filter(None, (u["place"], u["label"]))), "kicker")
+        + editorial_text(figures.get("context") or "", "meta")
+        + f'<div class="editorial-data {relation}" style="--columns:{len(items)}">{"".join(cards)}</div>'
+        + editorial_text(f'Source : {u["source"]}' if u["source"] else "", "source")
+    )
+
+
+def editorial_video(c: dict, u: dict | None, fmt: str, clip: dict, phrase_words: list[dict],
+                    separate_figure: bool, block: str | None = None, waveform: str = "", motif: str = "",
+                    full: bool = False) -> str:
+    kind, key = clip["kind"], clip["id"]
+    vertical = fmt == "9x16"
+    photo = overlay = block_class = backdrop = ""
+    if kind == "generique":
+        copy = (editorial_title(c["title"], 72 if vertical else 112, 21)
+                + editorial_text(long_date(c["day"]), "date"))
+    elif kind == "transition":
+        copy = (editorial_text(f'Sujet {u["n"]} sur {c["count"]}', "kicker")
+                + editorial_title(u["place"] or u["label"], 58 if vertical else 94, 19)
+                + editorial_text(u["label"] if u["place"] and u["place"] != u["label"] else "", "phrase"))
+    elif kind == "subject":
+        if full:
+            backdrop = editorial_backdrop(u, key)
+        else:
+            photo = editorial_photo(u, key)
+        pictured = bool(photo or backdrop)
+        label, place = u["label"], u["place"]
+        phrase = phrase_spans(phrase_words, key) if phrase_words else h(u["key_phrase"])
+        number = editorial_number(None if separate_figure else u["figure"], 42 if vertical else 72, 13, f"{key}-fig")
+        if block == "lower-third":
+            title = label or place
+            maximum = 28 if vertical else 34
+            size = round(maximum * min(1, (46 / max(1, len(title))) ** 0.55))
+            overlay = (f'<div class="in montage-synthe"><div class="montage-synthe-title" style="--title-size:{size}px">'
+                       f'{h(title)}</div>{editorial_text(place if label and place != label else "", "meta")}</div>')
+            copy = (f'<div class="in editorial-phrase">{phrase}</div>' if phrase and not pictured else "") + number
+            block_class = " montage-lower"
+        else:
+            title_size = (38 if pictured else 60) if vertical else (48 if pictured else 75)
+            if block == "kinetic-type":
+                title_size = min(title_size, 41)
+                block_class = " montage-kinetic"
+            copy = (editorial_text(place if label and place != label else "", "kicker")
+                    + editorial_title(label or place, title_size, 25)
+                    + (f'<div class="in editorial-phrase">{phrase}</div>' if phrase else "")
+                    + waveform + number)
+    elif kind == "figure":
+        copy = (editorial_text(" · ".join(filter(None, (u["place"], u["label"]))), "kicker")
+                + editorial_number(u["figure"], 92 if vertical else 164, 11)
+                + editorial_text(f'Source : {u["source"]}' if u["source"] else "", "source"))
+    elif kind == "figures":
+        copy = editorial_figures(u, fmt, key, creative=motif == "comparison")
+        if motif == "comparison":
+            block_class = " creative-figures"
+    elif kind == "question":
+        copy = editorial_title(c["question"], 58 if vertical else 80, 34)
+    else:
+        closing = c["closing"] or "C'était la chronique du soir de Radio Audace. À demain."
+        credits = " · ".join(x for x in (
+            f'Sources : {", ".join(c["sources"])}' if c["sources"] else "",
+            f'Images : {", ".join(c["credits"])}' if c["credits"] else "",
+        ) if x)
+        copy = (editorial_title(closing, 49 if vertical else 72, 36)
+                + editorial_text("106.8 FM · radioaudace.com", "kicker") + editorial_text(credits, "meta"))
+    if kind == "subject" and motif in ("documentary", "phrase"):
+        block_class += " creative-documentary" if motif == "documentary" else " creative-phrase-focus"
+    return editorial_frame(c, fmt, kind, copy, photo, clip.get("template", ""), block_class, overlay, backdrop)
+
+
+def creative_focus(found: list[dict], plan: dict) -> tuple[str, dict | None]:
+    direction = plan.get("creative") or {}
+    motif = direction.get("motif")
+    focus = next((u for u in found if u["id"] == direction.get("unit")), None)
+    if focus and not focus.get("grave"):
+        if motif == "comparison" and focus.get("figures"):
+            return motif, focus
+        if motif == "documentary" and focus.get("local_image"):
+            return motif, focus
+        if motif == "phrase" and focus.get("key_phrase"):
+            return motif, focus
+    return "", None
+
+
+def creative_comparison(u: dict) -> str:
+    figures = u["figures"]
+    relation, items = figures["relation"], figures["items"]
+    sequences = []
+    for i, item in enumerate(items):
+        qualifier = " · ".join(filter(None, ("dont" if relation == "part" and i else "", item.get("when"))))
+        note = f'<span class="creative-note">{h(qualifier)}</span>' if qualifier else ""
+        sequences.append(f'<div class="in creative-sequence">{creative_trace(i)}{note}{h(item["label"])}</div>')
+    return (editorial_text(figures.get("context") or "", "meta")
+            + f'<div class="creative-sequences {relation}" style="--columns:{len(items)}">{"".join(sequences)}</div>')
+
+
+def creative_opening(c: dict, u: dict, fmt: str, kind: str, motif: str) -> str:
+    """Le même motif au générique et sur les images fixes, avec les seuls éléments vérifiés."""
+    vertical = fmt == "9x16"
+    photo = ""
+    if motif == "comparison":
+        copy = editorial_title(c["title"], 58 if vertical else 90, 24) + creative_comparison(u)
+    elif motif == "documentary":
+        photo = editorial_photo(u)
+        copy = (editorial_text(u["place"], "kicker")
+                + editorial_title(c["title"], 50 if vertical else 72, 24))
+    else:
+        copy = (editorial_title(u["key_phrase"], 54 if vertical else 86, 33)
+                + editorial_text(c["title"], "meta"))
+    copy += editorial_text(long_date(c["day"]), "date")
+    return editorial_frame(c, fmt, kind, copy, photo, block_class=f" creative-opening creative-{motif}")
+
+
+def editorial_still(c: dict, found: list[dict], plan: dict, which: str) -> str:
+    vertical = which == "cover_9x16"
+    code = plan["thumbnail"]
+    featured = next((u for u in found if u["id"] == plan.get("figure_unit") and u.get("figure")), None)
+    photo_unit = next((u for u in found if c["identity"] == "atlas" and u.get("local_image")
+                       and has_documentary_photo(u)), None)
+    photo_unit = photo_unit or next((u for u in found if u.get("local_image")), None)
+    if code == "V6" and not vertical:
+        photo_unit = featured
+    photo = editorial_photo(photo_unit) if vertical or code in ("V1", "V6", "V7") else ""
+    if not vertical and code == "V6" and featured:
+        copy = (editorial_number(featured["figure"], 112 if photo else 168, 10)
+                + editorial_title(c["title"], 45, 30))
+    elif not vertical and code == "V7" and c["question"]:
+        copy = editorial_title(c["question"], 54 if photo else 76, 40) + editorial_text(c["title"], "meta")
+    else:
+        copy = editorial_title(c["title"], (55 if photo else 72) if vertical else (72 if photo else 108), 20)
+    copy += editorial_text(long_date(c["day"]), "date")
+    return editorial_frame(c, "9x16" if vertical else "16x9", "cover" if vertical else "thumbnail", copy, photo)
+
+
 # --- Les sous-titres --------------------------------------------------------------------------------
 
 CAPTION_BOX = {
@@ -465,21 +709,14 @@ def caption_chunks(words: list[dict], limit: int = 9) -> list[dict]:
 def _run(words: list[dict], needle: str) -> list[dict]:
     """Les mots de `words` qui disent `needle`, d'un seul tenant. La comparaison se fait sur les mots normalisés
     (sans accents ni ponctuation), où « d'ordre » en fait deux : chacun garde le rang du mot dit d'où il vient."""
-    flat: list[tuple[str, int]] = []
-    for i, w in enumerate(words):
-        flat += [(t, i) for t in design_rules.norm(w["text"]).split() if t != ","]
-    target = [t for t in design_rules.norm(needle).split() if t != ","]
-    n = len(target)
-    for k in range(len(flat) - n + 1):
-        if n and [t for t, _ in flat[k:k + n]] == target:
-            return words[flat[k][1]:flat[k + n - 1][1] + 1]
-    return []
+    return design_rules.timed_phrase(words, needle)
 
 
 def context(data: dict, found: list[dict], plan: dict) -> dict:
     received, adapted = data["received"], data["adapted"]
     parts = received.get("published_parts") or {}
     return {"title": received["title"], "day": received["day"], "rubric": parts.get("rubric") or "La chronique du soir",
+            "identity": resolve_identity(plan.get("identity")),
             "count": len(found), "question": adapted.get("question") or "", "closing": adapted.get("closing") or "",
             "sources": sorted({u["source"] for u in found if u["source"]}),
             "credits": sorted({(u.get("image") or {}).get("credit") for u in found if (u.get("image") or {}).get("credit")})}
@@ -515,11 +752,12 @@ def timeline(data: dict, found: list[dict], plan: dict) -> list[dict]:
             words = [w for w in voice["words"] if w["segment"] in u["paragraphs"]]
             if by_unit[u["id"]].get("figure_template") == "S-chiffres":
                 # la planche tient du premier chiffre dit au dernier, et un peu au-delà
-                runs = [r for r in (_run(words, i["spoken"]) for i in u["figures"]["items"]) if r]
+                matched = [_run(words, i["spoken"]) for i in u["figures"]["items"]]
+                runs = sorted((r for r in matched if r), key=lambda r: r[0]["start"])
                 at = runs[0][0]["start"] if runs else start + 1.0
                 until = max(runs[-1][-1]["end"] + 1.5, at + FIGURES_SECONDS) if runs else at + FIGURES_SECONDS
                 clips.append({"id": f"f-{u['id']}", "kind": "figures", "start": at, "end": min(until, end), "track": 2,
-                              "unit": u["id"], "runs": [r[0]["start"] for r in runs]})
+                              "unit": u["id"], "runs": [r[0]["start"] if r else None for r in matched]})
             else:
                 said = _run(words, u["figure"]["spoken"])
                 at = said[0]["start"] if said else start + 1.0
@@ -539,9 +777,53 @@ def timeline(data: dict, found: list[dict], plan: dict) -> list[dict]:
     return [c for c in clips if c["end"] - c["start"] > 0.05]
 
 
+def fit_montage_blocks(data: dict, found: list[dict], plan: dict) -> None:
+    """Une planche de chiffres a la priorité sur une phrase animée au même instant."""
+    candidates = {row["topic"]: row for row in plan["plan"] if row.get("block") == "kinetic-type" and row["figure_slide"]}
+    if not candidates:
+        return
+    units = {u["id"]: u for u in found}
+    for clip in timeline(data, found, plan):
+        uid = clip.get("unit")
+        if clip["track"] != 2 or uid not in candidates:
+            continue
+        u = units[uid]
+        words = [w for w in data["voice"]["words"] if w["segment"] in u["paragraphs"]]
+        phrase = _run(words, u["key_phrase"])
+        if phrase and phrase[0]["start"] < clip["end"] and phrase[-1]["end"] > clip["start"]:
+            candidates[uid].update(block=None, block_reason="La planche de chiffres couvre ce passage.")
+
+
+def review_times(data: dict, found: list[dict], plan: dict) -> tuple[float, float | None]:
+    """Points à examiner dans les vidéos : ouverture et réalisation du motif retenu."""
+    clips = timeline(data, found, plan)
+    if not clips:
+        return 0, None
+    opening = next((c for c in clips if c["kind"] == "generique"), clips[0])
+    sample = min(opening["start"] + 2.4, (opening["start"] + opening["end"]) / 2 + 0.25)
+    sample = min(sample, opening["end"] - 0.03)
+    direction = plan.get("creative") or {}
+    uid = direction.get("unit")
+    motif = direction.get("motif")
+    kind = "figures" if motif == "comparison" else "subject"
+    focus = next((c for c in clips if c["kind"] == kind and c.get("unit") == uid), None)
+    if not focus:
+        return sample, None
+    timed_at = [at for at in focus.get("runs") or [] if at is not None]
+    if motif == "phrase":
+        unit = next(u for u in found if u["id"] == uid)
+        words = [w for w in data["voice"]["words"] if w["segment"] in unit["paragraphs"]]
+        phrase = _run(words, unit["key_phrase"])
+        timed_at = [phrase[-1]["start"]] if phrase else []
+    active_at = max(timed_at, default=focus["start"]) + 0.65
+    return sample, min(active_at, focus["end"] - 0.05)
+
+
 CSS = """
 html, body { margin: 0; padding: 0; background: #0A1628; overflow: hidden; }
 .clip { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; }
+.clip[data-track-index="2"] { z-index: 2; }
+.clip[data-track-index="3"] { z-index: 3; }
 .p { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; font-family: Inter, sans-serif; color: #fff; }
 .fill { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 .bar { display: block; flex: 0 0 auto; }
@@ -551,8 +833,54 @@ html, body { margin: 0; padding: 0; background: #0A1628; overflow: hidden; }
 .cap { position: absolute; border-radius: 8px; padding: 16px 28px; text-align: center; font-weight: 600; line-height: 1.3; color: #fff; }
 """
 
+EDITORIAL_CAPTIONS = {"atlas": "#153d32", "repere": "#392958", "cahier": "#4c2d42"}
 
-def build(directory: Path, data: dict, found: list[dict], plan: dict, fmt: str, audio: Path | None = None) -> float:
+
+def composition_styles(c: dict, montage: bool = False, creative: bool = False) -> str:
+    styles = CSS if c["identity"] == "onde" and not (montage or creative) else CSS + EDITORIAL_STYLES
+    return styles + (MONTAGE_STYLES if montage else "") + (CREATIVE_STYLES if creative else "")
+
+
+def voice_levels(path: Path) -> list[int]:
+    """Amplitude efficace de la voix seule en fenêtres de 1/16 s, ramenée à 0–100."""
+    import numpy as np
+    from scipy.io import wavfile
+
+    try:
+        rate, speech = wavfile.read(path, mmap=True)
+    except (OSError, ValueError, EOFError):
+        return []
+    if not len(speech) or speech.dtype.kind != "i" or speech.dtype.itemsize != 2:
+        return []
+    levels = []
+    for tick in range(math.ceil(len(speech) * WAVE_RATE / rate)):
+        start, stop = tick * rate // WAVE_RATE, (tick + 1) * rate // WAVE_RATE
+        window = speech[start:stop].astype(np.float32) / 32768
+        rms = float(np.sqrt(np.mean(window * window)))
+        levels.append(round(min(1, rms * 4.5) ** 0.7 * 100))
+    return levels
+
+
+def waveform_strip(clip: dict, levels: list[int]) -> tuple[str, str]:
+    """Une barre par mesure, défilant à la vitesse de la bande-son."""
+    start, end, key = clip["start"], clip["end"], clip["id"]
+    first = math.floor(start * WAVE_RATE)
+    last = math.ceil(end * WAVE_RATE)
+    points = levels[first:last]
+    # La dernière planche peut durer après la voix : l’onde revient alors à zéro.
+    points += [0] * (last - first - len(points))
+    bars_html = "".join(f'<span style="--level:{n}%"></span>' for n in points)
+    strip = (f'<div class="montage-waveform" aria-hidden="true">'
+             f'<div id="{key}-wave" class="montage-wave-track">{bars_html}</div></div>')
+    offset = -(start * WAVE_RATE - first) * WAVE_STEP
+    travel = offset - (end - start) * WAVE_RATE * WAVE_STEP
+    animation = (f'tl.fromTo("#{key}-wave", {{x: {offset:.3f}}}, {{x: {travel:.3f}, duration: {end-start:.3f}, '
+                 f'ease: "none", immediateRender: false}}, {start:.3f});')
+    return strip, animation
+
+
+def build(directory: Path, data: dict, found: list[dict], plan: dict, fmt: str, audio: Path | None = None,
+          *, levels: list[int] | None = None) -> float:
     """Écrit index.html (et ses ressources) dans `directory` ; rend la durée. `audio` : la voix mêlée à la nappe
     (bed.py), sinon la voix seule."""
     spec = FORMATS[fmt]
@@ -561,9 +889,16 @@ def build(directory: Path, data: dict, found: list[dict], plan: dict, fmt: str, 
     _assets(directory, found)
     shutil.copy(audio or service_dir(data) / "voix.wav", directory / "voix.wav")
     c = context(data, found, plan)
+    editorial = c["identity"] != "onde"
+    motif, focus = creative_focus(found, plan)
     clips = timeline(data, found, plan)
+    figure_clips = {clip["unit"]: clip for clip in clips if clip["track"] == 2}
     units = {u["id"]: u for u in found}
     by_unit = {s["topic"]: s for s in plan["plan"]}
+    has_blocks = any(row.get("block") for row in by_unit.values())
+    if levels is None:
+        levels = (voice_levels(service_dir(data) / "voix.wav")
+                  if any(row.get("block") == "waveform" for row in by_unit.values()) else [])
     words = data["voice"]["words"]
     total = round(data["voice"]["seconds"] + TAIL, 3)
     parts, script = [], []
@@ -571,48 +906,85 @@ def build(directory: Path, data: dict, found: list[dict], plan: dict, fmt: str, 
     for clip in clips:
         u = units.get(clip.get("unit"))
         key = clip["id"]
+        kind = clip["kind"]
+        focus_motif = motif if focus and u is focus else ""
+        creative_intro = bool(focus and kind == "generique")
+        creative_figures = focus_motif == "comparison" and kind == "figures"
+        block = by_unit[u["id"]].get("block") if kind == "subject" else None
+        # la photo en plein écran ou dans un cadre, décidée format par format (design.plan)
+        template = shown_template(by_unit[u["id"]], fmt) if kind == "subject" else clip.get("template")
+        full = kind == "subject" and framing_of(by_unit[u["id"]], fmt) == "full"
+        waveform = ""
+        if block == "waveform" and levels:
+            waveform, animation = waveform_strip(clip, levels)
+            script.append(animation)
+        use_editorial = (editorial or bool(block) or creative_intro or creative_figures
+                         or (kind == "subject" and focus_motif in ("documentary", "phrase")))
         phrase_words: list[dict] = []
-        if clip["kind"] == "generique":
+        shows_phrase = (block != "lower-third" or not u.get("local_image")) if kind == "subject" else False
+        if shows_phrase and u["key_phrase"] and (use_editorial or template in ("C", "S-sans-image")):
+            mine = [w for w in words if w["segment"] in u["paragraphs"]]
+            phrase_words = _run(mine, u["key_phrase"])
+        if creative_intro:
+            inner = creative_opening(c, focus, fmt, "generique", motif)
+        elif use_editorial:
+            separate_figure = kind == "subject" and by_unit[u["id"]]["figure_slide"]
+            inner = editorial_video(c, u, fmt, clip, phrase_words, separate_figure, block, waveform, focus_motif, full)
+        elif kind == "generique":
             inner = p_generique(c, fmt)
-        elif clip["kind"] == "transition":
+        elif kind == "transition":
             inner = p_transition(c, u, fmt)
-        elif clip["kind"] == "figure":
+        elif kind == "figure":
             inner = p_figure(c, u, fmt)
-        elif clip["kind"] == "figures":
+        elif kind == "figures":
             inner = p_figures(c, u, fmt, key)
-            # chaque chiffre apparaît quand la voix le dit
-            for i, at in enumerate(clip.get("runs") or []):
-                script.append(f'tl.fromTo("#{key}-i{i}", {{opacity: 0.12, y: 10}}, {{opacity: 1, y: 0, duration: 0.35, '
-                              f'immediateRender: false}}, {max(at - 0.15, clip["start"]):.3f});')
-        elif clip["kind"] == "question":
+        elif kind == "question":
             inner = p_question(c, fmt)
-        elif clip["kind"] == "end":
+        elif kind == "end":
             inner = p_end(c, fmt)
         else:
-            mine = [w for w in words if w["segment"] in u["paragraphs"]]
-            if u["key_phrase"] and clip["template"] in ("C", "S-sans-image"):
-                phrase_words = _run(mine, u["key_phrase"])
-            inner = p_subject(c, u, clip["template"], fmt, key, phrase_words)
+            inner = p_subject(c, u, template, fmt, key, phrase_words)
+        for i, at in enumerate(clip.get("runs") or []):
+            if at is not None:
+                target = f"#{key}-i{i}-value" if creative_figures else f"#{key}-i{i}"
+                resting = 0 if creative_figures else 0.12
+                reveal = max(at if creative_figures else at - 0.15, clip["start"])
+                script.append(f'tl.set("{target}", {{opacity: {resting}, y: 10}}, {clip["start"]:.3f});')
+                script.append(f'tl.to("{target}", {{opacity: 1, y: 0, duration: 0.35}}, {reveal:.3f});')
         parts.append(f'<section id="{key}" class="clip" data-start="{clip["start"]:.3f}" '
                      f'data-duration="{clip["end"] - clip["start"]:.3f}" data-track-index="{clip["track"]}">'
                      f'<div class="p" style="width:{dw}px;height:{dh}px;transform:scale({scale})">{inner}</div></section>')
         script.append(f'tl.fromTo("#{key} .in", {{opacity: 0, y: 18}}, {{opacity: 1, y: 0, duration: 0.45, stagger: 0.08, '
                       f'ease: "power2.out", immediateRender: false}}, {clip["start"]:.3f});')
-        script.append(f'tl.fromTo("#{key} .bar", {{scaleY: 0.15}}, {{scaleY: 1, duration: 0.6, stagger: 0.01, '
-                      f'transformOrigin: "50% 100%", ease: "power2.out", immediateRender: false}}, {clip["start"]:.3f});')
+        if creative_intro and motif == "comparison":
+            trace_duration = min(0.85, (clip["end"] - clip["start"]) / 2)
+            script.append(f'tl.fromTo("#{key} .creative-trace", {{scaleX: 0.03}}, {{scaleX: 1, duration: {trace_duration:.3f}, '
+                          f'stagger: 0.10, ease: "power2.out", immediateRender: false}}, {clip["start"] + 0.2:.3f});')
+        if not use_editorial:
+            script.append(f'tl.fromTo("#{key} .bar", {{scaleY: 0.15}}, {{scaleY: 1, duration: 0.6, stagger: 0.01, '
+                          f'transformOrigin: "50% 100%", ease: "power2.out", immediateRender: false}}, {clip["start"]:.3f});')
         if phrase_words:
             # la phrase clé se surligne mot à mot, quand la voix le dit (ou d'un bloc, si le porteur l'a réglé)
-            on = {"backgroundColor": "#FFFFFF", "color": INK} if clip["template"] == "C" else {"backgroundColor": "#FFFFFF", "color": BLUE}
+            on = ({"backgroundColor": "var(--accent)", "color": "#FFFFFF" if c["identity"] == "cahier" else "var(--canvas)"} if use_editorial else
+                  {"backgroundColor": "#FFFFFF", "color": INK if template == "C" else BLUE})
             for i, w in enumerate(phrase_words):
-                at = w["start"] if highlight_by_voice else phrase_words[0]["start"]
-                script.append(f'tl.to("#{key}-w{i}", {{...{json.dumps(on)}, duration: 0.08}}, {max(at, clip["start"]):.3f});')
-        if clip["kind"] == "subject" and u.get("figure") and not by_unit[u["id"]]["figure_slide"]:
+                at = max(w["start"] if highlight_by_voice or block == "kinetic-type" else phrase_words[0]["start"], clip["start"])
+                target = f"#{key}-w{i}"
+                script.append(f'tl.to("{target}", {{...{json.dumps(on)}, duration: 0.08}}, {at:.3f});')
+                if block == "kinetic-type":
+                    script.append(f'tl.to("{target}", {{scale: 1.09, y: -3, duration: 0.12, '
+                                  f'repeat: 1, yoyo: true, ease: "power2.out"}}, {at:.3f});')
+        if block == "photo-push" and u.get("local_image"):
+            span = (clip["end"] - clip["start"]) / (1 + len(u.get("local_extra") or []))
+            script.append(f'tl.to("#{key} .editorial-photo-viewport img:first-child", '
+                          f'{{scale: 1.075, duration: {span:.3f}, ease: "sine.inOut"}}, {clip["start"]:.3f});')
+        if kind == "subject" and u.get("figure") and not by_unit[u["id"]]["figure_slide"]:
             said = _run([w for w in words if w["segment"] in u["paragraphs"]], u["figure"]["spoken"])
             if said:
                 at = max(said[0]["start"] - 0.2, clip["start"])
                 script.append(f'tl.fromTo("#{key}-fig", {{opacity: 0, y: 12}}, {{opacity: 1, y: 0, duration: 0.4, '
                               f'immediateRender: false}}, {at:.3f});')
-        if clip["kind"] == "subject" and u.get("local_extra"):
+        if kind == "subject" and u.get("local_extra"):
             # les images suivantes du sujet, en fondu, à intervalles égaux
             total_images = 1 + len(u["local_extra"])
             for i in range(1, total_images):
@@ -624,14 +996,21 @@ def build(directory: Path, data: dict, found: list[dict], plan: dict, fmt: str, 
                               f'immediateRender: false}}, {at:.3f});')
                 script.append(f'tl.fromTo("#{key}-cr{i}", {{opacity: 0}}, {{opacity: 1, duration: 0.4, '
                               f'immediateRender: false}}, {at + 0.4:.3f});')
-        if clip["kind"] == "subject":
-            box = CAPTION_BOX[fmt][clip["template"]]
+        if kind == "subject":
+            if use_editorial:
+                inset, bottom = (32, 210) if fmt == "9x16" else (120, 34)
+                box = f'left:{inset}px;right:{inset}px;bottom:{bottom}px;background:{EDITORIAL_CAPTIONS.get(c["identity"], INK)}'
+            else:
+                box = CAPTION_BOX[fmt][template]
             size = 22 if fmt == "9x16" else 28
             mine = [w for w in words if w["segment"] in u["paragraphs"]]
             limit = 7 if fmt == "9x16" else 9
             # pendant la phrase clé surlignée, elle tient lieu de sous-titre : le bandeau s'efface le temps
             # exact où elle est dite (décision du 11/12), puis revient ; avant et après, les sous-titres suivent
-            if phrase_words:
+            figure_clip = figure_clips.get(u["id"])
+            phrase_covered = (phrase_words and figure_clip and phrase_words[0]["start"] < figure_clip["end"]
+                              and phrase_words[-1]["end"] > figure_clip["start"])
+            if phrase_words and not phrase_covered:
                 first = next(i for i, w in enumerate(mine) if w is phrase_words[0])
                 last = next(i for i, w in enumerate(mine) if w is phrase_words[-1])
                 before, after = mine[:first], mine[last + 1:]
@@ -668,7 +1047,7 @@ def build(directory: Path, data: dict, found: list[dict], plan: dict, fmt: str, 
 <!-- généré par le studio (modules/chronicles/compose.py) à chaque rendu -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Inter:wght@400;600;700;800&display=block">
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
-<style>{CSS}</style>
+<style>{composition_styles(c, has_blocks, bool(focus))}</style>
 </head>
 <body>
 <div id="root" data-composition-id="chronique" data-width="{width}" data-height="{height}" data-fps="30" data-duration="{total:.3f}" style="position:relative;width:{width}px;height:{height}px;overflow:hidden">
@@ -694,12 +1073,20 @@ def build_still(directory: Path, data: dict, found: list[dict], plan: dict, whic
     (dw, dh), scale = spec["design"], spec["scale"]
     _assets(directory, found)
     c = context(data, found, plan)
-    inner = thumbnail(c, found, plan) if which == "thumbnail_16x9" else cover(c, found)
+    motif, focus = creative_focus(found, plan)
+    creative = bool(focus and (which == "cover_9x16" or plan.get("creative_thumbnail")))
+    if creative:
+        kind = "cover" if which == "cover_9x16" else "thumbnail"
+        inner = creative_opening(c, focus, "9x16" if kind == "cover" else "16x9", kind, motif)
+    elif c["identity"] != "onde":
+        inner = editorial_still(c, found, plan, which)
+    else:
+        inner = thumbnail(c, found, plan) if which == "thumbnail_16x9" else cover(c, found)
     (directory / "index.html").write_text(f"""<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Inter:wght@400;600;700;800&display=block">
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
-<style>{CSS}</style></head><body>
+<style>{composition_styles(c, creative=creative)}</style></head><body>
 <div id="root" data-composition-id="still" data-width="{round(dw * scale)}" data-height="{round(dh * scale)}" data-fps="30" data-duration="0.5" style="position:relative;width:{round(dw * scale)}px;height:{round(dh * scale)}px;overflow:hidden">
 <section id="still-frame" class="clip" data-start="0" data-duration="0.5" data-track-index="1"><div class="p" style="width:{dw}px;height:{dh}px;transform:scale({scale})">{inner}</div></section>
 </div>
@@ -713,8 +1100,8 @@ def thumbnail(c: dict, found: list[dict], plan: dict) -> str:
     code = plan["thumbnail"]
     pictured = next((u for u in found if u.get("local_image")), None)
     when = short_date(c["day"])
-    if code == "V6":
-        u = next(u for u in found if u["id"] == plan["figure_unit"])
+    u = next((u for u in found if u["id"] == plan.get("figure_unit") and u.get("figure")), None)
+    if code == "V6" and u:
         side = (image_tag(u, "width:440px;height:608px;border-radius:12px") if u.get("local_image") else
                 f'<div style="width:440px;height:608px;border-radius:12px;background:#13233D;display:flex;align-items:flex-end;justify-content:center;padding-bottom:40px">{wave(22, 300, 10, 8, BLUE)}</div>')
         return (f'<div class="fill" style="background:{INK}"></div><div style="position:absolute;inset:0;padding:56px 64px;display:flex;gap:48px">'
@@ -723,7 +1110,7 @@ def thumbnail(c: dict, found: list[dict], plan: dict) -> str:
                 f'<div style="display:flex;flex-direction:column;gap:10px"><div style="font-family:\'Archivo Black\';font-size:{_fit(u["figure"]["value"], 150, 7)}px;line-height:.95;color:{SIGNAL}">{h(u["figure"]["value"])}</div>'
                 f'<div style="font-size:34px;font-weight:800;line-height:1.2">{h(u["figure"]["what"])}</div></div>'
                 f'<div style="font-family:\'Archivo Black\';font-size:34px;line-height:1.1;text-transform:uppercase;color:#C9D3E3">{h(c["title"])}</div></div>{side}</div>')
-    if code == "V7":
+    if code == "V7" and c["question"]:
         side = (image_tag(pictured, "width:420px;height:608px;border-radius:12px") if pictured else
                 f'<div style="width:420px;height:608px;border-radius:12px;background:#DDE3EC;display:flex;align-items:flex-end;justify-content:center;padding-bottom:40px">{wave(20, 280, 10, 8, BLUE, 0.5)}</div>')
         return (f'<div class="fill" style="background:{PAPER}"></div><div style="position:absolute;inset:0;padding:56px 64px;display:flex;gap:48px;color:{INK}">'

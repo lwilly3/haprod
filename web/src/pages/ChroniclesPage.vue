@@ -13,6 +13,11 @@ type Job = { status: string; running: boolean; error: string | null; progress: n
 type Paragraph = { id: string; text: string };
 type AdaptedParagraph = { id: string; source: string; spoken: string; changes: string };
 type Flag = { paragraph: string; sentence: string; why: string };
+type MontageBlock = "lower-third" | "kinetic-type" | "photo-push" | "waveform";
+type PhotoPlacement = "full" | "framed";
+type PhotoFraming = { "16x9": PhotoPlacement; "9x16": PhotoPlacement; reason: string };
+type CreativeDirection = { motif: "comparison" | "documentary" | "phrase" | "headline"; unit?: string | null; intent: string; reason: string };
+type CreativeReview = { status: "reviewed" | "unavailable"; summary: string; notes: string[] };
 type Chronicle = {
   id: string; source: string; stage: "received" | "adapted" | "approved" | "voiced" | "rendered";
   received: { day: string; title: string; question: string | null; paragraphs: Paragraph[];
@@ -23,9 +28,16 @@ type Chronicle = {
     missing?: { segment: string; passages: string[] }[] };
   stale: string[];
   render_stale: boolean;
-  design?: { base: string; thumbnail: string; cover: string; reasons: string; slides: { topic: string; template: string }[] };
+  design?: { identity?: "onde" | "atlas" | "repere" | "cahier"; identity_reason?: string;
+    base: string; thumbnail: string; cover: string; reasons: string; slides: { topic: string; template: string }[] };
   render?: { at: number; seconds: number; files: Record<string, { file: string; bytes: number }> };
-  design_detail?: { images?: Record<string, { why: string; images: { url: string; page: string; credit: string; license: string; illustration: boolean; shows: string }[] }> };
+  design_detail?: {
+    creative?: CreativeDirection;
+    creative_review?: CreativeReview;
+    units?: { id: string; label?: string; block?: MontageBlock | null; block_reason?: string | null;
+      image_framing?: PhotoFraming | null }[];
+    images?: Record<string, { why: string; images: { url: string; page: string; credit: string; license: string; illustration: boolean; shows: string }[] }>;
+  };
   jobs: { adapt: Job; voice: Job; render: Job };
   /** Une chronique reçue du serveur : sa commande, ce qu'elle attend d'une personne, son dépôt. */
   order?: { id: number; deadline: string | null; trial: boolean; state: "open" | "delivered" | "refused" | "withdrawn" | "lost";
@@ -51,6 +63,30 @@ let timer: number | undefined;
 
 const cid = computed(() => (route.params.cid as string | undefined) || null);
 const running = computed(() => !!(current.value?.jobs.adapt?.running || current.value?.jobs.voice?.running || current.value?.jobs.render?.running));
+const montageBlocks = computed(() => (current.value?.design_detail?.units ?? []).flatMap((unit, index) => {
+  if (!unit.block) return [];
+  return [{
+    id: unit.id,
+    name: t(`chronicles.montage.blocks.${unit.block}`),
+    subject: unit.label || t("chronicles.montage.subject", { n: index + 1 }),
+    reason: unit.block_reason,
+  }];
+}));
+const photoFramings = computed(() => (current.value?.design_detail?.units ?? []).flatMap((unit, index) => {
+  const framing = unit.image_framing;
+  if (!framing) return [];
+  const horizontal = t(`chronicles.photoFraming.modes.${framing["16x9"]}`);
+  const vertical = t(`chronicles.photoFraming.modes.${framing["9x16"]}`);
+  return [{
+    id: unit.id,
+    subject: unit.label || t("chronicles.montage.subject", { n: index + 1 }),
+    placement: framing["16x9"] === framing["9x16"] ? horizontal : t("chronicles.photoFraming.byFormat", { horizontal, vertical }),
+    reason: framing.reason,
+  }];
+}));
+const creative = computed(() => current.value?.design_detail?.creative);
+const creativeTopic = computed(() => current.value?.design_detail?.units?.find(unit => unit.id === creative.value?.unit)?.label);
+const creativeReview = computed(() => current.value?.design_detail?.creative_review);
 
 async function loadList() {
   listing.value = await api<Listing>("/api/chronicles");
@@ -273,7 +309,35 @@ onBeforeUnmount(() => window.clearInterval(timer));
           <span class="hint">{{ t("chronicles.order.video") }}</span>
         </div>
         <template v-if="current.render?.files && current.design">
+          <p class="flag">
+            <b>{{ t("chronicles.visualIdentity", { name: t(`chronicles.identities.${current.design.identity ?? 'onde'}`) }) }}</b>
+            {{ current.design.identity_reason }}
+          </p>
           <p class="flag"><b>{{ t("chronicles.choices", { base: current.design.base, thumb: current.design.thumbnail }) }}</b> {{ current.design.reasons }}</p>
+          <section v-if="creative" class="creative-notes">
+            <h3 class="h2">{{ t("chronicles.creative.title") }}</h3>
+            <p class="flag">
+              <b>{{ t("chronicles.creative.motifs." + creative.motif) }}</b><template v-if="creativeTopic"> · {{ creativeTopic }}</template>
+            </p>
+            <p v-if="creative.intent" class="flag">{{ creative.intent }}</p>
+            <p v-if="creative.reason" class="flag muted">{{ creative.reason }}</p>
+          </section>
+          <section v-if="montageBlocks.length" class="montage-blocks">
+            <h3 class="h2">{{ t("chronicles.montage.title") }}</h3>
+            <ul>
+              <li v-for="block in montageBlocks" :key="block.id" class="flag">
+                <b>{{ block.name }}</b> · {{ block.subject }}<span v-if="block.reason" class="muted"> · {{ block.reason }}</span>
+              </li>
+            </ul>
+          </section>
+          <section v-if="photoFramings.length" class="montage-blocks">
+            <h3 class="h2">{{ t("chronicles.photoFraming.title") }}</h3>
+            <ul>
+              <li v-for="photo in photoFramings" :key="photo.id" class="flag">
+                <b>{{ photo.subject }}</b> · {{ photo.placement }}<span v-if="photo.reason" class="muted"> · {{ photo.reason }}</span>
+              </li>
+            </ul>
+          </section>
           <div class="media">
             <div v-if="current.render.files.video_16x9" class="m16">
               <video :key="`a${audioKey}`" controls :src="fileUrl('video_16x9')" />
@@ -309,6 +373,20 @@ onBeforeUnmount(() => window.clearInterval(timer));
               <a class="btn sm" :href="fileUrl('cover_9x16')" download>{{ t("chronicles.cover") }}</a>
             </div>
           </div>
+          <section v-if="creativeReview" class="creative-notes">
+            <h3 class="h2">{{ t("chronicles.creative.reviewTitle") }}</h3>
+            <template v-if="creativeReview.status === 'reviewed'">
+              <p class="hint">{{ t("chronicles.creative.reviewScope") }}</p>
+              <p v-if="creativeReview.summary" class="flag">{{ creativeReview.summary }}</p>
+              <ul v-if="creativeReview.notes.length">
+                <li v-for="(note, index) in creativeReview.notes" :key="index" class="flag">{{ note }}</li>
+              </ul>
+            </template>
+            <template v-else>
+              <p class="flag muted">{{ t("chronicles.creative.reviewUnavailable") }}</p>
+              <p v-if="creativeReview.summary" class="flag muted">{{ creativeReview.summary }}</p>
+            </template>
+          </section>
         </template>
       </section>
     </template>
@@ -338,6 +416,11 @@ onBeforeUnmount(() => window.clearInterval(timer));
 .name { font-size: 17px; font-weight: 600; }
 .meta { font-family: var(--mono); font-size: 12px; color: var(--faint); }
 .flag { margin: 0; font-size: 13.5px; line-height: 1.5; }
+.montage-blocks h3 { margin: 0; }
+.montage-blocks ul { margin: 4px 0 0; padding-inline-start: 20px; }
+.creative-notes { display: flex; flex-direction: column; gap: 4px; padding-block-start: 10px; border-block-start: 1px solid var(--line-soft); }
+.creative-notes h3, .creative-notes p, .creative-notes ul { margin: 0; }
+.creative-notes ul { padding-inline-start: 20px; }
 .error { margin: 0; color: #b3261e; font-size: 13.5px; }
 .review { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 4px; }
 .rhead, .rrow { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 12px 14px; }

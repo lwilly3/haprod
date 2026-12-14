@@ -306,7 +306,7 @@ def _instructions(system_prompt: str, write: bool, shell: bool, structured: bool
 def stream(prompt: str, cwd: Path, system_prompt: str, session_id: str | None,
            model: str | None, check_cancel: Callable[[], None], tools: str = "Read,Write,Edit,Glob,Grep",
            json_schema: dict | None = None, allowed_tools: str | None = None,
-           mcp_config: Path | None = None) -> Iterator[dict]:
+           mcp_config: Path | None = None, *, image_paths: list[Path] | None = None) -> Iterator[dict]:
     """Un tour de conversation, avec la signature et les événements de claude.stream.
 
     `tools` : la liste des outils de Claude. Codex n'a pas de liste d'outils, seulement un bac à sable :
@@ -342,7 +342,11 @@ def stream(prompt: str, cwd: Path, system_prompt: str, session_id: str | None,
             json.dump(_strict(json_schema), f)
         schema_file = Path(f.name)
         args += ["--output-schema", str(schema_file)]
-    args.append("-")  # la demande arrive par stdin
+    for path in image_paths or []:
+        args += ["-i", str(path)]
+    if image_paths:
+        args.append("--")  # ferme la liste des images avant le prompt lu sur stdin
+    args.append("-")
     proc = subprocess.Popen(args, cwd=cwd, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     lines: queue.Queue[str | None] = queue.Queue()
