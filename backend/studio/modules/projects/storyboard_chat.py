@@ -100,6 +100,8 @@ une, pas leurs noms écrits ; une énumération d'idées → des éléments qui 
 idée par beat, 4 à 10 secondes en général. Pas de chevauchement entre deux beats qui occupent l'écran \
 (motion, broll, transition), ni entre deux zooms.
 
+{blocks}
+
 Un beat ajouté : `type` ; `line` = la ligne de l'ancre ; `anchor` = les mots exacts, recopiés à \
 l'identique, sur lesquels le beat commence ; `until` = les derniers mots exacts qu'il couvre. Jamais de timecode. \
 `anim` : le nom exact d'une animation du kit, ou vide ; `sfx` : le src exact d'un son, ou vide. \
@@ -303,7 +305,7 @@ def run(ctx: TaskContext) -> None:
     session = agent.resumable(state.get("session_id"))
     media = [v["src"] for v in storyboard.visuals(pid)[:storyboard.MAX_VISUALS]]
     out = ask(ctx, prompt(pid, request, not session, frame, state.get("media")),
-              SYSTEM.format(lang=language_name(), relevance=storyboard.RELEVANCE),
+              SYSTEM.format(lang=language_name(), relevance=storyboard.RELEVANCE, blocks=storyboard.MOTION_BLOCKS),
               "Read", None, SCHEMA, session, level="heavy")
     state["media"] = media
     state["session_id"] = out["session_id"]

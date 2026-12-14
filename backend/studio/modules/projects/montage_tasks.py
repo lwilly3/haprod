@@ -18,6 +18,20 @@ from ..animations import render as hyperframes
 from ..settings.service import claude_model, language, language_name
 from . import montage, service, transitions
 
+MOTION_BLOCKS = """\
+Blocs de motion à choisir selon le passage :
+- Synthé : une identification utile (nom, fonction, lieu ou source) confirmée par le projet. Décris le contenu et \
+choisis `place: lower` si le bas est libre. Prévois une entrée courte, une tenue lisible et une sortie. Place-le \
+au-dessus des sous-titres éventuels et du côté libre du cadre.
+- Call-out : un tracé, un cercle ou un masque animé isole un détail d'un média attaché au motion ou d'un \
+B-roll image. Indique dans `show` le détail exact et le mot qui déclenche le mouvement. Le tracé laisse la \
+cible lisible.
+- Typographie cinétique : anime une donnée courte et vérifiée, par exemple un chiffre et son unité qui apparaissent \
+ensemble ou deux termes d'une comparaison qui se mettent en regard. Cale les apparitions sur les mots et laisse les \
+éléments lisibles après le mouvement. Une information importante et sa nuance restent ensemble.
+- Superposition : un voile léger derrière un élément pour le détacher du cadre, ou un masque pour guider le regard \
+vers le document. Garde le reste du calque transparent si le plan de fond doit rester visible."""
+
 MOTION_RULES = """\
 # Contrat d'une composition de motion design (montage/motion/<id>.html)
 - Charge style.css (même dossier : <link rel="stylesheet" href="style.css">) et GSAP \
@@ -35,7 +49,7 @@ setTimeout, de Date.now(), de Math.random(), de repeat infini.
 + un fromTo pour le mouvement. Anime transform et opacity, pas width/height/top/left.
 - Entrée ET sortie animées dans la composition (c'est la transition) : sortie dans les 0,4 dernières \
 secondes. Garde 80 px de marge avec les bords. Respecte la place du beat (plein écran, tiers gauche \
-ou droit, bandeau haut ou bas) : hors plein écran, rien ne passe sur le visage.
+ou droit, bandeau haut ou bas) : hors plein écran, laisse le visage et la zone des sous-titres visibles.
 - Plein écran : la composition est un calque qui recouvre la vidéo. Son fond est un aplat OPAQUE qui couvre tout le cadre (1920×1080, sans marge, aux couleurs de la charte : var(--card) ou var(--card-2)), sinon on voit la vidéo et son visage à travers. Le fond entre en premier et sort en dernier, avec la composition ; la marge de 80 px ne vaut que pour ce qui est posé dessus.
 - Pas une pastille de texte : schéma, chiffre qui se construit, liste qui se coche, comparaison, \
 chronologie…
@@ -70,9 +84,31 @@ script qui le cherche plante, et le motion reste figé).
 - Une vidéo ou une image de contexte.md dans la composition : `src="media/<id>-<nom court sans espace>.<ext>"` \
 et `data-from="<son src exact listé dans contexte.md>"`, sur la balise elle-même (<video>, <img>). Le studio \
 copie le fichier à cet endroit ; tu ne peux pas copier de fichier toi-même. Une vidéo : `muted`, avec \
-data-start / data-duration (et data-media-start pour partir plus loin dans le média)."""
+data-start / data-duration (et data-media-start pour partir plus loin dans le média).
+
+""" + MOTION_BLOCKS
 
 TRANSITIONS = "\n".join(transitions.prompt_lines())
+
+EDITING_BLOCKS = """\
+# Choisir le geste de montage
+- Accroche : si la demande couvre l'ouverture, repère la première promesse ou preuve dans les mots du client. \
+Fais-la comprendre dans ses premières secondes par le cadrage ou un plan de coupe identifiable.
+- Plan de coupe : montre un lieu, un geste ou un document utile pendant les mots qui l'expliquent. Choisis un \
+média décrit dans contexte.md et garde le son du présentateur. Un `scale` réduit et une piste `lane` supérieure \
+permettent de conserver une vue d'ensemble lorsque le détail mérite une vignette.
+- Punch-in : pour une chute, un changement de ton ou une adresse à la caméra, utilise `zooms` avec `style: cut` \
+et commence par un grossissement de 1,10 à 1,15. Le mouvement `slow` accompagne une explication plus posée.
+- Raccord en J ou en L : sur demande et sur une coupe franche de l'A-roll, utilise `audio_shift` pour faire \
+entendre l'ambiance du plan entrant ou prolonger la fin du plan sortant. Vérifie la marge du média et l'intégrité \
+des phrases. Un plan de coupe muet au-dessus de la parole se fait sur `broll`.
+- Mouvement de transition : `hblur` ou un glissement court peut relier deux cadres dont le mouvement se poursuit. \
+Utilise `pixelize` pour une rupture numérique quand le sujet la motive.
+- Son : réserve le whoosh à un déplacement marqué et le clic à une apparition précise. Prends seulement un son \
+présent dans le contexte. Pour un ducking local, pose les points de volume du morceau avant la parole et relève \
+la musique après le dernier mot, en respectant les autres points utiles sur la piste.
+- Étalonnage : utilise `color` sur le clip concerné pour rapprocher des plans voisins. Commence par l'exposition et \
+la température, puis ajuste la saturation seulement si le plan le demande."""
 
 
 def system_prompt(project: dict, work: str, ids: list[str]) -> str:
@@ -195,6 +231,8 @@ ajoute que sur demande. Varie : pas le même fondu partout ; une poussée ou un 
 du propos, un passage par le noir pour un changement de partie, un iris pour isoler un détail. \
 Les transitions disponibles :
 {TRANSITIONS}
+
+{EDITING_BLOCKS}
 
 {MOTION_RULES}
 

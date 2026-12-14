@@ -45,6 +45,7 @@ from ...core.tasks import TaskContext
 from ..settings.service import language_name
 from ..transcript import cues
 from . import assets, autoderush, library, media, montage, runtime, service, transitions
+from .montage_tasks import MOTION_BLOCKS
 
 KIND = "project_storyboard"
 FILE = "storyboard.json"
@@ -352,6 +353,8 @@ leurs noms écrits ; une énumération d'idées → des éléments qui apparaiss
 Interdits : la carte-titre statique, le texte qui répète ce qu'il dit, l'étiquette sous une image qui \
 se reconnaît, le visuel décoratif sans idée.
 
+{blocks}
+
 L'auteur a un kit d'animations type, à sa charte (liste dans le message, avec ce que montre chacune \
 et quand s'en servir). Pour chaque beat, si une animation du kit porte l'idée, indique-la dans \
 `anim` et décris dans `show` comment tu l'adaptes (ce qu'on voit, chiffres, nombre d'éléments). Ne force \
@@ -359,6 +362,8 @@ pas : une idée que rien dans le kit ne porte reste sur mesure (`anim` vide). Va
 animation plusieurs fois de suite lasse.
 
 Règles :
+- pour une ouverture, repère la promesse ou la première preuve dans les premières secondes. Place un beat \
+utile sur ses mots exacts si le passage gagne un visuel immédiatement compréhensible ;
 - une idée par beat ; le beat couvre le passage qui la développe (en général 4 à 10 secondes) ;
 - choisis les passages qui gagnent vraiment à être vus : chiffres, mécanismes, comparaisons, \
 noms propres, moments forts. Laisse respirer : une vidéo longue est d'abord un face-caméra ;
@@ -894,7 +899,8 @@ def run(ctx: TaskContext) -> None:
         request += ("\n\nAvant de choisir les places et les zooms, regarde ces images de la vidéo (Read) : "
                     + ", ".join(f.removeprefix("montage/") for f in frames) + ".")
     out = ask(ctx, request,
-              SYSTEM.format(lang=language_name(), relevance=RELEVANCE), "Read", None, SCHEMA, level="heavy")
+              SYSTEM.format(lang=language_name(), relevance=RELEVANCE, blocks=MOTION_BLOCKS),
+              "Read", None, SCHEMA, level="heavy")
     output = out["output"] or {}
     ctx.progress = 0.9
 
