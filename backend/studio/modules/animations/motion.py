@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-from . import motion_layouts, motion_presets, motion_theme, motion_timing
+from . import motion_layouts, motion_presets, motion_theme, motion_timing, short_design
 
 VERSION = 3
 CATALOG = {
@@ -107,15 +107,14 @@ def prepare(template: str, heading: str, steps: list[str], seconds: float, data:
 def build(slide_id: str, heading: str, steps: list[str], seconds: float, template: str = 'flow',
           accent: str = '#9FDDE4', preview: bool = False, *, data: dict | None = None,
           options: dict | None = None, cues: list[float | None] | None = None,
-          profile: str | None = None) -> tuple[str, dict]:
-    from . import kit
-
+          profile: str | None = None, design: str = short_design.CLASSIC) -> tuple[str, dict]:
     content = prepare(template, heading, steps, seconds, data, options, cues, profile)
     slide_id = slide_id if re.fullmatch(r'[\w-]{1,64}', slide_id) else 'motion'
     template = content['template']
     seconds = content['timing']['seconds']
     labels = content['labels']
-    color = motion_theme.accent(accent)
+    editorial = design == short_design.EDITORIAL
+    color = short_design.GOLD if editorial else motion_theme.accent(accent)
     size = 62 if len(labels) <= 2 and max(map(len, labels), default=0) <= 64 else 48
     if template == 'keywords':
         size = 68
@@ -127,15 +126,18 @@ def build(slide_id: str, heading: str, steps: list[str], seconds: float, templat
     # HyperFrames collects script bodies as JavaScript, including application/json blocks.
     # Pass the escaped JSON as an IIFE argument so browser and export execute identical code.
     runtime = runtime.replace('__MOTION_CONFIG__', config)
-    base_style = kit.style_css() if preview else ''
-    wrapper = 'body{margin:0;background:#0A1628;color:#fff}#stage{width:1080px;height:1920px;position:relative}' if preview else ''
+    base_style = short_design.style_css(design) if preview else ''
+    background = short_design.INK if editorial else '#0A1628'
+    wrapper = f'body{{margin:0;background:{background};color:#fff}}#stage{{width:1080px;height:1920px;position:relative}}' if preview else ''
     stylesheet = '' if preview else '<link rel="stylesheet" href="../style.css">'
+    design_css = motion_theme.EDITORIAL_CSS if editorial else ''
+    css_class = ' editorial' if editorial else ''
     document = f'''<!doctype html><html><head><meta charset="utf-8">
 {stylesheet}
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
-<style>{base_style}{wrapper}{motion_theme.css(color, size)}{layout_css}</style></head><body>
+<style>{base_style}{wrapper}{motion_theme.css(color, size)}{layout_css}{design_css}</style></head><body>
 <div id="stage" class="short" data-composition-id="{html.escape(slide_id, quote=True)}" data-duration="{seconds}">
-<div class="motion {template} surface-{content['options']['surface']}"><div class="md-surface"></div>{markup}</div></div>
+<div class="motion {template} surface-{content['options']['surface']}{css_class}"><div class="md-surface"></div>{markup}</div></div>
 <script>{runtime}</script></body></html>'''
     return document, cfg
 

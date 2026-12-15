@@ -138,6 +138,7 @@ def run_render(ctx: TaskContext) -> None:
     project = service.load(pid)
     data, items = voiceover._read(pid), voiceover.sequences(pid)
     state = _read(pid)
+    fingerprint = _print(pid, project, state)
     folder = _dir(pid)
     folder.mkdir(parents=True, exist_ok=True)
     text = "\n".join(s["text"] for s in items)
@@ -177,7 +178,7 @@ def run_render(ctx: TaskContext) -> None:
         ctx.state["activity"] = "choisit les coupes, les zooms et les sons"
         ctx.save(force=True)
         return dynamic.build_video(*args, key=state["rhythm"], sfx=state["sfx_on"], report=report,
-                                   language=settings.language_name(), check_cancel=ctx.check_cancel)
+                                   language=settings.language_name(), check_cancel=ctx.check_cancel, design=data["design"])
 
     ctx.state["activity"] = "prépare le fond"
     ctx.save(force=True)
@@ -188,10 +189,10 @@ def run_render(ctx: TaskContext) -> None:
         music=voiceover.music(pid) if data["music_on"] else False, music_gain=data["music_gain"], background=backdrop,
         language=settings.language(), numbers=data["numbers"], visuals=shown, cards=posed, explanations=explanations,
         motion_accent=backdrops.accent((voiceover._shown_backdrop(data) or {}).get("category") or data["topic"] or backdrops.FALLBACK),
-        motion_profile=voiceover._motion_profile(data), video_builder=build,
+        motion_profile=voiceover._motion_profile(data), design=data["design"], video_builder=build,
         engine=transcript._pick_engine(), on_stage=on_stage, on_progress=on_progress, check_cancel=ctx.check_cancel)
     state = _read(pid)
-    state["render"] = {"print": _print(pid, project, state), "at": time.time(), "seconds": measures["duree_s"],
+    state["render"] = {"print": fingerprint, "at": time.time(), "seconds": measures["duree_s"],
                        "missing": measures.get("passages_non_dits", []),
                        "shown": (measures.get("affichage") or {}).get("gardes", []),
                        "shown_error": (measures.get("affichage") or {}).get("erreur"),

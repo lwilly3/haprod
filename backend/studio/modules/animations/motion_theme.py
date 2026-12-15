@@ -1,4 +1,5 @@
 """Shared typography, protected area and validated palette, independent of choreography."""
+from . import short_design
 
 
 def accent(value: str) -> str:
@@ -25,4 +26,21 @@ def css(color: str, size: int = 52) -> str:
 .md-underline {{ position:absolute;height:4px;left:0;right:0;bottom:-9px;background:var(--ma);transform-origin:left center; }}
 .md-links {{ position:absolute;inset:0;width:100%;height:100%;overflow:visible;z-index:-1;pointer-events:none; }}
 .md-links path {{ fill:none;stroke:var(--ma);stroke-width:3;opacity:.7; }}
+"""
+
+
+EDITORIAL_CSS = f"""
+.motion.editorial {{ right:165px; color:{short_design.INK}; font-family:"Inter",system-ui,sans-serif; }}
+.motion.editorial h2 {{ display:table; padding:14px 22px 16px; border-top:7px solid {short_design.TERRACOTTA};
+  background:{short_design.PAPER}; font:700 58px/1.12 var(--font); margin-bottom:32px; }}
+.motion.editorial .md-node, .motion.editorial .md-hub {{
+  border:0; border-left:7px solid {short_design.TERRACOTTA}; border-radius:0; background:{short_design.PAPER}; }}
+.motion.editorial .md-marker {{ background:{short_design.TERRACOTTA}; color:{short_design.PAPER}; border-radius:0; }}
+.motion.editorial .md-underline {{ background:{short_design.TERRACOTTA}; }}
+.motion.editorial .md-quote-mark, .motion.editorial .md-value {{ color:{short_design.TERRACOTTA}; }}
+.motion.editorial .md-value, .motion.editorial blockquote, .motion.editorial .md-hub {{ font-family:var(--font); }}
+.motion.editorial .md-qualifier, .motion.editorial .md-attribution {{ color:{short_design.INK}; font-family:var(--mono); }}
+.motion.editorial.split .md-node:nth-child(2) {{ background:#EBDFC8; }}
+.motion.editorial.quote .md-node {{ padding:32px 40px; }}
+.motion.editorial.spotlight .md-nodes {{ height:530px; }}
 """

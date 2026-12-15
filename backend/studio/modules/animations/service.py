@@ -34,13 +34,14 @@ import shutil
 import time
 import uuid
 from pathlib import Path
+from threading import Lock
 from typing import Callable
 
 from ...config import DATA_DIR
 from ...core import jobs
 from ..settings.service import language_name
 from ..transcript import cues as transcript_cues
-from . import captions, kit
+from . import captions, kit, short_design
 
 MODULE = "animations"
 KIND = "chat"
@@ -55,6 +56,9 @@ HISTORY_DIR = ".history"
 HISTORY_MAX = 30
 VIDEO_EXTENSIONS = (".mov", ".mp4", ".mkv", ".webm", ".m4v", ".avi", ".mts", ".mxf")
 VIDEO_FILE = "video.mp4"
+_CLASSIC_STYLESHEET = ".style-classic.css"
+_EDITORIAL_MARKER = b"/* Short design: editorial */\n"
+_RENDER_LOCK = Lock()
 SHORT_REQUEST = ("Mets en valeur les mots clés dans captions.json et ajoute quelques emojis bien choisis. "
                  "N'ajoute une slide que si un passage le justifie vraiment.")
 
@@ -257,6 +261,52 @@ def project_dir(job: jobs.Job) -> Path:
     return Path(job.payload["project_dir"])
 
 
+def _can_choose_design(job: jobs.Job) -> bool:
+    return bool(job.payload.get("short")) and size(job) == SIZES["short"]
+
+
+def design(job: jobs.Job) -> str | None:
+    if not _can_choose_design(job):
+        return None
+    try:
+        with (project_dir(job) / "style.css").open("rb") as css:
+            if css.read(len(_EDITORIAL_MARKER)) == _EDITORIAL_MARKER:
+                return short_design.EDITORIAL
+    except FileNotFoundError:
+        pass
+    return short_design.CLASSIC
+
+
+def _write_stylesheet(directory: Path, selected: str) -> None:
+    # La charte personnalisée d'un montage existant est gardée à l'octet près.
+    stylesheet = directory / "style.css"
+    classic = directory / _CLASSIC_STYLESHEET
+    temporary = directory / ".style.css.tmp"
+    if selected == short_design.EDITORIAL:
+        temporary.write_bytes(stylesheet.read_bytes() if stylesheet.is_file() else kit.style_css().encode())
+        temporary.replace(classic)
+        css = _EDITORIAL_MARKER + short_design.style_css(selected).encode()
+    else:
+        css = classic.read_bytes() if classic.is_file() else kit.style_css().encode()
+    temporary.write_bytes(css)
+    temporary.replace(stylesheet)
+
+
+def set_design(job: jobs.Job, selected: str) -> None:
+    if selected not in short_design.DESIGNS:
+        raise ValueError("palette de design inconnue")
+    with _RENDER_LOCK:
+        current = design(job)
+        if current is None:
+            raise ValueError("le choix de la palette est réservé aux shorts verticaux")
+        if selected == current:
+            return
+        render = last_render(job)
+        if render and not render.finished:
+            raise ValueError("attends la fin du rendu pour changer de palette")
+        _write_stylesheet(project_dir(job), selected)
+
+
 def _number(value, default: float) -> float:
     try:
         return round(float(value), 2)
@@ -300,12 +350,15 @@ def slide_file(directory: Path, slide_id: str) -> Path:
 def slides_with_files(job: jobs.Job) -> list[dict]:
     """Le plan, avec pour chaque slide l'url de sa composition si Claude l'a deja ecrite."""
     directory = project_dir(job)
+    selected_design = design(job)
     slides = []
     for s in load_plan(directory):
         path = slide_file(directory, s["id"])
         # la date de modification force l'iframe a recharger une slide reecrite
         url = (f"/api/animations/jobs/{job.id}/files/{SLIDES_DIR}/{s['id']}.html?v={int(path.stat().st_mtime * 1000)}"
                if path.is_file() else None)
+        if url and selected_design:
+            url += f"&design={selected_design}"
         slides.append({**s, "url": url})
     return slides
 
@@ -396,7 +449,7 @@ def create_job(name: str, transcript: str, media: list[str], request: str, setti
     return jobs.create(MODULE, KIND, payload, state, job_id=job_id)
 
 
-def create_from_short(selection_id: str, short_id: str, model: str | None) -> jobs.Job:
+def create_from_short(selection_id: str, short_id: str, model: str | None, selected: str = short_design.CLASSIC) -> jobs.Job:
     """Un projet au format short : le montage, son transcript et ses sous-titres mot a mot."""
     from ..shorts import service as shorts
 
@@ -409,18 +462,27 @@ def create_from_short(selection_id: str, short_id: str, model: str | None) -> jo
     render = shorts.short_render(selection, short)
     if render is None:
         raise ValueError("ce short n'est pas encore monté")
+    if selected not in short_design.DESIGNS:
+        raise ValueError("palette de design inconnue")
+    fmt = "short" if render.payload["format"] == "vertical" else "youtube"
+    if selected != short_design.CLASSIC and fmt != "short":
+        raise ValueError("le choix de la palette est réservé aux shorts verticaux")
     # ce montage a deja son projet : on le rouvre plutot que d'en creer un second
     existing = short_projects(selection_id).get((short_id, render.id))
     if existing:
         return jobs.get(existing)
     words, lines = shorts.retimed(selection, short)
     duration = round(sum(b - a for a, b in render.payload["clips"]), 3)
-    fmt = "short" if render.payload["format"] == "vertical" else "youtube"
+
     def prepare(directory: Path) -> None:
         shutil.copy2(shorts.render_file(render), directory / VIDEO_FILE)
         captions.create(directory, words)
+        if selected == short_design.EDITORIAL:
+            _write_stylesheet(directory, selected)
 
-    return create_job(short["title"], format_transcript(lines), [], SHORT_REQUEST,
+    request = ("Mets en valeur les mots clés dans captions.json. Ajoute une slide uniquement si elle aide à "
+               "comprendre une idée ou un chiffre prononcé." if selected == short_design.EDITORIAL else SHORT_REQUEST)
+    return create_job(short["title"], format_transcript(lines), [], request,
                      {"format": fmt, "density": "sobre",
                       "context": f"Short « {short['title']} ». {short['hook']}".strip()},
                      None, model,
@@ -460,11 +522,15 @@ def size(job: jobs.Job) -> tuple[int, int]:
 
 def captions_info(job: jobs.Job) -> dict | None:
     directory = project_dir(job)
-    if not job.payload.get("video") or not captions.build(directory, job.payload["duration"], size(job)):
+    selected = design(job)
+    if not job.payload.get("video") or not captions.build(directory, job.payload["duration"], size(job), design=selected):
         return None
     data = captions.load(directory) or {}
     stamp = int((directory / captions.HTML_FILE).stat().st_mtime * 1000)
-    return {"url": f"/api/animations/jobs/{job.id}/files/{captions.HTML_FILE}?v={stamp}",
+    url = f"/api/animations/jobs/{job.id}/files/{captions.HTML_FILE}?v={stamp}"
+    if selected:
+        url += f"&design={selected}"
+    return {"url": url,
             "style": data.get("style", captions.DEFAULT["style"]),
             "position": data.get("position", captions.DEFAULT["position"])}
 
@@ -528,7 +594,13 @@ def edit_caption_group(job: jobs.Job, index: int, text: str | None, emoji: str |
 
 def last_render(job: jobs.Job) -> jobs.Job | None:
     found = [j for j in jobs.list_jobs(MODULE) if j.kind == RENDER_KIND and j.payload["project"] == job.id]
-    return found[-1] if found else None
+    if not found:
+        return None
+    latest = found[-1]
+    selected = design(job) or short_design.CLASSIC
+    if not latest.finished or latest.payload.get("design", short_design.CLASSIC) == selected:
+        return latest
+    return None
 
 
 def render_output(render: jobs.Job) -> Path:
@@ -538,8 +610,13 @@ def render_output(render: jobs.Job) -> Path:
 def enqueue_render(job: jobs.Job) -> jobs.Job:
     if not job.payload.get("video"):
         raise ValueError("le rendu vidéo n'est branché que pour les projets créés depuis un short")
-    return jobs.create(MODULE, RENDER_KIND, {"project": job.id, "name": job.payload["name"],
-                                             "project_dir": job.payload["project_dir"]}, {})
+    with _RENDER_LOCK:
+        current = last_render(job)
+        if current and not current.finished:
+            raise ValueError("un rendu est déjà en cours")
+        return jobs.create(MODULE, RENDER_KIND, {"project": job.id, "name": job.payload["name"],
+                                                 "project_dir": job.payload["project_dir"],
+                                                 "design": design(job) or short_design.CLASSIC}, {})
 
 
 def render_summary(render: jobs.Job | None) -> dict | None:
@@ -588,7 +665,19 @@ def turn_prompt(job: jobs.Job, first: bool) -> str:
     else:
         intro = (f"Lis {TRANSCRIPT_FILE} et les exemples de exemples/, "
                  f"écris {PLAN_FILE}, puis les compositions une à une.\n\n")
-    return f"{intro}Portée de la demande : {scope}.\n\nDemande : {request['text']}"
+    selected = design(job)
+    palette = ""
+    if selected == short_design.EDITORIAL:
+        palette = ("Le short utilise la palette Éditorial. Lis style.css et utilise ses variables. "
+                   "Compose comme une page de magazine avec une grille alignée à gauche, des titres expressifs, "
+                   "des filets fins et un seul accent coloré. Réserve les incrustations aux idées "
+                   "qui bénéficient d'une image, garde le visage et les sous-titres dégagés et utilise "
+                   "des entrées brèves et sobres. Garde les textes importants à 96 px du bord gauche, "
+                   "160 px du bord droit et 260 px du bas au minimum. Choisis un habillage mesuré sur les sujets sensibles. "
+                   "Réserve les emojis aux symboles qui éclairent le propos.\n\n")
+    elif selected == short_design.CLASSIC:
+        palette = "Le short utilise la palette Classique. Lis style.css et utilise la charte de ce montage.\n\n"
+    return f"{intro}{palette}Portée de la demande : {scope}.\n\nDemande : {request['text']}"
 
 
 def summary(job: jobs.Job) -> dict:
@@ -604,6 +693,7 @@ def detail(job: jobs.Job) -> dict:
     directory = project_dir(job)
     return {**summary(job), "messages": s["messages"], "slides": slides_with_files(job),
             "settings": {**DEFAULT_SETTINGS, **s.get("settings", {})},
+            "design": design(job),
             "can_undo": can_undo(directory), "media": media_parts(job),
             "project_dir": str(directory), "activity": s.get("activity"),
             "model": s.get("model") or job.payload["model"], "auth": s.get("auth"),

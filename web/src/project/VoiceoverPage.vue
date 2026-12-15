@@ -3,7 +3,7 @@
  * L'épisode sans tournage : le script du projet est dit par une voix de synthèse, séquence par séquence, puis
  * devient un short vertical (projects/voiceover.py). Trois temps : le texte, la voix écoutée, le short.
  */
-import { computed, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { api, del, post, putJson } from "../lib/api";
@@ -16,6 +16,11 @@ import ShortDeposit, { type Deposit } from "./ShortDeposit.vue";
 
 type Backdrop = { mode: "auto" | "manual"; style: string; category: string | null; animated: boolean;
   direction: "auto" | "manual"; reason?: string };
+const SHORT_DESIGNS = {
+  classic: ["#1c1b1b", "#f0b03a", "#f4f1ea"],
+  editorial: ["#1b2927", "#f5efe3", "#a33e32", "#f8c486"],
+} as const;
+type ShortDesign = keyof typeof SHORT_DESIGNS;
 interface MotionTemplate { key: string; label: string; label_en: string; description: string; description_en: string; max_steps: number }
 type PlatformText = { title: string; text: string; tags: string[] };
 interface Sequence { id: string; title: string; text: string; words: number; status: "todo" | "ready" | "stale"; seconds: number | null; warnings: string[]; at: number | null; intent: string; target: number; done: string;
@@ -34,9 +39,10 @@ interface View {
   /** les réglages de la voix pour l'épisode : gardés, ou ceux qu'elle prendra au premier mot dit, et d'où ils viennent */
   voice_tuning: { temperature: number; steps: number; kept: boolean; by?: "series" | "assistant" | "voice" | "legacy";
     profile?: string | null; reason?: string };
-  settings: { voice: string | null; title: string; kicker: string; pace: "tight" | "normal" | "calm"; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null; backdrop: Backdrop | null; topic: string | null;
+  settings: { voice: string | null; title: string; kicker: string; design: ShortDesign; pace: "tight" | "normal" | "calm"; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null; backdrop: Backdrop | null; topic: string | null;
     /** annoncer à l'écran les images d'illustration */
     mentions: boolean; motion_on: boolean; motion_profile: string; motion_profile_shown: string };
+  design_colors?: Record<ShortDesign, string[]>;
   motion_profiles: { key: string; label: string; label_en: string; description: string; description_en: string;
     /** les mouvements que le profil autorise : un choix de séquence hors de ces listes n'est pas appliqué */
     enters: string[]; emphases: string[]; ambient: boolean; moves: string[] }[];
@@ -104,6 +110,10 @@ const pub = ref({ title: "", desc: "", tags: "" });
 const musicInput = ref<HTMLInputElement>();
 const backgroundInput = ref<HTMLInputElement>();
 const sending = ref<number | null>(null);
+const comparingDesigns = ref(false);
+const pendingDesign = ref<ShortDesign | null>(null);
+const selectedDesign = computed(() => pendingDesign.value ?? view.value?.settings.design ?? "classic");
+const designPreviewKey = computed(() => JSON.stringify([view.value?.settings.title, view.value?.settings.kicker]));
 
 const voiceJob = computed(() => (view.value?.voice_job?.running ? view.value.voice_job : null));
 const renderJob = computed(() => (view.value?.render_job?.running ? view.value.render_job : null));
@@ -119,7 +129,7 @@ const tuningLine = computed(() => {
 /** Le short présenté est expérimental : visible en développement seulement. */
 const experimental = import.meta.env.DEV;
 const presentedJob = computed(() => (view.value?.presented.job?.running ? view.value.presented.job : null));
-const busy = computed(() => !!voiceJob.value || !!renderJob.value || !!presentedJob.value || !!view.value?.motion.job?.running);
+const busy = computed(() => !!voiceJob.value || !!renderJob.value || !!presentedJob.value || !!view.value?.motion.job?.running || pendingDesign.value !== null);
 const waiting = computed(() => view.value?.sequences.filter((s) => s.status !== "ready") ?? []);
 const canSpeak = computed(() => !!view.value?.speech.installed && !!view.value.speech.model && !!view.value.settings.voice);
 
@@ -154,6 +164,17 @@ async function act(run: () => Promise<View>) {
 }
 
 const save = (values: Record<string, unknown>) => act(() => putJson<View>(base.value, values));
+async function saveDesign(design: ShortDesign, input: HTMLInputElement) {
+  const focused = document.activeElement === input;
+  pendingDesign.value = design;
+  try {
+    await save({ design });
+  } finally {
+    pendingDesign.value = null;
+    await nextTick();
+    if (focused && document.activeElement === document.body) input.focus({ preventScroll: true });
+  }
+}
 const speak = (ids?: string[]) => { stop(); return act(() => post<View>(`${base.value}/voice`, { sequences: ids ?? null })); };
 const render = () => act(() => post<View>(`${base.value}/render`));
 /** Le format du projet : coché, la barre du haut ne garde que la préproduction et cette page. */
@@ -295,6 +316,7 @@ const previewTemplate = ref<string | null>(null);
 const motionName = (m: Pick<MotionTemplate, "label" | "label_en">) => locale.value.startsWith("fr") ? m.label : m.label_en;
 const motionDescription = (m: Pick<MotionTemplate, "description" | "description_en">) => locale.value.startsWith("fr") ? m.description : m.description_en;
 const shownProfile = computed(() => view.value?.motion_profiles.find((p) => p.key === view.value?.settings.motion_profile_shown));
+const motionPreviewUrl = (key: string) => `${base.value}/motion/preview/${key}?profile=${view.value?.settings.motion_profile_shown}&design=${view.value?.settings.design ?? "classic"}`;
 const motionAllowed = (key: string, value: string) => {
   const p = shownProfile.value;
   return !p || (key === "enter" ? p.enters.includes(value) : key === "emphasis" ? p.emphases.includes(value) : true);
@@ -530,7 +552,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
         </template>
       </section>
 
-      <section v-if="view.sequences.length" class="block">
+      <section class="block">
         <div class="block-head">
           <span class="step-n">2</span>
           <span class="h2">{{ t("voiceover.short") }}</span>
@@ -545,6 +567,37 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
             <input id="vo-title" v-model="title" class="input" maxlength="120" :disabled="busy" :placeholder="t('voiceover.noSlide')" @change="save({ title })">
           </label>
         </div>
+        <fieldset class="short-design" :disabled="busy || chaining" aria-describedby="short-design-hint">
+          <legend>{{ t("voiceover.design.title") }}</legend>
+          <p id="short-design-hint" class="hint">{{ t("voiceover.design.hint") }}</p>
+          <div class="design-options">
+            <label v-for="(colors, design) in SHORT_DESIGNS" :key="design" class="design-option" :class="{ chosen: selectedDesign === design }">
+              <input type="radio" name="short-design" :value="design" :checked="selectedDesign === design"
+                :aria-labelledby="`short-design-name-${design}`" :aria-describedby="`short-design-desc-${design}`"
+                @change="saveDesign(design, $event.target as HTMLInputElement)">
+              <span class="design-copy">
+                <strong :id="`short-design-name-${design}`">{{ t(`voiceover.design.${design}.name`) }}</strong>
+                <span class="design-colors" aria-hidden="true">
+                  <span v-for="(color, i) in view.design_colors?.[design] ?? colors" :key="i" :style="{ backgroundColor: color }" />
+                </span>
+                <span :id="`short-design-desc-${design}`" class="design-description">{{ t(`voiceover.design.${design}.description`) }}</span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+        <details class="design-preview" @toggle="comparingDesigns = ($event.target as HTMLDetailsElement).open">
+          <summary>{{ t("voiceover.design.compare") }}</summary>
+          <div v-if="comparingDesigns" class="design-preview-grid">
+            <figure v-for="(_, design) in SHORT_DESIGNS" :key="design">
+              <figcaption>{{ t(`voiceover.design.${design}.name`) }}</figcaption>
+              <div class="design-preview-frame">
+                <iframe :key="designPreviewKey" :src="`${base}/design/preview/${design}`"
+                  :title="t('voiceover.design.preview', { design: t(`voiceover.design.${design}.name`) })" sandbox="" tabindex="-1" />
+              </div>
+            </figure>
+          </div>
+        </details>
+        <template v-if="view.sequences.length">
         <label class="fld">
           <span>{{ t("voiceover.pace.label") }}</span>
           <select class="input pace" :value="view.settings.pace" :disabled="busy" @change="save({ pace: ($event.target as HTMLSelectElement).value })">
@@ -648,7 +701,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
             <div class="motion-grid">
               <article v-for="m in view.motion.catalog" :key="m.key" class="motion-tile">
                 <div class="motion-thumb">
-                  <iframe :src="`${base}/motion/preview/${m.key}?profile=${view.settings.motion_profile_shown}`" :title="motionName(m)" loading="lazy" sandbox="allow-scripts" tabindex="-1" />
+                  <iframe :src="motionPreviewUrl(m.key)" :title="motionName(m)" loading="lazy" sandbox="allow-scripts" tabindex="-1" />
                 </div>
                 <strong>{{ motionName(m) }}</strong>
                 <p class="hint">{{ motionDescription(m) }}</p>
@@ -692,7 +745,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
         </div>
         <dialog ref="motionPreview" class="motion-dialog" @close="previewTemplate = null">
           <div class="bar"><strong>{{ t("voiceover.motion.title") }}</strong><button class="btn sm" @click="motionPreview?.close()">{{ t("voiceover.motion.close") }}</button></div>
-          <div class="motion-large"><iframe v-if="previewTemplate" :key="previewTemplate" :src="`${base}/motion/preview/${previewTemplate}?profile=${view.settings.motion_profile_shown}`" :title="t('voiceover.motion.title')" sandbox="allow-scripts" /></div>
+          <div class="motion-large"><iframe v-if="previewTemplate" :key="previewTemplate" :src="motionPreviewUrl(previewTemplate)" :title="t('voiceover.motion.title')" sandbox="allow-scripts" /></div>
         </dialog>
         <div class="visuals">
           <div class="bar">
@@ -882,6 +935,7 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
           <span v-else class="muted small">{{ t("voiceover.duration", { d: fmtDuration(view.seconds) }) }}</span>
         </div>
         <p v-if="view.render_job?.status === 'error'" class="warn">{{ t("voiceover.failed", { error: view.render_job.error }) }}</p>
+        </template>
       </section>
 
       <section v-if="view.render" class="block">
@@ -1098,6 +1152,31 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
 .fields { display: flex; gap: 12px; flex-wrap: wrap; }
 .fld { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); flex: 1; min-width: 200px; }
 .fld.wide { flex: 2; }
+.short-design { min-width: 0; margin: 4px 0 0; padding: 0; border: 0; font-size: 13.5px; }
+.short-design legend { padding: 0; font-weight: 600; }
+.short-design .hint { margin: 4px 0 8px; color: var(--muted); }
+.design-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 8px; }
+.design-option { display: flex; gap: 9px; align-items: flex-start; padding: 9px 10px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.design-option:hover, .design-option.chosen { border-color: var(--ink); }
+.design-option.chosen { background: var(--bg-soft); }
+.design-option:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
+.design-option input:focus { outline: none; }
+.design-option input { margin: 3px 0 0; accent-color: var(--ink); }
+.short-design:disabled .design-option { cursor: default; }
+.design-copy { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.design-colors { display: inline-flex; gap: 3px; }
+.design-colors > span { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 1px #0002 inset; }
+.design-description { flex-basis: 100%; color: var(--muted); font-size: 12.5px; }
+.design-preview summary { width: fit-content; cursor: pointer; font-size: 13.5px; }
+.design-preview-grid { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 8px 0 4px; }
+.design-preview-grid figure { margin: 0; }
+.design-preview-grid figcaption { margin-bottom: 4px; font-size: 12.5px; font-weight: 600; }
+.design-preview-frame { width: 194.4px; height: 345.6px; overflow: hidden; border-radius: 6px; background: #1c1b1b; }
+.design-preview-frame iframe { width: 1080px; height: 1920px; border: 0; transform: scale(.18); transform-origin: top left; pointer-events: none; }
+@media (max-width: 520px) {
+  .design-preview-frame { width: 118.8px; height: 211.2px; }
+  .design-preview-frame iframe { transform: scale(.11); }
+}
 .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
 .to-check { font-size: 13px; line-height: 1.5; border-left: 2px solid var(--red); padding-left: 10px; }
 .to-check { display: flex; flex-direction: column; gap: 6px; }

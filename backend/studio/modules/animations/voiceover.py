@@ -26,7 +26,7 @@ from ...core import agent
 from ...core.system import h264, tool
 from ..settings.service import claude_model
 from ..transcript import cues, mlx_engine
-from . import captions, kit
+from . import captions, short_design
 from . import render as montage
 
 SIZE = (1080, 1920)
@@ -240,7 +240,7 @@ def _camera(move: str, travel: float, frames: int) -> str:
 
 
 def _picture(index: int, source: Path | None, seconds: float, frame: str = "full", move: str = "push",
-             travel: float = ZOOM, camera=None) -> tuple[list[str], str]:
+             travel: float = ZOOM, camera=None, *, design: str = short_design.CLASSIC) -> tuple[list[str], str]:
     """Une image du short pendant `seconds` : les options de son entrée ffmpeg, et le filtre qui la met au cadre.
     `source` : une image (la caméra y fait le mouvement `move`, voir `_camera`), une vidéo (en boucle, sans son), ou None pour
     le dégradé de la charte. `frame` : voir `framed` ; en cadre, l'image est montrée entière, bordée, sur
@@ -277,8 +277,7 @@ def _picture(index: int, source: Path | None, seconds: float, frame: str = "full
                 f"crop={width * 2}:{height * 2},"
                 f"zoompan={_camera_of(move, travel, frames)}:d=1:"
                 f"s={width}x{height}:fps={FPS},{dim}")
-    design = kit.design()
-    colors = ":".join(f"c{i}=0x{design[k].lstrip('#')}" for i, k in enumerate(("card", "card-2", "card", "line")))
+    colors = ":".join(f"c{i}=0x{color[1:]}" for i, color in enumerate(short_design.background(design)))
     return (["-f", "lavfi", "-t", f"{seconds:.3f}", "-i",
              f"gradients=s={width}x{height}:r={FPS}:{colors}:nb_colors=4:speed=0.012"], f"[{index}:v]null")
 
@@ -326,7 +325,8 @@ def shots(background: Path | None, duration: float, visuals: list[dict] | None) 
 
 
 def build_video(voice: Path, music: Path | None | bool, background: Path | None, duration: float, dest: Path,
-                music_gain: float = 0.0, visuals: list[dict] | None = None, profile: str | None = None) -> list[dict]:
+                music_gain: float = 0.0, visuals: list[dict] | None = None, profile: str | None = None, *,
+                design: str = short_design.CLASSIC) -> list[dict]:
     # `music` : un fichier, None pour la nappe de synthèse, False pour la voix seule ; `music_gain` : des dB en
     # plus ou en moins sur le niveau ordinaire de la musique ; `visuals` : les repères des plans (shots)
     """Le fond, la voix et la musique baissée sous la voix : la « vidéo source » que le rendu attend. Rend les
@@ -347,7 +347,8 @@ def build_video(voice: Path, music: Path | None | bool, background: Path | None,
         still = bool(part["source"]) and part["source"].suffix.lower() not in VIDEO_TYPES
         part["move"] = motion_presets.move(part["move"], images, character) if still else None
         images += still
-        inputs, chain = _picture(index, part["source"], seconds, part["frame"], part["move"] or "push", character["travel"])
+        inputs, chain = _picture(index, part["source"], seconds, part["frame"], part["move"] or "push",
+                                 character["travel"], design=design)
         args += inputs
         cuts.append(f"{chain},setsar=1,format=yuv420p,trim=duration={seconds:.3f},setpts=PTS-STARTPTS[p{index}]")
     if len(parts) == 1:
@@ -390,7 +391,46 @@ def build_video(voice: Path, music: Path | None | bool, background: Path | None,
     return parts
 
 
-def title_slide(kicker: str, title: str, seconds: float) -> str:
+_TITLE_CSS = """
+  .intro { position: absolute; left: 90px; right: 90px; top: 300px; }
+  .intro .kicker { font-size: 34px; color: var(--accent); margin-bottom: 26px; }
+  .intro .title { font-size: 92px; color: var(--text); }
+  .intro .rule { height: 8px; width: 240px; margin-top: 40px; background: var(--accent); transform-origin: left center; }
+  .intro.editorial { top: 280px; right: 165px; border-top: 12px solid var(--accent); padding: 48px 52px 58px; }
+  .intro.editorial .kicker { font-size: 30px; letter-spacing: .11em; margin-bottom: 28px; overflow-wrap: anywhere; }
+  .intro.editorial .kicker:empty { display: none; }
+  .intro.editorial .title { font-family: var(--font); font-size: 92px; line-height: 1.04; text-wrap: balance; overflow-wrap: anywhere; }
+  .intro.editorial.long-title .title { font-size: 70px; }
+  .intro.editorial .rule { border: 0; padding: 0; width: 72px; height: 5px; margin-top: 35px; }
+"""
+
+
+def _title_markup(kicker: str, title: str, design: str) -> str:
+    classes = "card intro"
+    if design == short_design.EDITORIAL:
+        classes += " editorial long-title" if len(title) > 70 else " editorial"
+    return f"""<div class="{classes}">
+    <div class="kicker">{html.escape(kicker)}</div>
+    <div class="title">{html.escape(title)}</div>
+    <div class="rule"></div>
+  </div>"""
+
+
+def design_preview(kicker: str, title: str, design: str, language: str) -> str:
+    words = ["Un", "détail", "décisif"] if language == "fr" else ["One", "telling", "detail"]
+    caption_document = html.escape(captions.preview_html(design, words), quote=True)
+    first, middle, _, last = short_design.background(design)
+    return f"""<!doctype html><html lang="{language}"><head><meta charset="utf-8">
+<style>{short_design.style_css(design)}{_TITLE_CSS}
+  #stage {{ background: radial-gradient(ellipse at 34% 54%, {middle}, {first} 65%, {last}); }}
+  iframe {{ position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }}
+</style></head><body><div id="stage" class="short">
+  {_title_markup(kicker, title, design)}
+  <iframe title="{'Sous-titres' if language == 'fr' else 'Captions'}" sandbox srcdoc="{caption_document}"></iframe>
+</div></body></html>"""
+
+
+def title_slide(kicker: str, title: str, seconds: float, design: str = short_design.CLASSIC) -> str:
     """Un modèle à emplacements : la composition est fixe, seuls le surtitre et le titre changent."""
     out = seconds - 0.45
     return f"""<!doctype html>
@@ -399,21 +439,11 @@ def title_slide(kicker: str, title: str, seconds: float) -> str:
 <meta charset="utf-8">
 <link rel="stylesheet" href="../style.css">
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
-<style>
-  .intro {{ position: absolute; left: 90px; right: 90px; top: 300px; }}
-  .intro .kicker {{ font-size: 34px; color: var(--accent); margin-bottom: 26px; }}
-  /* la couleur du texte est posée sur #stage, qu'une sous-composition ne garde pas : on la redit */
-  .intro .title {{ font-size: 92px; color: var(--text); }}
-  .intro .rule {{ height: 8px; width: 240px; margin-top: 40px; background: var(--accent); transform-origin: left center; }}
-</style>
+<style>{_TITLE_CSS}</style>
 </head>
 <body>
 <div id="stage" class="short" data-composition-id="{TITLE_ID}" data-duration="{seconds}">
-  <div class="card intro">
-    <div class="kicker">{html.escape(kicker)}</div>
-    <div class="title">{html.escape(title)}</div>
-    <div class="rule"></div>
-  </div>
+  {_title_markup(kicker, title, design)}
 </div>
 <script>
   window.__timelines = window.__timelines || {{}};
@@ -439,11 +469,14 @@ CARD_SECONDS = (2.0, 5.0)
 CARD_KINDS = ("stat", "date", "quote")
 
 
-def card_slide(slide_id: str, kind: str, big: str, small: str, seconds: float) -> str:
+def card_slide(slide_id: str, kind: str, big: str, small: str, seconds: float,
+               design: str = short_design.CLASSIC) -> str:
     """Une carte posée sur une séquence, modèle à emplacements comme le titre : un chiffre ou une date en grand
     avec sa légende, ou une citation avec son auteur."""
     out = seconds - 0.45
     size = 64 if kind == "quote" else 150 if len(big) <= 8 else 110
+    editorial = " editorial" if design == short_design.EDITORIAL else ""
+    editorial_size = 57 if kind == "quote" else 148 if len(big) <= 8 else 92
     mark = "«&nbsp;" if kind == "quote" else ""
     end = "&nbsp;»" if kind == "quote" else ""
     return f"""<!doctype html>
@@ -458,11 +491,16 @@ def card_slide(slide_id: str, kind: str, big: str, small: str, seconds: float) -
   .fact .big {{ font-size: {size}px; line-height: 1.08; color: var(--text); }}
   .fact .small {{ font-size: 38px; line-height: 1.25; color: var(--accent); margin-top: 28px; }}
   .fact .rule {{ height: 8px; width: 240px; margin-top: 36px; background: var(--accent); transform-origin: left center; }}
+  .fact.editorial {{ top: 280px; right: 165px; padding: 40px 50px 48px; border-left: 12px solid var(--accent); }}
+  .fact.editorial .big {{ font-family: var(--font); font-size: {editorial_size}px; line-height: 1.06; overflow-wrap: anywhere; }}
+  .fact.editorial .small {{ color: var(--muted); font: 500 34px/1.3 var(--mono); overflow-wrap: anywhere; }}
+  .fact.editorial .small:empty {{ display: none; }}
+  .fact.editorial .rule {{ border: 0; padding: 0; height: 5px; width: 72px; margin-top: 30px; }}
 </style>
 </head>
 <body>
 <div id="stage" class="short" data-composition-id="{slide_id}" data-duration="{seconds}">
-  <div class="card fact">
+  <div class="card fact{editorial}">
     <div class="big">{mark}{html.escape(big)}{end}</div>
     <div class="small">{html.escape(small)}</div>
     <div class="rule"></div>
@@ -488,7 +526,7 @@ def card_slide(slide_id: str, kind: str, big: str, small: str, seconds: float) -
 
 
 def card_slides(directory: Path, cards: list[dict], after: float, duration: float,
-                occupied: list[tuple[float, float]] | None = None) -> list[dict]:
+                occupied: list[tuple[float, float]] | None = None, *, design: str = short_design.CLASSIC) -> list[dict]:
     """Écrit les cartes des séquences et rend leurs créneaux : [{"id", "start", "end"}]. `cards` : [{"start",
     "end", "kind", "big", "small"}], les bornes étant celles de la séquence dans la voix ; `after` : la fin de
     la slide de titre, qu'une carte ne recouvre pas."""
@@ -510,7 +548,7 @@ def card_slides(directory: Path, cards: list[dict], after: float, duration: floa
             continue
         slide_id = f"c{index + 1}"
         (directory / "slides" / f"{slide_id}.html").write_text(
-            card_slide(slide_id, card["kind"], card["big"].strip(), card["small"].strip(), round(end - start, 2)),
+            card_slide(slide_id, card["kind"], card["big"].strip(), card["small"].strip(), round(end - start, 2), design),
             encoding="utf-8")
         slots.append({"id": slide_id, "start": round(start, 2), "end": round(end, 2)})
         free = end
@@ -526,7 +564,8 @@ def explanation_slide(slide_id: str, heading: str, steps: list[str], seconds: fl
 
 def explanation_slides(directory: Path, plans: list[dict], after: float, duration: float,
                        accent: str = "#9FDDE4", words: list[dict] | None = None,
-                       report: list[dict] | None = None, profile: str | None = None) -> list[dict]:
+                       report: list[dict] | None = None, profile: str | None = None, *,
+                       design: str = short_design.CLASSIC) -> list[dict]:
     from . import motion, motion_timing
 
     for old in (directory / "slides").glob("e*.html"):
@@ -546,7 +585,7 @@ def explanation_slides(directory: Path, plans: list[dict], after: float, duratio
             anchors = [metric.get('qualifier') or metric.get('label') or '']
         cues = motion_timing.align_labels(anchors, words or [], start, end)
         page, config = motion.build(sid, plan.get('heading', ''), steps, end - start, prepared['template'], accent,
-                                    data=plan, options=plan.get('options'), cues=cues, profile=profile)
+                                    data=plan, options=plan.get('options'), cues=cues, profile=profile, design=design)
         (directory / "slides" / f"{sid}.html").write_text(page, encoding="utf-8")
         slots.append({"id": sid, "start": round(start, 3), "end": round(end, 3)})
         if report is not None:
@@ -621,7 +660,7 @@ def render_atomic(directory: Path, output: Path, on_progress, check_cancel) -> N
 def produce(directory: Path, voice: Path, script: str | None = None, *, title: str = "", kicker: str = "",
             music: Path | None | bool = None, music_gain: float = 0.0, background: Path | None = None, language: str = "fr",
             numbers: bool = False, shown: str | None = None, redo=None, engine=None, visuals=None, cards=None, explanations=None, motion_accent: str = "#9FDDE4", motion_profile: str | None = None,
-            video_builder=None, log=lambda message: None, on_stage=lambda stage: None, on_progress=None,
+            design: str = short_design.CLASSIC, video_builder=None, log=lambda message: None, on_stage=lambda stage: None, on_progress=None,
             check_cancel=lambda: None) -> dict:
     # `visuals()` : les repères des plans (split), dont ceux qui portent la mention « image d'illustration »
     """De la voix au fichier `directory/renders/short.mp4`. Rend les mesures (aussi écrites dans mesures.json).
@@ -688,7 +727,7 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
             measures["affichage"] = {"erreur": str(e)}
             log(f"   texte affiché ignoré : {e}")
     # des unités de sens, les nombres et les noms propres mis en valeur
-    captions.create(directory, words, emphasis=True)
+    captions.create(directory, words, emphasis=True, design=design)
     timed("transcription_s", t0)
 
     on_stage("video")
@@ -698,19 +737,20 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
         parts = video_builder(voice, music, background, duration, directory / VIDEO_FILE, music_gain,
                               visuals() if visuals else None, motion_profile, spoken_words)
     else:
-        parts = build_video(voice, music, background, duration, directory / VIDEO_FILE, music_gain, visuals() if visuals else None, motion_profile)
+        parts = build_video(voice, music, background, duration, directory / VIDEO_FILE, music_gain,
+                            visuals() if visuals else None, motion_profile, design=design)
     measures["plans"] = len(parts)
     measures["mouvements"] = [p["move"] for p in parts if p["move"]]
     timed("video_source_s", t0)
 
     on_stage("render")
     t0 = time.monotonic()
-    (directory / "style.css").write_text(kit.style_css(), encoding="utf-8")
+    (directory / "style.css").write_text(short_design.style_css(design), encoding="utf-8")
     slides = []
     title_file = directory / "slides" / f"{TITLE_ID}.html"
     if title:
         seconds = min(TITLE_SECONDS, duration)
-        title_file.write_text(title_slide(kicker, title, seconds), encoding="utf-8")
+        title_file.write_text(title_slide(kicker, title, seconds, design), encoding="utf-8")
         slides.append({"id": TITLE_ID, "start": 0.0, "end": seconds})
     else:
         title_file.unlink(missing_ok=True)
@@ -718,12 +758,12 @@ def produce(directory: Path, voice: Path, script: str | None = None, *, title: s
     after = slides[-1]["end"] if slides else 0.0
     motion_report = []
     diagrams = explanation_slides(directory, explanations() if explanations else [], after, duration, motion_accent,
-                                  spoken_words, motion_report, motion_profile)
+                                  spoken_words, motion_report, motion_profile, design=design)
     occupied = [(p["start"], p["start"] + p["seconds"]) for p in parts
                 if p["source"] and framed(p["source"], p["frame"])]
     occupied += [(s["start"], s["end"]) for s in diagrams]
     slides += diagrams
-    slides += card_slides(directory, cards() if cards else [], after, duration, occupied)
+    slides += card_slides(directory, cards() if cards else [], after, duration, occupied, design=design)
     measures["explications"] = len(diagrams)
     measures['motion'] = motion_report
     if video_builder:

@@ -29,6 +29,7 @@ from pathlib import Path
 
 from ...core import agent
 from ...core.system import h264, tool
+from . import short_design
 from . import voiceover as short
 
 VERSION = "dynamic-2"
@@ -456,7 +457,8 @@ def sound_track(sounds: list[tuple[float, str]], duration: float, dest: Path) ->
 def build_video(voice: Path, music: Path | None | bool, background: Path | None, duration: float, dest: Path,
                 music_gain: float, sequences: list[dict] | None, profile: str | None, words: list[dict],
                 key: str | None = None, sfx: bool = True, report: dict | None = None, assistant: bool = True,
-                language: str = "French", check_cancel=lambda: None) -> list[dict]:
+                language: str = "French", check_cancel=lambda: None, *,
+                design: str = short_design.CLASSIC) -> list[dict]:
     """La vidéo source du short présenté, comme `voiceover.build_video`, montée d'après la direction (`direct`,
     ou `sober` sans assistant ou s'il échoue). Rend les plans montrés (mêmes clés que `voiceover.shots`, plus
     quelques-unes) ; `report` reçoit le détail du montage et ses choix."""
@@ -489,7 +491,7 @@ def build_video(voice: Path, music: Path | None | bool, background: Path | None,
         lead = fades[index - 1] / 2 if index else 0
         frames = [int((p + lead) * short.FPS) for p in part["punches"]] if still else []
         inputs, chain = short._picture(index, part["source"], seconds, part["frame"], part["move"] or "push",
-                                       character["travel"], camera=_camera(frames, pace["punch"]))
+                                       character["travel"], camera=_camera(frames, pace["punch"]), design=design)
         args += inputs
         chains.append(f"{chain},setsar=1,format=yuv420p,trim=duration={seconds:.3f},setpts=PTS-STARTPTS[p{index}]")
     if len(shown) == 1:

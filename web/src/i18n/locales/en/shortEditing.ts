@@ -34,6 +34,10 @@ export default {
   editThisShort: "Edit this short",
   loadingEdit: "Loading the edit…",
   backToStart: "Back to start",
+  design: {
+    classic: "The studio’s slide style and classic captions.",
+    editorial: "Editorial titles, ivory cards and captions on a deep-green background. Suits stories, profiles and explainers.",
+  },
   slide: "Slide",
   slideKind: "slide",
   slideHeader: "Slide {no} · {kind}",

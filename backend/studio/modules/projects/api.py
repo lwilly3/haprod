@@ -1756,12 +1756,35 @@ def get_voiceover(pid: str):
 def put_voiceover(pid: str, values: dict):
     """La voix, le titre, le surtitre, les nombres en chiffres à l'écran."""
     _check(pid)
+    if "design" in values:
+        from . import voiceover_chain
+
+        chain = voiceover_chain.view(pid)
+        if voiceover._busy(pid) or (chain and chain["running"]):
+            raise HTTPException(400, "une génération est en cours")
     _voiceover_do(lambda: voiceover.set_settings(pid, values))
     # passer le fond en automatique sans rubrique connue : l'assistant la donne, si le script a du texte
     chosen = values.get("backdrop") if isinstance(values.get("backdrop"), dict) else None
     if chosen and chosen.get("mode") == "auto" and not voiceover._read(pid)["topic"] and voiceover.sequences(pid):
         voiceover_topic.start(pid)
     return _voiceover(pid)
+
+
+@router.get("/{pid}/voiceover/design/preview/{design}")
+def preview_voiceover_design(pid: str, design: str):
+    from ..animations import short_design
+    from ..animations import voiceover as short
+    from ..settings import service as settings
+
+    _check(pid)
+    if design not in short_design.DESIGNS:
+        raise HTTPException(404, "habillage de short inconnu")
+    project = service.load(pid)
+    state = voiceover._read(pid)
+    language = settings.language()
+    title = voiceover._title(state, project) or ("Le détail qui change tout" if language == "fr" else "The detail that changes everything")
+    return Response(short.design_preview(voiceover._kicker(state, project), title, design, language),
+                    media_type="text/html", headers={"Cache-Control": "no-store"})
 
 
 class MotionChoice(BaseModel):
@@ -1790,8 +1813,8 @@ def put_voiceover_motion(pid: str, sid: str, req: MotionChoice):
 
 
 @router.get("/{pid}/voiceover/motion/preview/{template}")
-def preview_voiceover_motion(pid: str, template: str, profile: str | None = None):
-    from ..animations import motion, motion_presets
+def preview_voiceover_motion(pid: str, template: str, profile: str | None = None, design: str | None = None):
+    from ..animations import motion, motion_presets, short_design
     from ..settings import service as settings
 
     _check(pid)
@@ -1802,7 +1825,8 @@ def preview_voiceover_motion(pid: str, template: str, profile: str | None = None
     category = (voiceover._shown_backdrop(state) or {}).get('category') or state['topic'] or backdrops.FALLBACK
     return Response(motion.render_html('preview', sample['heading'], sample['steps'], 7, template, backdrops.accent(category), True,
                                        data=sample['data'], options=sample['options'],
-                                       profile=profile if profile in motion_presets.PROFILES else voiceover._motion_profile(state)),
+                                       profile=profile if profile in motion_presets.PROFILES else voiceover._motion_profile(state),
+                                       design=design if design in short_design.DESIGNS else state['design']),
                     media_type='text/html')
 
 

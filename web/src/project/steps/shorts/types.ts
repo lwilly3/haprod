@@ -51,6 +51,7 @@ export interface MontageMessage {
 
 export type CaptionStyle = "pop" | "box" | "clean";
 export type CaptionPosition = "haut" | "milieu" | "bas";
+export type ShortDesign = "classic" | "editorial";
 export interface Captions { url: string; style: CaptionStyle; position: CaptionPosition }
 /** captions.json : les groupes de mots affichés ensemble */
 export interface CaptionGroup { words: { text: string; start: number; end: number; key: boolean }[]; emoji: string }
@@ -65,6 +66,7 @@ export interface MediaPart { url: string; start: number; duration: number }
 export interface Montage {
   id: string; name: string; status: string; error: string | null;
   messages: MontageMessage[]; slides: Slide[]; settings: { format: "youtube" | "short" };
+  design: ShortDesign | null;
   can_undo: boolean; media: MediaPart[]; activity: string | null; usage: Record<string, number> | null;
   captions: Captions | null; render: MontageRender | null;
 }
@@ -72,5 +74,6 @@ export interface Montage {
 /** Ids envoyés au backend ; libellés dans shortEditing.captionStyles / captionPositions. */
 export const CAPTION_STYLES = ["pop", "box", "clean"] as const satisfies readonly CaptionStyle[];
 export const CAPTION_POSITIONS = ["haut", "milieu", "bas"] as const satisfies readonly CaptionPosition[];
+export const SHORT_DESIGNS = ["classic", "editorial"] as const satisfies readonly ShortDesign[];
 /** Taille de la composition : celle de la vidéo finale. */
 export const SIZES = { youtube: [1920, 1080], short: [1080, 1920] } as const;

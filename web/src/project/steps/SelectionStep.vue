@@ -16,7 +16,7 @@ import { store } from "../store";
 import type { SourceTranscript } from "../types";
 import { usePlaylist, type Piece } from "./derush/usePlaylist";
 import { locale } from "../../i18n";
-import { FORMATS, isActive, MAX_DURATIONS, selectionStatus, type Format, type Short } from "./shorts/types";
+import { FORMATS, isActive, MAX_DURATIONS, SHORT_DESIGNS, selectionStatus, type Format, type Short, type ShortDesign } from "./shorts/types";
 import { startStep, useSelection, useWanted } from "./shorts/useSelection";
 
 const { t } = useI18n();
@@ -81,6 +81,8 @@ function label(s: { created_at: number; count: number; status: string }) {
 // --- le short choisi, et sa lecture dans la vidéo source
 const selected = ref<string | null>(null);
 const short = computed<Short | null>(() => S.shorts.value.find((s) => s.id === selected.value) ?? S.shorts.value[0] ?? null);
+const initialDesign = ref<ShortDesign>("classic");
+watch(() => `${sel.value?.id}/${short.value?.id}`, () => { initialDesign.value = "classic"; });
 const index = (s: Short) => S.shorts.value.indexOf(s) + 1;
 const num = (s: Short) => String(index(s)).padStart(2, "0");
 
@@ -183,6 +185,7 @@ const opening = ref<string | null>(null);
  */
 async function onMount(s: Short) {
   if (player.playing.value) player.toggle();
+  if (!sent(s)) S.queueDesign(s, s.id === short.value?.id ? initialDesign.value : "classic");
   opening.value = s.id;
   if (s.project || s.render?.url) {
     await S.montage(s);
@@ -305,6 +308,10 @@ const formatModel = computed({
             </div>
             <div class="card-actions" @click.stop>
               <button class="btn md" :disabled="!media" @click="play(s)">{{ short?.id === s.id && player.playing.value ? t("clips.pause") : t("clips.play") }}</button>
+              <select v-if="vertical && short?.id === s.id && !sent(s)" v-model="initialDesign" class="input select"
+                :aria-label="t('voiceover.design.title')" :disabled="opening === s.id">
+                <option v-for="design in SHORT_DESIGNS" :key="design" :value="design">{{ t(`voiceover.design.${design}.name`) }}</option>
+              </select>
               <button class="btn md dark" :disabled="opening === s.id" @click="onMount(s)">{{ sent(s) ? t("clips.openEdit") : t("clips.edit") }}</button>
               <button class="x-btn" :disabled="S.running.value" :title="t('clips.dismissTitle')" @click="remove(s)">×</button>
             </div>
@@ -417,7 +424,7 @@ const formatModel = computed({
 .errors { margin: 0; padding-left: 16px; font-size: 12.5px; color: var(--red-ink); line-height: 1.45; }
 .exports { display: flex; gap: 14px; padding-top: 4px; }
 .exports .link-btn { font-size: 12.5px; }
-.card-actions { display: flex; gap: 8px; align-items: center; }
+.card-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .card-actions .x-btn { padding-left: 4px; }
 
 .refine { display: flex; gap: 8px; align-items: flex-end; padding-top: 6px; }

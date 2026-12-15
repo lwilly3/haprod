@@ -35,7 +35,7 @@ from pathlib import Path
 from ...core import jobs
 from ...core.system import tool
 from ...core.tasks import TaskContext
-from ..animations import backdrops, motion, motion_presets
+from ..animations import backdrops, motion, motion_presets, short_design
 from ..animations import voiceover as short
 from ..settings import pronunciation, speech, voices
 from ..settings import service as settings
@@ -66,6 +66,7 @@ def _read(pid: str) -> dict:
     except (OSError, ValueError):
         data = {}
     return {"voice": data.get("voice"), "title": data.get("title"), "kicker": data.get("kicker"),
+            "design": short_design.normalize(data.get("design")),
             "pace": data.get("pace") if data.get("pace") in PACES else "normal",
             "numbers": data.get("numbers", True), "music_on": data.get("music_on", True),
             # la mention « image d'illustration » sur les images qui la demandent (visuals.py)
@@ -536,6 +537,8 @@ def _render_print(pid: str, data: dict, project: dict, items: list[dict], voice_
              *([shown] if (shown := visuals.stamp(pid)) else []),
              json.dumps(visuals.render_cards(pid, items), sort_keys=True, ensure_ascii=False),
              str(short.MUSIC_LEVEL + data["music_gain"]), short.PAD if data["music_on"] and not music(pid) else ""]
+    if data.get("design") == short_design.EDITORIAL:
+        parts.append(short_design.EDITORIAL_VERSION)
     return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
@@ -571,7 +574,7 @@ def view(pid: str, project: dict) -> dict:
                                       {"kept": False, **(_chosen_tuning(pid, data, voice_id) if voice_id and not (
                                           data["sequences"] and _said_before(pid, data, voice_id)) else {"by": "legacy"})})},
         "settings": {"voice": voice_id, "title": _title(data, project), "kicker": _kicker(data, project),
-                     "pace": data["pace"],
+                     "pace": data["pace"], "design": data["design"],
                      "numbers": data["numbers"], "mentions": data["mentions"],
                      "music": _music_name(pid), "music_on": data["music_on"],
                      "music_lib": data["music_lib"] if _library_music(data["music_lib"]) else None,
@@ -580,6 +583,7 @@ def view(pid: str, project: dict) -> dict:
                      "motion_on": data["motion_on"], "motion_profile": data["motion_profile"],
                      "motion_profile_shown": _motion_profile(data)},
         "motion_profiles": motion_presets.catalog(),
+        "design_colors": short_design.swatches(),
         # les fonds du studio : les styles, et les rubriques avec leur teinte
         "backdrops": backdrops.catalog(),
         # le projet se fait sans tournage : l'interface n'en montre plus les étapes de tournage et de montage
@@ -600,6 +604,10 @@ def view(pid: str, project: dict) -> dict:
 
 def set_settings(pid: str, values: dict) -> None:
     data = _read(pid)
+    if "design" in values:
+        if values["design"] not in short_design.DESIGNS:
+            raise ValueError("habillage de short inconnu")
+        data["design"] = values["design"]
     if "voice" in values:
         voices.audio(str(values["voice"]))
         data["voice"] = str(values["voice"])
@@ -878,15 +886,16 @@ def run_render(ctx: TaskContext) -> None:
     ctx.save(force=True)
     backdrop = background(pid, check_cancel=ctx.check_cancel)
     ctx.set_status("working")
+    fingerprint = _render_print(pid, data, project, items, voice_id)
     measures = short.produce(
         folder / "short", folder / "voix.wav", text, title=_title(data, project), kicker=_kicker(data, project),
         music=music(pid) if data["music_on"] else False, music_gain=data["music_gain"], background=backdrop, language=settings.language(), numbers=data["numbers"], redo=redo,
         visuals=shown, cards=posed, explanations=explanations,
         motion_accent=backdrops.accent((_shown_backdrop(data) or {}).get("category") or data["topic"] or backdrops.FALLBACK),
-        motion_profile=_motion_profile(data),
+        motion_profile=_motion_profile(data), design=data["design"],
         engine=transcript._pick_engine(), on_stage=on_stage, on_progress=on_progress, check_cancel=ctx.check_cancel)
     data = _read(pid)
-    data["render"] = {"print": _render_print(pid, data, project, items, voice_id), "at": time.time(),
+    data["render"] = {"print": fingerprint, "at": time.time(),
                       "seconds": measures["duree_s"], "missing": measures.get("passages_non_dits", []),
                       "redone": redone, "shown": (measures.get("affichage") or {}).get("gardes", []),
                       # le découpage du short, pour qui doit désigner une séquence ou une image (le dépôt, une reprise)

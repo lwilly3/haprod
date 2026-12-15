@@ -34,6 +34,10 @@ export default {
   editThisShort: "Monter ce short",
   loadingEdit: "Chargement du montage…",
   backToStart: "Revenir au début",
+  design: {
+    classic: "La charte du studio pour les slides et le style classique des sous-titres.",
+    editorial: "Titres éditoriaux, cartes ivoire et sous-titres sur fond vert encre. Convient aux récits, aux portraits et aux explications.",
+  },
   slide: "Slide",
   slideKind: "slide",
   slideHeader: "Slide {no} · {kind}",

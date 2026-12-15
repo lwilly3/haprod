@@ -10,7 +10,7 @@ from ...core import agent, jobs
 from ...core.tasks import Task, TaskContext
 from ..projects import media
 from ..settings.service import claude_model
-from . import captions, service
+from . import captions, service, short_design
 from . import render as montage
 
 _FILE_PATH = re.compile(r'"file_path"\s*:\s*"((?:[^"\\]|\\.)*)"')
@@ -132,7 +132,10 @@ def render_video(ctx: TaskContext) -> None:
         raise RuntimeError("le projet a été supprimé")
     directory = service.project_dir(project)
     duration = project.payload["duration"]
-    with_captions = captions.build(directory, duration, service.size(project))
+    selected = service.design(project)
+    if (selected or short_design.CLASSIC) != ctx.payload.get("design", short_design.CLASSIC):
+        raise RuntimeError("la palette du short a changé depuis la mise en file du rendu")
+    with_captions = captions.build(directory, duration, service.size(project), design=selected)
     slides = [s for s in service.slides_with_files(project) if not s["discarded"] and s["url"]]
     info = media.probe(directory / project.payload["video"])
     num, den = info.get("fps_num") or 30, info.get("fps_den") or 1

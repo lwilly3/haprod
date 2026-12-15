@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from ...core import agent, claude, codex, jobs
 from ..transcript import service as transcript
-from . import service
+from . import service, short_design
 
 router = APIRouter()
 
@@ -87,13 +87,14 @@ class FromShortRequest(BaseModel):
     selection: str
     short: str
     model: str | None = None
+    design: str = short_design.CLASSIC
 
 
 @router.post("/jobs/from-short")
 def create_from_short(req: FromShortRequest):
     """Un short monte (module shorts) devient un projet : sous-titres mot a mot + slides."""
     try:
-        job = service.create_from_short(req.selection, req.short, req.model or None)
+        job = service.create_from_short(req.selection, req.short, req.model or None, req.design)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     return service.detail(job)
@@ -123,8 +124,28 @@ def project_file(job_id: str, path: str):
 @router.put("/jobs/{job_id}/settings")
 def update_settings(job_id: str, req: Settings):
     job = _idle(job_id)
-    job.state["settings"] = _settings(req)
+    settings = _settings(req)
+    if req.format != "short" and service.design(job) == short_design.EDITORIAL:
+        try:
+            service.set_design(job, short_design.CLASSIC)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+    job.state["settings"] = settings
     service.save_state(job)
+    return service.detail(job)
+
+
+class DesignRequest(BaseModel):
+    design: str
+
+
+@router.put("/jobs/{job_id}/design")
+def update_design(job_id: str, req: DesignRequest):
+    job = _idle(job_id)
+    try:
+        service.set_design(job, req.design)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
     return service.detail(job)
 
 

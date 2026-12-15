@@ -16,8 +16,8 @@ import { store } from "../store";
 import MontageChat from "./shorts/MontageChat.vue";
 import MontageStage from "./shorts/MontageStage.vue";
 import {
-  CAPTION_POSITIONS, CAPTION_STYLES, isActive,
-  type CaptionGroup, type CaptionPosition, type CaptionStyle, type Montage, type Short, type Slide,
+  CAPTION_POSITIONS, CAPTION_STYLES, SHORT_DESIGNS, isActive,
+  type CaptionGroup, type CaptionPosition, type CaptionStyle, type Montage, type Short, type ShortDesign, type Slide,
 } from "./shorts/types";
 import { useSelection, useWanted } from "./shorts/useSelection";
 
@@ -40,6 +40,7 @@ function openShort(s: Short) {
 const montage = ref<Montage | null>(null);
 const busy = computed(() => isActive(montage.value?.status));
 const rendering = computed(() => isActive(montage.value?.render?.status));
+const changingDesign = ref(false);
 
 async function loadMontage() {
   const id = short.value?.project;
@@ -78,15 +79,31 @@ async function call(path: string, method: "POST" | "PUT" | "DELETE", body?: unkn
   }
 }
 
+async function switchDesign(event: Event) {
+  const control = event.target as HTMLSelectElement;
+  const design = control.value as ShortDesign;
+  if (changingDesign.value || design === montage.value?.design) return;
+  changingDesign.value = true;
+  try {
+    await call("/design", "PUT", { design });
+  } finally {
+    changingDesign.value = false;
+    control.value = montage.value?.design ?? "classic";
+  }
+}
+
 // envoyé au montage (« Monter → ») : sa vidéo se découpe, puis le montage se crée tout seul
 const wanted = useWanted(project.value.id);
 const sent = (s: Short) => !!s.project || wanted.value.includes(s.id);
 const waiting = computed(() => !!short.value && !short.value.project && wanted.value.includes(short.value.id));
 const opening = ref(false);
+const initialDesign = ref<ShortDesign>("classic");
+watch(() => `${S.sel.value?.id}/${short.value?.id}`, () => { initialDesign.value = "classic"; });
 
 async function startMontage() {
   const s = short.value;
   if (!s || opening.value) return;
+  if (!sent(s)) S.queueDesign(s, initialDesign.value);
   if (!s.render?.url) {
     await S.cut(s.id);
     if (!wanted.value.includes(s.id)) wanted.value = [...wanted.value, s.id];
@@ -335,7 +352,13 @@ function seekAt(e: MouseEvent) {
         <!-- pas sélectionné pour le montage -->
         <div v-else-if="!short.project" class="dashed-box start">
           <span>{{ tr("shortEditing.notSelectedLong") }}</span>
-          <button class="btn dark lg" @click="startMontage">{{ tr("shortEditing.editThisShort") }}</button>
+          <div class="row">
+            <select v-if="S.sel.value?.settings.format === 'vertical'" v-model="initialDesign" class="input design-select"
+              :aria-label="tr('voiceover.design.title')">
+              <option v-for="design in SHORT_DESIGNS" :key="design" :value="design">{{ tr(`voiceover.design.${design}.name`) }}</option>
+            </select>
+            <button class="btn dark lg" @click="startMontage">{{ tr("shortEditing.editThisShort") }}</button>
+          </div>
         </div>
 
         <div v-else-if="!montage" class="eyebrow">{{ tr("shortEditing.loadingEdit") }}</div>
@@ -355,6 +378,15 @@ function seekAt(e: MouseEvent) {
             </div>
 
             <fieldset class="panel" :disabled="busy">
+              <div v-if="montage.design" class="section">
+                <label class="eyebrow" for="clip-short-design">{{ tr("voiceover.design.title") }}</label>
+                <select id="clip-short-design" class="input" :value="montage.design" :disabled="rendering || changingDesign"
+                  aria-describedby="clip-short-design-description" @change="switchDesign">
+                  <option v-for="design in SHORT_DESIGNS" :key="design" :value="design">{{ tr(`voiceover.design.${design}.name`) }}</option>
+                </select>
+                <span id="clip-short-design-description" class="hint">{{ tr(`shortEditing.design.${montage.design}`) }}</span>
+              </div>
+
               <div class="section">
                 <span class="eyebrow">{{ tr("shortEditing.slide") }}</span>
                 <template v-if="slide">
@@ -410,7 +442,7 @@ function seekAt(e: MouseEvent) {
                 <span class="eyebrow">{{ tr("shortEditing.finalVideo") }}</span>
                 <div class="row">
                   <button v-if="rendering" class="btn" @click="stopRender">{{ tr("shortEditing.stopRender") }}</button>
-                  <button v-else class="btn dark" :disabled="busy" @click="startRender">{{ montage.render?.url ? tr("shortEditing.renderAgain") : tr("shortEditing.renderShort") }}</button>
+                  <button v-else class="btn dark" :disabled="busy || changingDesign" @click="startRender">{{ montage.render?.url ? tr("shortEditing.renderAgain") : tr("shortEditing.renderShort") }}</button>
                   <a v-if="montage.render?.url && !rendering" class="btn" :href="`${montage.render.url}?download=1`">{{ tr("shortEditing.download") }}</a>
                 </div>
                 <div v-if="rendering" class="progress"><div :style="{ width: `${(montage.render?.progress ?? 0) * 100}%` }" /></div>
@@ -470,6 +502,7 @@ function seekAt(e: MouseEvent) {
 .main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .dashed-box { display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .dashed-box.start span { max-width: 460px; }
+.design-select { min-height: 38px; }
 .prep {
   display: flex; flex-direction: column; gap: 18px; padding: 28px; max-width: 560px;
   border: 1px dashed var(--dash); border-radius: 4px;

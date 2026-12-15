@@ -40,7 +40,7 @@ import time
 
 from ...core import agent, jobs
 from ...core.tasks import TaskContext
-from ..animations import backdrops
+from ..animations import backdrops, short_design
 from ..animations import voiceover as short
 from ..settings import service as settings
 from ..settings import voices
@@ -444,6 +444,10 @@ about a setting, leave it empty ("") so the studio keeps its default.
   in the author's words and language. Empty if nothing.
 - "pace": the rhythm of the voice: "tight", "normal" or "calm".
 - "voice": the id of one of the voices listed, when the author names or describes one.
+- "design": choose "classic" for « Classique » or the usual look, "editorial" for « Éditorial » or a magazine
+  look (paper cards, serif headlines and understated captions). If the author explicitly delegates the choice,
+  favor "editorial" for explanations, profiles and stories built around a figure or quote. Leave it empty
+  when the author gives no direction for the visual identity.
 - "backdrop_style": the style of the studio background, among the ones listed, when the author describes one
   (rings or waves: "ondes"; dots: "trame"; diagonal light: "faisceaux"; soft colour clouds: "aurore"; plain
   colour: "couleur"; dark with a glow: "encre"; bold shapes: "blocs").
@@ -458,6 +462,7 @@ def _plan_schema() -> dict:
     text = {"type": "string"}
     pick = lambda *values: {"type": "string", "enum": ["", *values]}  # noqa: E731
     fields = {"script_notes": text, "pace": pick(*voiceover.PACES), "voice": pick(*(v["id"] for v in voices.voices())),
+              "design": pick(*short_design.DESIGNS),
               "backdrop_style": pick(*backdrops.STYLES), "backdrop_animated": pick("yes", "no"),
               "images": pick("yes", "no"), "image_notes": text, "cards": pick("yes", "no"),
               "music": pick("yes", "no"), "music_wish": text}
@@ -488,6 +493,8 @@ def _plan(ctx: TaskContext, pid: str, montage: str) -> dict:
     values: dict = {"music_on": plan["music"]}
     if output.get("pace") in voiceover.PACES:
         values["pace"] = output["pace"]
+    if output.get("design") in short_design.DESIGNS:
+        values["design"] = output["design"]
     if output.get("voice"):
         values["voice"] = output["voice"]
     if output.get("backdrop_style") or output.get("backdrop_animated"):

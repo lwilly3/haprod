@@ -12,7 +12,7 @@ import { t } from "../../../i18n";
 import { toast } from "../../../lib/toast";
 import { refresh, store, update } from "../../store";
 import type { Project } from "../../types";
-import { isActive, type Format, type Selection, type SelectionSummary, type Settings, type Short } from "./types";
+import { isActive, type Format, type Selection, type SelectionSummary, type Settings, type Short, type ShortDesign } from "./types";
 
 /** Passe l'étape en cours si elle était encore « à faire ». */
 export function startStep(step: string): void {
@@ -35,6 +35,7 @@ export function useSelection(project: Ref<Project>) {
     return id && job?.id === id && job.status === "done" ? id : null;
   });
   const chosen = usePref<string | null>(`shorts.selection.${project.value.id}`, null);
+  const queuedDesigns = usePref<Partial<Record<string, ShortDesign>>>(`shorts.designs.${project.value.id}`, {});
   const list = ref<SelectionSummary[]>([]);
   const sel = ref<Selection | null>(null);
   const loaded = ref(false);
@@ -126,11 +127,22 @@ export function useSelection(project: Ref<Project>) {
     }
   }
 
+  /** Garde le choix pendant la découpe, même si le projet d’animation s’ouvre sur un autre écran. */
+  function queueDesign(short: Short, design: ShortDesign): void {
+    if (sel.value?.settings.format === "vertical" && !short.project) {
+      queuedDesigns.value[`${sel.value.id}/${short.id}`] = design;
+    }
+  }
+
   /** Le montage (projet animations) du short : rouvert s'il existe, créé sinon (le short doit être monté). */
   async function montage(short: Short): Promise<string | null> {
     if (short.project) return short.project;
+    const selection = sel.value!;
+    const key = `${selection.id}/${short.id}`;
     try {
-      const p = await post<{ id: string }>("/api/animations/jobs/from-short", { selection: sel.value!.id, short: short.id });
+      const design = selection.settings.format === "vertical" ? queuedDesigns.value[key] : undefined;
+      const p = await post<{ id: string }>("/api/animations/jobs/from-short", { selection: selection.id, short: short.id, design });
+      delete queuedDesigns.value[key];
       startStep("smontage");
       await load();
       refresh().catch(() => {});
@@ -143,7 +155,7 @@ export function useSelection(project: Ref<Project>) {
 
   return {
     transcript, list, sel, loaded, running, rendering, shorts, total, base,
-    create, send, setFormat, removeShort, cut, stop, open, removeSelection, montage, load,
+    create, send, setFormat, removeShort, cut, stop, open, removeSelection, queueDesign, montage, load,
   };
 }
 
