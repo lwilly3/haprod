@@ -29,6 +29,7 @@ Une reprise (`rework`) rouvre la chronique déjà déposée : tout refaire (`rew
 consignes ; une remarque sur la voix fait redire le passage ; une remarque sur le texte est montrée à la personne
 qui relit, ou, sans relecture ("never"), remise à l'assistant qui réadapte le texte avec elle. Une image ou la vignette ne se changent pas encore sur demande : le dépôt le dit.
 """
+import re
 import time
 from datetime import date
 
@@ -41,6 +42,7 @@ UPLOADS = (("16x9", "video_16x9", "video/mp4"), ("9x16", "video_9x16", "video/mp
            ("thumbnail_16x9", "thumbnail_16x9", "image/jpeg"), ("cover_9x16", "cover_9x16", "image/jpeg"))
 PLATFORMS = ("facebook", "instagram", "youtube")
 REMARKS = 30
+SIGNATURE = "106.8 FM · radioaudace.com"
 NO_PICTURE = "ce studio ne sait pas encore changer une image ou la vignette sur demande"
 
 
@@ -357,21 +359,88 @@ def make(ctx: TaskContext, order: dict) -> int | None:
 
 # --- Le dépôt ------------------------------------------------------------------------------------------
 
+CHAPTER, CHAPTERS = 10.0, 3  # YouTube n'affiche des chapitres qu'à partir de trois, de dix secondes au moins
+
+
+def _clock(seconds: float) -> str:
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
+def chapters(data: dict) -> list[str]:
+    """Un chapitre par sujet dit, à l'instant où la voix l'ouvre : « 0:27 Le titre du sujet ». L'annonce ouvre le
+    premier, la question et la fin restent dans le dernier. Un sujet trop court pour YouTube rejoint le précédent ;
+    à moins de trois chapitres, aucun n'est écrit."""
+    labels = {t["id"]: " ".join(str(t.get("label") or "").replace("<", "").replace(">", "").split())
+              for t in data["received"].get("topics") or []}
+    marks = []
+    for timing in (data.get("voice") or {}).get("timings") or []:
+        topic = next((t for t in timing.get("topics") or [] if labels.get(t)), None)
+        if topic and (not marks or marks[-1][1] != topic):
+            marks.append((float(timing["start"]), topic))
+    if not marks:
+        return []
+    kept = [(0.0, marks[0][1])]
+    for start, topic in marks[1:]:
+        if start - kept[-1][0] >= CHAPTER:
+            kept.append((start, topic))
+    end = float((data.get("render") or {}).get("seconds") or 0)
+    if len(kept) > 1 and end - kept[-1][0] < CHAPTER:
+        kept.pop()
+    return [f"{_clock(start)} {labels[topic]}" for start, topic in kept] if len(kept) >= CHAPTERS else []
+
+
+def _figures(text: str) -> set[str]:
+    return {re.sub(r"[\s\u202f\u00a0]", "", found) for found in re.findall(r"\d(?:[\d\s\u202f\u00a0.,]*\d)?", text or "")}
+
+
+def overview(data: dict) -> list[str]:
+    """La présentation de la vidéo écrite à l'adaptation (adapt.py), si elle ne porte que des chiffres du texte
+    paru. Sinon, ou pour une chronique adaptée avant elle, le texte paru en entier : rien d'inexact ne part sans
+    relecture."""
+    received = data["received"]
+    published = [p["text"] for p in received["paragraphs"]]
+    summary = ((data.get("adapted") or {}).get("summary") or "").strip()
+    if summary and _figures(summary) <= _figures(" ".join(published)):
+        return [summary]
+    return published
+
+
+def description(data: dict) -> str:
+    """La description de la vidéo sur YouTube : la chronique et son jour, ce que l'on trouve dans la vidéo, les
+    chapitres, la radio, les mots-dièse. Elle présente, sans question au lecteur. Le serveur y ajoute les crédits
+    des images."""
+    received = data["received"]
+    parts = received.get("published_parts") or {}
+    try:
+        day = compose.long_date(str(received.get("day") or "")).lower()
+    except ValueError:
+        day = ""
+    tags = " ".join(w for w in (parts.get("hashtags_line") or "").split() if w.startswith("#") and w.lstrip("#"))
+    blocks = (f"La chronique du soir de Radio Audace{', ' + day if day else ''}.",
+              *overview(data), "\n".join(chapters(data)), SIGNATURE, tags)
+    return "\n\n".join(x for x in blocks if x)
+
+
 def texts(data: dict, credits: list[str]) -> dict:
     """Le texte publié avec la vidéo. Facebook porte déjà la chronique en texte : la vidéo y part avec son titre
-    et la question du soir, comme sur Instagram. YouTube reçoit le texte paru en description. Rien n'est réécrit."""
+    et la question du soir, comme sur Instagram. YouTube reçoit le titre du jour, puis sa description."""
     from ..projects import voiceover_deposit
 
     received = data["received"]
     parts = received.get("published_parts") or {}
-    head = f"{parts.get('rubric') or service.RUBRIC} — {received['title']}"
+    rubric = parts.get("rubric") or service.RUBRIC
+    head = f"{rubric} — {received['title']}"
     tags = [w.lstrip("#")[:80] for w in (parts.get("hashtags_line") or "").split() if w.startswith("#") and w.lstrip("#")]
     # la question n'accompagne la vidéo que si elle y est dite
     question = received.get("question") if (data.get("adapted") or {}).get("question") else None
     short = {"text": "\n\n".join(x for x in (head, question) if x), "tags": tags}
-    body = "\n\n".join(x for x in (*(p["text"] for p in received["paragraphs"]), question, parts.get("closing")) if x)
+    try:
+        d = date.fromisoformat(str(received.get("day") or ""))
+        title = f"{received['title']} · {rubric} du {d.day} {compose.MONTHS[d.month - 1]} {d.year}"
+    except ValueError:
+        title = head
     return {"facebook": short, "instagram": short,
-            "youtube": voiceover_deposit._youtube({"title": head, "text": body, "tags": tags}, credits)}
+            "youtube": voiceover_deposit._youtube({"title": title, "text": description(data), "tags": tags}, credits)}
 
 
 def rework_result(data: dict) -> list[dict]:

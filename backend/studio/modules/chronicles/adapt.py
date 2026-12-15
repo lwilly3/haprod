@@ -42,6 +42,14 @@ topic to make it shorter, never create a link between topics that the text does 
 - "intro": the rubric and the title of the evening, as said ("La chronique du soir. La route et ses promesses.").
 - "question": the final question, kept and adapted for the ear (it is said and shown). Drop a request to comment
   ("On vous lit en commentaire") but keep the question. Empty when there is no question.
+- "summary": the presentation of the video for its description on YouTube, read and not heard. It tells a
+  visitor what they will find in the video: what the chronicle covers this evening, topic by topic in the order
+  of the text, with the main fact of each. When the text itself shows why a topic matters to the people it
+  concerns, say it in a few words; never invent an interest, a stake or a promise the text does not carry. One
+  paragraph, two when the evening is dense. The same rules hold (add nothing, never strengthen, keep
+  attributions and conditionals), but here figures stay written exactly as in the published text ("420,4 km",
+  "700 milliards de FCFA"). Plain and informative: no greeting, no question to the reader, no request to comment,
+  share or subscribe, no hashtag, no advertising tone.
 - "to_verify": each sentence whose basis is unclear, or that the articles seem to contradict. Quote it as you say
   it and say, in one sentence, what is unclear. Never conclude that it is wrong, and never build that conclusion
   on a comparison the text does not make (kilometres planned in one programme say nothing about a change from
@@ -55,9 +63,10 @@ topic to make it shorter, never create a link between topics that the text does 
   "intro", "spoken", "question" and the explanations alike."""
 
 SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["intro", "paragraphs", "question", "to_verify", "removed"],
+    "type": "object", "additionalProperties": False, "required": ["intro", "paragraphs", "question", "summary", "to_verify", "removed"],
     "properties": {
         "intro": {"type": "string"},
+        "summary": {"type": "string"},
         "paragraphs": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["id", "spoken", "changes"],
             "properties": {"id": {"type": "string"}, "spoken": {"type": "string"}, "changes": {"type": "string"}}}},
@@ -156,6 +165,7 @@ def run(ctx: TaskContext) -> None:
     data = service.load(cid)
     data["adapted"] = {
         "at": time.time(), "intro": output["intro"].strip(), "question": output["question"].strip(),
+        "summary": " ".join(str(output.get("summary") or "").split()),
         "closing": ((received.get("published_parts") or {}).get("closing") or "").strip(),
         "paragraphs": [{"id": p["id"], "source": sources[p["id"]], "spoken": p["spoken"].strip(),
                         "changes": p["changes"].strip()} for p in output["paragraphs"]],

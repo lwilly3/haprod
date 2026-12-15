@@ -349,10 +349,32 @@ class DeclarationTests(Base):
         self.assertEqual([s["url"] for s in body["sources"]], ["https://www.radioaudace.com/kribi", "https://presse.example/convocation"])
         self.assertEqual(body["texts"]["facebook"], {"text": "La chronique du soir — Des pierres et des chemins\n\nEt vous ?",
                                                      "tags": ["ChroniqueDuSoir", "RadioAudace"]})
-        self.assertEqual(body["texts"]["youtube"]["title"], "La chronique du soir — Des pierres et des chemins")
         self.assertIn("Le port vise trois millions de tonnes.", body["texts"]["youtube"]["text"])
+        self.assertIn("106.8 FM · radioaudace.com\n\n#ChroniqueDuSoir #RadioAudace", body["texts"]["youtube"]["text"])
+        # deux sujets seulement : YouTube n'afficherait pas de chapitres, aucun n'est écrit
+        self.assertNotIn("0:00", body["texts"]["youtube"]["text"])
         self.assertNotIn("rework_result", body)
         self.assertTrue(body["images_reviewed"])
+
+    def test_youtube_gets_the_day_the_published_text_and_a_chapter_per_topic(self):
+        data = self.chronicle(adapted=dict(ADAPTED), voice={"seconds": 70.0, "timings": [
+            {"id": "intro", "start": 0.0, "end": 2.0, "topics": []}, {"id": "p1", "start": 3.0, "end": 24.0, "topics": ["t1"]},
+            {"id": "p2", "start": 26.0, "end": 50.0, "topics": ["t2"]}, {"id": "p3", "start": 52.0, "end": 57.0, "topics": ["t3"]},
+            {"id": "p4", "start": 58.0, "end": 66.0, "topics": ["t1"]}]}, render={"seconds": 71.5, "credits": []})
+        data["received"]["topics"] = [*data["received"]["topics"][:2], {"id": "t3", "label": "Le synode"}]
+        self.assertEqual(received.chapters(data), ["0:00 Le port de Kribi", f"0:26 {data['received']['topics'][1]['label']}", "0:52 Le synode"])
+        entry = received.texts(data, [])["youtube"]
+        self.assertEqual(entry["title"], "Des pierres et des chemins · La chronique du soir du 13 décembre 2026")
+        self.assertTrue(entry["text"].startswith("La chronique du soir de Radio Audace, dimanche 13 décembre 2026.\n\nLe port vise"))
+        self.assertIn("\n\n0:00 Le port de Kribi\n0:26 ", entry["text"])
+        self.assertNotIn("À demain", entry["text"])
+        self.assertNotIn("Et vous ?", entry["text"])
+        # le résumé de l'adaptation remplace le texte paru, sauf s'il porte un chiffre que le texte n'a pas
+        data["received"]["paragraphs"][0]["text"] = "Le port vise 3 millions de tonnes."
+        data["adapted"]["summary"] = "Kribi vise 3 millions de tonnes ; une convocation est annoncée."
+        self.assertEqual(received.overview(data), [data["adapted"]["summary"]])
+        data["adapted"]["summary"] = "Kribi vise 5 millions de tonnes."
+        self.assertEqual(received.overview(data)[0], "Le port vise 3 millions de tonnes.")
 
 
 if __name__ == "__main__":
