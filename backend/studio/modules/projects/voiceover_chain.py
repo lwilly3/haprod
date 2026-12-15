@@ -309,6 +309,7 @@ def write_script(ctx: TaskContext, pid: str, project: dict, notes: str = "") -> 
         data = voiceover._read(pid)
         data["art_direction"] = direction
         voiceover._write(pid, data)
+    voiceover.suggest_design(pid, output.get("design"))
     chosen = output.get("voice_profile") or {}
     if chosen.get("profile") in voices.PROFILES:
         data = voiceover._read(pid)
@@ -445,13 +446,15 @@ about a setting, leave it empty ("") so the studio keeps its default.
 - "pace": the rhythm of the voice: "tight", "normal" or "calm".
 - "voice": the id of one of the voices listed, when the author names or describes one.
 - "design": choose "classic" for « Classique » or the usual look, "editorial" for « Éditorial » or a magazine
-  look (paper cards, serif headlines and understated captions). If the author explicitly delegates the choice,
-  favor "editorial" for explanations, profiles and stories built around a figure or quote. Leave it empty
-  when the author gives no direction for the visual identity.
+  look (paper cards, serif headlines and understated captions). Leave it empty
+  when the author gives no direction for the visual identity or delegates the choice: the studio then chooses
+  from the finished script.
 - "backdrop_style": the style of the studio background, among the ones listed, when the author describes one
   (rings or waves: "ondes"; dots: "trame"; diagonal light: "faisceaux"; soft colour clouds: "aurore"; plain
   colour: "couleur"; dark with a glow: "encre"; bold shapes: "blocs").
-- "backdrop_animated": "yes" for a moving background, "no" for a still one.
+- "backdrop_movement": "fixe" for a still background, "lumiere" for a barely perceptible change of light, "formes"
+  for a lively background whose shapes move (an "animated" or "dynamic" background without more detail: "formes";
+  "subtle", "discreet" or "light" movement: "lumiere").
 - "images": "no" only when the author wants no pictures from the web. "image_notes": what kind of pictures to
   look for or avoid, in the author's words.
 - "cards": "no" only when the author wants no on-screen cards (figures, dates, quotes).
@@ -463,7 +466,7 @@ def _plan_schema() -> dict:
     pick = lambda *values: {"type": "string", "enum": ["", *values]}  # noqa: E731
     fields = {"script_notes": text, "pace": pick(*voiceover.PACES), "voice": pick(*(v["id"] for v in voices.voices())),
               "design": pick(*short_design.DESIGNS),
-              "backdrop_style": pick(*backdrops.STYLES), "backdrop_animated": pick("yes", "no"),
+              "backdrop_style": pick(*backdrops.STYLES), "backdrop_movement": pick(*backdrops.MOVEMENTS),
               "images": pick("yes", "no"), "image_notes": text, "cards": pick("yes", "no"),
               "music": pick("yes", "no"), "music_wish": text}
     return {"type": "object", "required": list(fields), "additionalProperties": False, "properties": fields}
@@ -497,11 +500,11 @@ def _plan(ctx: TaskContext, pid: str, montage: str) -> dict:
         values["design"] = output["design"]
     if output.get("voice"):
         values["voice"] = output["voice"]
-    if output.get("backdrop_style") or output.get("backdrop_animated"):
+    if output.get("backdrop_style") or output.get("backdrop_movement"):
         current = voiceover._read(pid)["backdrop"] or {"mode": "auto", "style": backdrops.DEFAULT_STYLE, "category": None,
-                                                         "animated": False}
+                                                         "movement": backdrops.STILL}
         values["backdrop"] = {**current, "style": output.get("backdrop_style") or current["style"],
-                              "animated": output["backdrop_animated"] == "yes" if output.get("backdrop_animated") else current["animated"],
+                              "movement": output.get("backdrop_movement") or current["movement"],
                               "direction": "manual"}
     try:
         voiceover.set_settings(pid, values)

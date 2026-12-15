@@ -32,6 +32,7 @@ from . import render as montage
 SIZE = (1080, 1920)
 FPS = 30
 RENDER_VERSION = "motion-library-2"
+FALLBACK_BACKGROUND_VERSION = "fixed-gradient-1"
 VIDEO_FILE = "video.mp4"
 # les fonds : une image avance lentement (de tant, sur toute la durée), une vidéo tourne en boucle
 IMAGE_TYPES = (".jpg", ".jpeg", ".png", ".webp")
@@ -279,7 +280,8 @@ def _picture(index: int, source: Path | None, seconds: float, frame: str = "full
                 f"s={width}x{height}:fps={FPS},{dim}")
     colors = ":".join(f"c{i}=0x{color[1:]}" for i, color in enumerate(short_design.background(design)))
     return (["-f", "lavfi", "-t", f"{seconds:.3f}", "-i",
-             f"gradients=s={width}x{height}:r={FPS}:{colors}:nb_colors=4:speed=0.012"], f"[{index}:v]null")
+             f"gradients=s={width}x{height}:r={FPS}:{colors}:nb_colors=4:"
+             f"x0=0:y0=0:x1={width - 1}:y1={height - 1}:speed=0"], f"[{index}:v]null")
 
 
 def split(start: float, end: float, images: list[dict], breaths: list[float]) -> list[dict]:

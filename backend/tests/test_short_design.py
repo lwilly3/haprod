@@ -29,6 +29,20 @@ class ShortDesignTests(unittest.TestCase):
             voiceover.set_settings('p', {'design': short_design.CLASSIC})
             self.assertEqual(voiceover._render_print('p', voiceover._read('p'), project, [], None), fingerprint)
 
+    def test_assistant_chooses_the_design_unless_the_author_did(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(voiceover.service, 'project_dir', return_value=Path(tmp)):
+            voiceover.suggest_design('p', {'choice': 'editorial', 'reason': 'Un portrait.'})
+            self.assertEqual(voiceover._read('p')['design'], 'editorial')
+            self.assertFalse(voiceover._read('p')['design_by_author'])
+            voiceover.set_settings('p', {'design': 'classic'})
+            voiceover.suggest_design('p', {'choice': 'editorial', 'reason': 'Un portrait.'})
+            self.assertEqual(voiceover._read('p')['design'], 'classic')
+            voiceover.set_settings('p', {'design': 'auto'})
+            self.assertEqual(voiceover._read('p')['design'], 'editorial')
+            voiceover.suggest_design('p', {'choice': 'inconnu'})
+            voiceover.suggest_design('p', None)
+            self.assertEqual(voiceover._read('p')['design'], 'editorial')
+
     def test_automatic_montage_keeps_or_applies_design_from_instructions(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(voiceover.service, 'project_dir', return_value=Path(tmp)):
             ctx = SimpleNamespace(check_cancel=lambda: None)

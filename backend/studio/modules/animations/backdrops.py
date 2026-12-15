@@ -18,9 +18,17 @@ W, H = 1080, 1920
 RATIO = H / W
 THUMB = (216, 384)
 VERSION = 2
-# la version animée : une boucle de tant de secondes, qui se referme sans saut
-LOOP_SECONDS = 8
-FPS = 30
+# le mouvement du fond, au choix de l'assistant ou de l'auteur : aucun ; la lumière seule, qui varie de LIGHT au
+# plus (sur 255) sur des formes immobiles ; ou les formes elles-mêmes, plus vivantes
+STILL, LIGHT_ONLY, SHAPES = "fixe", "lumiere", "formes"
+MOVEMENTS = (STILL, LIGHT_ONLY, SHAPES)
+# les boucles, en secondes (elles se referment sans saut) : plus longue, plus lente. Et la version de chacune,
+# différente pour les deux, car elle nomme le fichier
+LOOPS = {LIGHT_ONLY: 80, SHAPES: 80}
+VIDEO_VERSIONS = {LIGHT_ONLY: 8, SHAPES: 9}
+LIGHT = 9
+# assez pour un mouvement aussi lent ; le rendu du short remet ses 30 images par seconde
+FPS = 15
 FOLDER = DATA_DIR / "fonds"
 
 # les teintes des rubriques des cartes info (module Social) ; « infos » sert quand aucune autre ne convient
@@ -77,7 +85,7 @@ class _Canvas:
 
 
 # Chaque style se dessine à un instant `t` de sa boucle (de 0 à 1) ; tout mouvement est périodique en t, donc
-# la boucle se referme sans saut. L'image fixe est l'instant 0.
+# la boucle se referme sans saut. L'image fixe est l'instant 0, comme la version où seule la lumière varie.
 
 def _turn(c: _Canvas, t: float, shift: float = 0.0) -> tuple[float, float]:
     angle = 2 * c.np.pi * (t + shift)
@@ -179,6 +187,25 @@ def _frame(c: _Canvas, style: str, category: str, t: float, grain):
     return c.np.clip(STYLES[style](c, TINTS[category], t) + grain, 0, 255).astype(c.np.uint8)
 
 
+def _lit_frames(c: _Canvas, style: str, category: str):
+    """Les images de la boucle « lumière » : le dessin fixe, éclairé tour à tour par deux lueurs très douces."""
+    base = STYLES[style](c, TINTS[category], 0.0) + _grain(c, category)
+    light = c.blend(TINTS[category], WHITE, 0.35) / 255 * LIGHT
+    high = (c.glow(0.2, RATIO * 0.25, 0.8)[..., None] * light).astype(c.np.float32)
+    low = (c.glow(0.8, RATIO * 0.75, 0.8)[..., None] * light).astype(c.np.float32)
+    frames = LOOPS[LIGHT_ONLY] * FPS
+    for index in range(frames):
+        share = (1 - float(c.np.cos(2 * c.np.pi * index / frames))) / 2
+        yield c.np.clip(base + high * (1 - share) + low * share, 0, 255).astype(c.np.uint8)
+
+
+def _moving_frames(c: _Canvas, style: str, category: str):
+    """Les images de la boucle « formes » : le dessin refait à chaque instant."""
+    grain, frames = _grain(c, category), LOOPS[SHAPES] * FPS
+    for index in range(frames):
+        yield _frame(c, style, category, index / frames, grain)
+
+
 def _draw(style: str, category: str):
     from PIL import Image
 
@@ -215,33 +242,42 @@ def path(style: str, category: str, thumb: bool = False) -> Path:
     return wanted
 
 
-def video_path(style: str, category: str) -> Path:
+def movement(value: dict) -> str:
+    """Le mouvement d'un choix de fond ; les choix d'avant ne disaient que « animé » ou non."""
+    chosen = value.get("movement")
+    if chosen in MOVEMENTS:
+        return chosen
+    return LIGHT_ONLY if value.get("animated") else STILL
+
+
+def video_path(style: str, category: str, kind: str = LIGHT_ONLY) -> Path:
     """Où se range la version animée d'un fond, fabriquée ou non."""
     if not known(style, category):
         raise ValueError("fond inconnu")
-    return FOLDER / style / f"{style}-{category}-v{VERSION}.mp4"
+    return FOLDER / style / f"{style}-{category}-v{VIDEO_VERSIONS[kind]}.mp4"
 
 
-def video(style: str, category: str, on_progress=None, check_cancel=None) -> Path:
-    """La version animée du fond, fabriquée si elle n'existe pas encore (une minute environ) : chaque image de
+def video(style: str, category: str, on_progress=None, check_cancel=None, kind: str = LIGHT_ONLY) -> Path:
+    """La version animée du fond, fabriquée si elle n'existe pas encore (deux minutes environ pour les formes) : chaque image de
     la boucle est dessinée puis donnée à ffmpeg."""
-    dest = video_path(style, category)
+    dest = video_path(style, category, kind)
     with _lock:
         if dest.is_file():
             return dest
         dest.parent.mkdir(parents=True, exist_ok=True)
         part = dest.with_suffix(".part.mp4")
         c = _Canvas()
-        grain, frames = _grain(c, category), LOOP_SECONDS * FPS
+        frames = LOOPS[kind] * FPS
+        drawn = _moving_frames if kind == SHAPES else _lit_frames
         encoder = subprocess.Popen(
             [tool("ffmpeg"), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
              "-i", "-", "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
              "-movflags", "+faststart", str(part)], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
-            for index in range(frames):
+            for index, frame in enumerate(drawn(c, style, category)):
                 if check_cancel:
                     check_cancel()
-                encoder.stdin.write(_frame(c, style, category, index / frames, grain).tobytes())
+                encoder.stdin.write(frame.tobytes())
                 if on_progress:
                     on_progress((index + 1) / frames)
             encoder.stdin.close()
@@ -256,8 +292,26 @@ def video(style: str, category: str, on_progress=None, check_cancel=None) -> Pat
     return dest
 
 
+# ce que l'assistant lit pour choisir le fond, et la forme de sa réponse
+GUIDANCE = """Background movement, chosen from what the script needs, with the reason stated:
+- "fixe": still. For dense explanations, figures and charts, health, deaths, accidents and other sensitive news.
+- "lumiere": the shapes stay in place, only their light changes, barely perceptibly. For a narrative that needs
+  some life while subtitles or graphics are being read.
+- "formes": the shapes themselves move slowly (rings spreading, beams sliding, colour clouds turning). It energises
+  sport, culture, celebrations and upbeat subjects, when few diagrams or long texts are shown. Not with a very
+  animated foreground. "ondes", "trame" and "faisceaux" move the most; "encre", "couleur" and "aurore" the least.
+Do not pick movement by habit: a still background is a valid choice, and so is a lively one."""
+
+
+def direction_schema() -> dict:
+    return {"type": "object", "additionalProperties": False, "required": ["style", "movement", "reason"],
+            "properties": {"style": {"type": "string", "enum": list(STYLES)},
+                           "movement": {"type": "string", "enum": list(MOVEMENTS)},
+                           "reason": {"type": "string", "maxLength": 240}}}
+
+
 def catalog() -> dict:
-    return {"styles": list(STYLES), "categories": [{"key": key, "color": color} for key, color in TINTS.items()]}
+    return {"styles": list(STYLES), "movements": list(MOVEMENTS), "categories": [{"key": key, "color": color} for key, color in TINTS.items()]}
 
 
 def accent(category: str) -> str:
@@ -270,9 +324,9 @@ def accent(category: str) -> str:
 def recommend(category: str) -> dict:
     """Conservative direction when no editorial model choice has been recorded."""
     if category == 'sport':
-        return {"style": "faisceaux", "animated": True, "reason": "Un mouvement léger accompagne le rythme du sport."}
+        return {"style": "faisceaux", "movement": LIGHT_ONLY, "reason": "Une lumière qui varie doucement accompagne le rythme du sport."}
     if category == 'culture':
-        return {"style": "aurore", "animated": True, "reason": "Des nappes lentes accompagnent un sujet culturel."}
+        return {"style": "aurore", "movement": LIGHT_ONLY, "reason": "Des nappes à la lumière changeante accompagnent un sujet culturel."}
     if category in ('economie', 'education'):
-        return {"style": "trame", "animated": False, "reason": "Un fond fixe laisse la priorité aux chiffres et aux explications."}
-    return {"style": "encre", "animated": False, "reason": "Un fond sobre et fixe laisse la priorité au récit et aux visuels."}
+        return {"style": "trame", "movement": STILL, "reason": "Un fond fixe laisse la priorité aux chiffres et aux explications."}
+    return {"style": "encre", "movement": STILL, "reason": "Un fond sobre et fixe laisse la priorité au récit et aux visuels."}

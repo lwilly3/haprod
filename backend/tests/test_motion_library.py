@@ -52,7 +52,7 @@ class MotionLibraryTests(unittest.TestCase):
     def test_old_background_settings_keep_manual_direction(self):
         result = voiceover._backdrop({'mode': 'auto', 'style': 'ondes', 'animated': True})
         self.assertEqual(result['direction'], 'manual')
-        self.assertTrue(result['animated'])
+        self.assertEqual(result['movement'], backdrops.LIGHT_ONLY)
 
     def test_automatic_background_uses_recorded_direction(self):
         data = {'topic': 'societe', 'backdrop': {'mode': 'auto', 'direction': 'auto', 'style': 'encre',
@@ -66,9 +66,37 @@ class MotionLibraryTests(unittest.TestCase):
         self.assertEqual(voiceover._shown_backdrop(data)['style'], 'encre')
 
     def test_automatic_defaults_move_for_sport_and_keep_dense_topics_still(self):
-        self.assertTrue(backdrops.recommend('sport')['animated'])
+        self.assertNotEqual(backdrops.movement(backdrops.recommend('sport')), backdrops.STILL)
         for topic in ('societe', 'sante', 'economie', 'education'):
-            self.assertFalse(backdrops.recommend(topic)['animated'])
+            self.assertEqual(backdrops.movement(backdrops.recommend(topic)), backdrops.STILL)
+
+    def test_animated_background_only_changes_its_light(self):
+        import numpy as np
+        with patch.dict(backdrops.LOOPS, {backdrops.LIGHT_ONLY: 1}), patch.object(backdrops, 'FPS', 4):
+            frames = [f.astype(int) for f in backdrops._lit_frames(backdrops._Canvas(), 'ondes', 'sport')]
+        still = np.asarray(backdrops._draw('ondes', 'sport')).astype(int)
+        for frame in frames:
+            self.assertLessEqual(np.abs(frame - still).max(), backdrops.LIGHT + 1)
+        self.assertGreater(np.abs(frames[0] - frames[2]).max(), 0)
+
+    def test_assistant_chooses_between_still_light_and_moving_shapes(self):
+        self.assertEqual(backdrops.direction_schema()['properties']['movement']['enum'], list(backdrops.MOVEMENTS))
+        files = {backdrops.video_path('ondes', 'sport', kind) for kind in (backdrops.LIGHT_ONLY, backdrops.SHAPES)}
+        self.assertEqual(len(files), 2)
+        stamps = set()
+        for kind in backdrops.MOVEMENTS:
+            data = {'topic': 'sport', 'backdrop': {'mode': 'auto', 'direction': 'auto', 'style': 'encre', 'category': None,
+                    'movement': 'fixe'}, 'art_direction': {'style': 'ondes', 'movement': kind, 'reason': 'x'}}
+            self.assertEqual(voiceover._shown_backdrop(data)['movement'], kind)
+            with patch.object(voiceover, '_read', return_value=data), \
+                 patch.object(voiceover, '_uploaded_background', return_value=None), \
+                 patch.object(backdrops, 'video') as video, patch.object(backdrops, 'path') as still:
+                voiceover.background('p')
+                stamps.add(voiceover._background_stamp('p'))
+                self.assertEqual(still.called, kind == backdrops.STILL)
+                if video.called:
+                    self.assertEqual(video.call_args.args[-1], kind)
+        self.assertEqual(len(stamps), 3)
 
     def test_manual_sequence_choice_survives_model_plan_replacement(self):
         with tempfile.TemporaryDirectory() as tmp:

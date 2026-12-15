@@ -67,6 +67,9 @@ def _read(pid: str) -> dict:
         data = {}
     return {"voice": data.get("voice"), "title": data.get("title"), "kicker": data.get("kicker"),
             "design": short_design.normalize(data.get("design")),
+            # l'auteur a-t-il choisi l'habillage ? Sinon l'assistant s'en charge : {"choice", "reason"}
+            "design_by_author": bool(data.get("design_by_author", data.get("design") == short_design.EDITORIAL)),
+            "design_choice": data.get("design_choice") if isinstance(data.get("design_choice"), dict) else {},
             "pace": data.get("pace") if data.get("pace") in PACES else "normal",
             "numbers": data.get("numbers", True), "music_on": data.get("music_on", True),
             # la mention « image d'illustration » sur les images qui la demandent (visuals.py)
@@ -96,7 +99,7 @@ def _topic(data: dict) -> str | None:
 
 
 def _backdrop(value) -> dict | None:
-    """Le fond du studio choisi : {mode, style, category, animated}. Mode "auto" : la rubrique (la teinte) est
+    """Le fond du studio choisi : {mode, style, category, movement}. Mode "auto" : la rubrique (la teinte) est
     celle que l'assistant donne au sujet, et `category` ne compte pas ; "manual" : celle que l'auteur a choisie."""
     if not isinstance(value, dict) or value.get("style") not in backdrops.STYLES:
         return None
@@ -106,7 +109,7 @@ def _backdrop(value) -> dict | None:
     if not auto and not category:
         return None
     return {"mode": "auto" if auto else "manual", "style": value["style"], "category": category,
-            "animated": bool(value.get("animated")),
+            "movement": backdrops.movement(value),
             # Older projects keep their manually selected style and animation state.
             "direction": "auto" if value.get("direction") == "auto" else "manual"}
 
@@ -128,7 +131,7 @@ def _shown_backdrop(data: dict) -> dict | None:
     if chosen.get("direction") == "auto":
         direction = data.get("art_direction") or backdrops.recommend(category)
         if direction.get("style") in backdrops.STYLES:
-            result.update(style=direction["style"], animated=bool(direction.get("animated")),
+            result.update(style=direction["style"], movement=backdrops.movement(direction),
                           reason=str(direction.get("reason") or '')[:300])
     return result
 
@@ -335,8 +338,8 @@ def background(pid: str, on_progress=None, check_cancel=None) -> Path | None:
     shown = _shown_backdrop(_read(pid))
     if uploaded or not shown:
         return uploaded
-    if shown["animated"]:
-        return backdrops.video(shown["style"], shown["category"], on_progress, check_cancel)
+    if shown["movement"] != backdrops.STILL:
+        return backdrops.video(shown["style"], shown["category"], on_progress, check_cancel, shown["movement"])
     return backdrops.path(shown["style"], shown["category"])
 
 
@@ -346,7 +349,12 @@ def _background_stamp(pid: str) -> str:
     if uploaded:
         return f"{uploaded.name}:{uploaded.stat().st_mtime_ns}"
     shown = _shown_backdrop(_read(pid))
-    return f"{shown['style']}-{shown['category']}-{shown['animated']}-v{backdrops.VERSION}" if shown else ""
+    if not shown:
+        return short.FALLBACK_BACKGROUND_VERSION
+    # les mots True et False : l'empreinte des shorts d'avant les trois mouvements, qui restent à jour
+    moving = shown["movement"] != backdrops.STILL
+    version = backdrops.VIDEO_VERSIONS[shown["movement"]] if moving else backdrops.VERSION
+    return f"{shown['style']}-{shown['category']}-{moving}-v{version}"
 
 
 def set_topic(pid: str, topic: str) -> None:
@@ -357,8 +365,19 @@ def set_topic(pid: str, topic: str) -> None:
     data = _read(pid)
     data["topic"] = topic
     if data["backdrop"] is None and not data["backdrop_off"]:
-        data["backdrop"] = {"mode": "auto", "style": backdrops.DEFAULT_STYLE, "category": None, "animated": False,
+        data["backdrop"] = {"mode": "auto", "style": backdrops.DEFAULT_STYLE, "category": None, "movement": backdrops.STILL,
                             "direction": "auto"}
+    _write(pid, data)
+
+
+def suggest_design(pid: str, chosen) -> None:
+    """L'habillage que l'assistant choisit d'après le script. Il ne vaut que si l'auteur n'a rien choisi."""
+    if not isinstance(chosen, dict) or chosen.get("choice") not in short_design.DESIGNS:
+        return
+    data = _read(pid)
+    data["design_choice"] = {"choice": chosen["choice"], "reason": str(chosen.get("reason") or "")[:240]}
+    if not data["design_by_author"]:
+        data["design"] = chosen["choice"]
     _write(pid, data)
 
 
@@ -575,6 +594,7 @@ def view(pid: str, project: dict) -> dict:
                                           data["sequences"] and _said_before(pid, data, voice_id)) else {"by": "legacy"})})},
         "settings": {"voice": voice_id, "title": _title(data, project), "kicker": _kicker(data, project),
                      "pace": data["pace"], "design": data["design"],
+                     "design_auto": not data["design_by_author"], "design_reason": data["design_choice"].get("reason", ""),
                      "numbers": data["numbers"], "mentions": data["mentions"],
                      "music": _music_name(pid), "music_on": data["music_on"],
                      "music_lib": data["music_lib"] if _library_music(data["music_lib"]) else None,
@@ -605,9 +625,11 @@ def view(pid: str, project: dict) -> dict:
 def set_settings(pid: str, values: dict) -> None:
     data = _read(pid)
     if "design" in values:
-        if values["design"] not in short_design.DESIGNS:
+        if values["design"] not in (*short_design.DESIGNS, "auto"):
             raise ValueError("habillage de short inconnu")
-        data["design"] = values["design"]
+        data["design_by_author"] = values["design"] != "auto"
+        # « auto » : le choix déjà fait par l'assistant, sinon l'habillage ordinaire jusqu'à ce qu'il en fasse un
+        data["design"] = values["design"] if data["design_by_author"] else short_design.normalize(data["design_choice"].get("choice"))
     if "voice" in values:
         voices.audio(str(values["voice"]))
         data["voice"] = str(values["voice"])

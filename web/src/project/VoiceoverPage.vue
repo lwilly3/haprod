@@ -14,7 +14,7 @@ import { upload } from "../lib/upload";
 import { open, refresh, store } from "./store";
 import ShortDeposit, { type Deposit } from "./ShortDeposit.vue";
 
-type Backdrop = { mode: "auto" | "manual"; style: string; category: string | null; animated: boolean;
+type Backdrop = { mode: "auto" | "manual"; style: string; category: string | null; movement: string;
   direction: "auto" | "manual"; reason?: string };
 const SHORT_DESIGNS = {
   classic: ["#1c1b1b", "#f0b03a", "#f4f1ea"],
@@ -39,7 +39,7 @@ interface View {
   /** les réglages de la voix pour l'épisode : gardés, ou ceux qu'elle prendra au premier mot dit, et d'où ils viennent */
   voice_tuning: { temperature: number; steps: number; kept: boolean; by?: "series" | "assistant" | "voice" | "legacy";
     profile?: string | null; reason?: string };
-  settings: { voice: string | null; title: string; kicker: string; design: ShortDesign; pace: "tight" | "normal" | "calm"; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null; backdrop: Backdrop | null; topic: string | null;
+  settings: { voice: string | null; title: string; kicker: string; design: ShortDesign; design_auto: boolean; design_reason: string; pace: "tight" | "normal" | "calm"; numbers: boolean; music: string | null; music_on: boolean; music_lib: string | null; music_gain: number; music_credit: string | null; background: { name: string; kind: "image" | "video"; v: number } | null; backdrop: Backdrop | null; topic: string | null;
     /** annoncer à l'écran les images d'illustration */
     mentions: boolean; motion_on: boolean; motion_profile: string; motion_profile_shown: string };
   design_colors?: Record<ShortDesign, string[]>;
@@ -51,7 +51,7 @@ interface View {
     items: Record<string, { template: string; media: "image" | "motion" | "either"; reason: string; by: "author" | "assistant" | "fallback";
       options?: Record<string, string | boolean> }> };
   topic_job: { status: string; running: boolean; error: string | null } | null;
-  backdrops: { styles: string[]; categories: { key: string; color: string }[] };
+  backdrops: { styles: string[]; movements: string[]; categories: { key: string; color: string }[] };
   speech: { installed: boolean; model: string | null; voices: { id: string; nom: string; prepared: boolean }[] };
   chain: { status: string; running: boolean; error: string | null; progress: number; stage: string | null; activity: string | null;
     to_check: string[]; wrote: boolean; stopped_after_script: boolean; full: boolean; notes: string[] } | null;
@@ -302,8 +302,8 @@ const backdropCategory = computed(() => {
 });
 function setBackdrop(patch: Partial<Backdrop>) {
   const current = view.value?.settings.backdrop;
-  const direction = patch.style !== undefined || patch.animated !== undefined ? "manual" : current?.direction ?? "manual";
-  save({ backdrop: { mode: "manual", style: view.value?.backdrops.styles[0], animated: false, ...current, direction, ...patch } });
+  const direction = patch.style !== undefined || patch.movement !== undefined ? "manual" : current?.direction ?? "manual";
+  save({ backdrop: { mode: "manual", style: view.value?.backdrops.styles[0], movement: "fixe", ...current, direction, ...patch } });
 }
 function setBackdropMode(mode: BackdropMode) {
   if (mode === "none") save({ backdrop: null });
@@ -584,6 +584,12 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
               </span>
             </label>
           </div>
+          <label class="check">
+            <input type="checkbox" :checked="view.settings.design_auto"
+              @change="save({ design: ($event.target as HTMLInputElement).checked ? 'auto' : view.settings.design })">
+            <span>{{ t("voiceover.design.auto") }}</span>
+          </label>
+          <p v-if="view.settings.design_auto" class="hint">{{ view.settings.design_reason || t("voiceover.design.waiting") }}</p>
         </fieldset>
         <details class="design-preview" @toggle="comparingDesigns = ($event.target as HTMLDetailsElement).open">
           <summary>{{ t("voiceover.design.compare") }}</summary>
@@ -663,11 +669,15 @@ const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day
               <span>{{ t("voiceover.backdrops.autoDirection") }}</span>
             </label>
             <p v-if="view.settings.backdrop.direction === 'auto' && view.settings.backdrop.reason" class="hint">{{ view.settings.backdrop.reason }}</p>
-            <label class="check">
-              <input type="checkbox" :checked="view.settings.backdrop.animated" :disabled="busy" @change="setBackdrop({ animated: ($event.target as HTMLInputElement).checked })">
-              <span>{{ t("voiceover.backdrops.animated") }}</span>
-              <span class="hint">{{ t("voiceover.backdrops.animatedHint") }}</span>
-            </label>
+            <div class="bar">
+              <span class="muted">{{ t("voiceover.backdrops.movement") }}</span>
+              <span class="modes">
+                <button v-for="m in view.backdrops.movements" :key="m" :class="{ on: m === view.settings.backdrop.movement }" :disabled="busy" @click="setBackdrop({ movement: m })">
+                  {{ t(`voiceover.backdrops.movements.${m}`) }}
+                </button>
+              </span>
+              <span class="hint">{{ t(`voiceover.backdrops.movementHints.${view.settings.backdrop.movement}`) }}</span>
+            </div>
             <span v-if="view.settings.background" class="hint">{{ t("voiceover.backdrops.hidden") }}</span>
           </template>
         </div>
