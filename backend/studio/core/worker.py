@@ -11,7 +11,7 @@ import traceback
 from collections import defaultdict
 
 from ..modules import MODULES
-from . import datalock, jobs
+from . import datalock, jobs, power
 from .system import kill_children_on_exit
 from .tasks import Cancelled, Task, TaskContext, hold_if_stopping
 
@@ -99,6 +99,7 @@ def main() -> None:
         by_queue[task.queue][kind] = task
     for queue, tasks in by_queue.items():
         threading.Thread(target=_consume, args=(queue, tasks), daemon=True, name=queue).start()
+    power.startup()
     _log(f"Worker pret · files : {', '.join(by_queue)}")
     _heartbeat(list(by_queue))
 

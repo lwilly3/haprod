@@ -9,7 +9,7 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from ...core import access, agent, autostart, claude, codex, jobs, radiomanager, system, update, youtube_api
+from ...core import access, agent, autostart, claude, codex, jobs, power, radiomanager, system, update, youtube_api
 from . import pronunciation, service, speech, voices
 
 router = APIRouter()
@@ -410,6 +410,20 @@ def set_autostart(values: dict, request: Request):
     except autostart.Failed as e:
         raise HTTPException(400, str(e)) from e
     return autostart.state()
+
+
+@router.get("/power")
+def get_power():
+    """La veille de l'ordinateur pendant que le studio attend des commandes (voir core/power.py)."""
+    return power.view()
+
+
+@router.put("/power")
+def put_power(values: dict):
+    try:
+        return power.save(values)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 @router.post("/app/quit")

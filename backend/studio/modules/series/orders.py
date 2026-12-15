@@ -43,7 +43,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ...config import DATA_DIR
-from ...core import jobs, radiomanager, update
+from ...core import jobs, power, radiomanager, update
 from ...core.tasks import TaskContext
 from ..projects import service as projects
 from ..settings import service as settings
@@ -322,10 +322,13 @@ def _tick() -> None:
         time.sleep(30)
         try:
             last = jobs.get_meta("orders_poll") or {}
-            if time.time() - float(last.get("at") or 0) >= max(int(last.get("every") or POLL_SECONDS), 60):
+            # l'ordinateur vient d'être réveillé pour cela (core/power.py) : le contact n'attend pas son tour, et
+            # il est retenté à chaque passage tant que le réseau n'est pas revenu
+            if power.woken() or time.time() - float(last.get("at") or 0) >= max(int(last.get("every") or POLL_SECONDS), 60):
                 # la lecture est datée même si elle échoue : un serveur en panne n'est pas rappelé toutes les 30 s
                 jobs.set_meta("orders_poll", {"at": time.time(), "every": int(last.get("every") or POLL_SECONDS)})
                 check()
+                power.contacted()
         except Exception as e:  # noqa: BLE001  le serveur est injoignable, ou la base occupée : au prochain tour
             print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} commandes : {e}", flush=True)
 
