@@ -140,13 +140,13 @@
   color: var(--ink);
 }
 .portrait .editorial-phrase { font-size: 20px; }
-.editorial-meta, .editorial-source {
+.editorial-meta {
   color: var(--muted);
   font-size: 17px;
   font-weight: 600;
   line-height: 1.35;
 }
-.portrait :is(.editorial-meta, .editorial-source) { font-size: 14px; }
+.portrait .editorial-meta { font-size: 14px; }
 .editorial-date {
   margin-top: 8px;
   color: var(--muted);

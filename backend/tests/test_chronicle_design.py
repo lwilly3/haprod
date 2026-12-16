@@ -7,7 +7,7 @@ from PIL import Image
 
 from studio.modules.chronicles import compose, design
 
-UNIT = {"id": "p2", "paragraphs": ["p2"], "grave": False, "articles": [], "image": None, "source": "",
+UNIT = {"id": "p2", "paragraphs": ["p2"], "grave": False, "articles": [], "image": None,
         "published": "Encore faut-il que les routes suivent. Pour 2027, le gouvernement prévoit de réhabiliter 420,4 km de routes existantes.",
         "spoken": "Encore faut-il que les routes suivent. Pour deux mille vingt-sept, le gouvernement prévoit de réhabiliter "
                   "quatre cent vingt virgule quatre kilomètres de routes existantes."}
@@ -47,7 +47,7 @@ class PlaceAndFiguresTests(unittest.TestCase):
         bad = {"relation": "evolution", "items": [{**good["items"][0], "label": "routes rénovées en hausse"}, good["items"][1]]}
         u = design.check(unit, {"label": "", "place": "", "figure": None, "figures": bad, "key_phrase": "", "grave": False}, "x")
         self.assertIsNone(u["figures"])
-        self.assertIn("figures", compose.p_figures({"title": "x"}, {**u, "figures": good, "place": "", "label": "Routes", "source": ""},
+        self.assertIn("figures", compose.p_figures({"title": "x"}, {**u, "figures": good, "place": "", "label": "Routes"},
                                                    "16x9", "f-p2").replace("f-p2", "figures"))
 
 
@@ -407,6 +407,25 @@ class ComposeTests(unittest.TestCase):
             del plan["identity"]
             compose.build_still(directory, data, [unit], plan, "thumbnail_16x9")
             self.assertNotIn('data-identity=', output.read_text(encoding="utf-8"))
+
+    def test_no_outlet_is_named_on_screen_but_photo_authors_are(self):
+        articles = [{"n": 1, "source": "EcoMatin", "url": "https://presse.example/a"}]
+        figure = {"value": "420,4 km", "what": "de routes existantes"}
+        figures = {"relation": "side", "context": "", "items": [{"value": "10 km", "label": "au nord", "number": 10},
+                                                                {"value": "20 km", "label": "au sud", "number": 20}]}
+        unit = {**UNIT, "n": 1, "articles": articles, "label": "Routes", "place": "", "key_phrase": "", "figure": figure,
+                "figures": figures, "image": {"credit": "Awa (CC BY 4.0)"}}
+        data = {"id": "x", "received": {"title": "La route", "day": "2026-12-14", "articles": articles}, "adapted": {}}
+        for identity in ("onde", "atlas"):
+            c = compose.context(data, [unit], {"identity": identity})
+            for fmt in compose.FORMATS:
+                with self.subTest(identity=identity, fmt=fmt):
+                    shown = [compose.p_figure(c, unit, fmt), compose.p_figures(c, unit, fmt, "f-p2"),
+                             compose.editorial_figures(unit, fmt, "f-p2"), compose.p_end(c, fmt)]
+                    for html in shown:
+                        self.assertNotIn("EcoMatin", html)
+                        self.assertNotIn("Source", html)
+                    self.assertIn("Awa (CC BY 4.0)", shown[-1])
 
     def test_full_screen_photo_is_drawn_only_in_the_formats_that_accept_it(self):
         data = {"id": "x", "received": {"title": "La route", "day": "2026-12-14"}, "adapted": {},

@@ -295,7 +295,6 @@ def p_subject(c: dict, u: dict, template: str, fmt: str, key: str, phrase_words:
 def p_figure(c: dict, u: dict, fmt: str) -> str:
     f = u["figure"]
     head = " · ".join(x for x in (u["place"], u["label"]) if x)
-    source = f'<div class="in" style="font-size:{14 if fmt == "9x16" else 16}px">Source : {h(u["source"])}</div>' if u["source"] else ""
     if fmt == "9x16":
         return (f'<div class="fill" style="background:{BLUE}"></div>'
                 f'<div style="position:absolute;left:36px;right:36px;top:40px;display:flex;justify-content:space-between;align-items:center">'
@@ -303,18 +302,18 @@ def p_figure(c: dict, u: dict, fmt: str) -> str:
                 f'<div style="position:absolute;left:36px;right:36px;top:250px;display:flex;flex-direction:column;gap:14px">'
                 + (f'<div class="in" style="font-size:15px;font-weight:800;letter-spacing:3px;text-transform:uppercase">{h(head)}</div>' if head else "")
                 + f'<div class="in" style="font-family:\'Archivo Black\';font-size:{_fit(f["value"], 104, 9)}px;line-height:.95">{h(f["value"])}</div>'
-                f'<div class="in" style="font-size:28px;font-weight:800;line-height:1.25">{h(f["what"])}</div>{source}</div>')
+                f'<div class="in" style="font-size:28px;font-weight:800;line-height:1.25">{h(f["what"])}</div></div>')
     return (f'<div class="fill" style="background:{BLUE}"></div>'
             f'<div style="position:absolute;inset:0;padding:56px 96px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center">'
             + (f'<div class="in" style="font-size:18px;font-weight:800;letter-spacing:4px;text-transform:uppercase">{h(head)}</div>' if head else "")
             + f'<div class="in" style="font-family:\'Archivo Black\';font-size:{_fit(f["value"], 200, 9)}px;line-height:.95">{h(f["value"])}</div>'
-            f'<div class="in" style="font-size:40px;font-weight:800;line-height:1.2;max-width:900px">{h(f["what"])}</div>{source}</div>'
+            f'<div class="in" style="font-size:40px;font-weight:800;line-height:1.2;max-width:900px">{h(f["what"])}</div></div>'
             f'<div style="position:absolute;right:48px;top:40px">{logo("blanc", 64)}</div>')
 
 
 def p_figures(c: dict, u: dict, fmt: str, key: str) -> str:
     """S-chiffres : deux ou trois chiffres liés, et leur relation (côte à côte, une part d'un total, une évolution).
-    Les mots sont ceux du texte publié, nuances comprises ; la source et les dates restent affichées."""
+    Les mots sont ceux du texte publié, nuances comprises ; les dates restent affichées."""
     rel, items = u["figures"]["relation"], u["figures"]["items"]
     vertical = fmt == "9x16"
     head = " · ".join(x for x in (u["place"], u["label"]) if x)
@@ -354,7 +353,6 @@ def p_figures(c: dict, u: dict, fmt: str, key: str) -> str:
         body = "".join(cell(i, item) for i, item in enumerate(items))
         layout = ("display:flex;flex-direction:column;gap:30px" if vertical else
                   f"display:grid;grid-template-columns:repeat({len(items)},1fr);gap:48px")
-    source = f'<div style="font-size:{small - 6}px;opacity:.85">Source : {h(u["source"])}</div>' if u["source"] else ""
     if vertical:
         return (f'<div class="fill" style="background:{BLUE}"></div>'
                 f'<div style="position:absolute;left:36px;right:36px;top:40px;display:flex;justify-content:space-between;align-items:center">'
@@ -362,13 +360,13 @@ def p_figures(c: dict, u: dict, fmt: str, key: str) -> str:
                 f'<div style="position:absolute;left:36px;right:36px;top:180px;display:flex;flex-direction:column;gap:26px">'
                 + (f'<div style="font-size:15px;font-weight:800;letter-spacing:3px;text-transform:uppercase">{h(head)}</div>' if head else "")
                 + (f'<div style="font-size:24px;font-weight:800;line-height:1.25">{h(context)}</div>' if context else "")
-                + f'<div style="{layout}">{body}</div>{source}</div>')
+                + f'<div style="{layout}">{body}</div></div>')
     return (f'<div class="fill" style="background:{BLUE}"></div>'
             f'<div style="position:absolute;right:48px;top:40px">{logo("blanc", 64)}</div>'
             f'<div style="position:absolute;left:96px;right:96px;top:0;bottom:0;display:flex;flex-direction:column;justify-content:center;gap:34px">'
             + (f'<div style="font-size:18px;font-weight:800;letter-spacing:4px;text-transform:uppercase">{h(head)}</div>' if head else "")
             + (f'<div style="font-size:34px;font-weight:800;line-height:1.2">{h(context)}</div>' if context else "")
-            + f'<div style="{layout}">{body}</div>{source}</div>')
+            + f'<div style="{layout}">{body}</div></div>')
 
 
 def amount(value: str) -> float | None:
@@ -403,11 +401,12 @@ def p_question(c: dict, fmt: str) -> str:
 
 
 def p_end(c: dict, fmt: str) -> str:
+    """Le carton de fin. Les médias ne sont nommés nulle part à l'écran (leurs liens partent avec le dépôt) ; les
+    auteurs des photos le sont toujours, leurs licences l'exigent."""
     closing = c["closing"] or "C'était la chronique du soir de Radio Audace. À demain."
     first, _, last = closing.rpartition(". ")
     first, last = (first + ".", last) if first else (closing, "")
-    credits = " · ".join(x for x in (f"Sources : {', '.join(c['sources'])}" if c["sources"] else "",
-                                     f"Images : {', '.join(c['credits'])}" if c["credits"] else "",
+    credits = " · ".join(x for x in (f"Images : {', '.join(c['credits'])}" if c["credits"] else "",
                                      "106.8 FM · radioaudace.com") if x)
     if fmt == "9x16":
         return (f'<div class="fill" style="background:{INK}"></div>'
@@ -534,7 +533,6 @@ def editorial_figures(u: dict, fmt: str, key: str, *, creative: bool = False) ->
         editorial_text(" · ".join(filter(None, (u["place"], u["label"]))), "kicker")
         + editorial_text(figures.get("context") or "", "meta")
         + f'<div class="editorial-data {relation}" style="--columns:{len(items)}">{"".join(cards)}</div>'
-        + editorial_text(f'Source : {u["source"]}' if u["source"] else "", "source")
     )
 
 
@@ -579,8 +577,7 @@ def editorial_video(c: dict, u: dict | None, fmt: str, clip: dict, phrase_words:
                     + waveform + number)
     elif kind == "figure":
         copy = (editorial_text(" · ".join(filter(None, (u["place"], u["label"]))), "kicker")
-                + editorial_number(u["figure"], 92 if vertical else 164, 11)
-                + editorial_text(f'Source : {u["source"]}' if u["source"] else "", "source"))
+                + editorial_number(u["figure"], 92 if vertical else 164, 11))
     elif kind == "figures":
         copy = editorial_figures(u, fmt, key, creative=motif == "comparison")
         if motif == "comparison":
@@ -589,10 +586,7 @@ def editorial_video(c: dict, u: dict | None, fmt: str, clip: dict, phrase_words:
         copy = editorial_title(c["question"], 58 if vertical else 80, 34)
     else:
         closing = c["closing"] or "C'était la chronique du soir de Radio Audace. À demain."
-        credits = " · ".join(x for x in (
-            f'Sources : {", ".join(c["sources"])}' if c["sources"] else "",
-            f'Images : {", ".join(c["credits"])}' if c["credits"] else "",
-        ) if x)
+        credits = f'Images : {", ".join(c["credits"])}' if c["credits"] else ""
         copy = (editorial_title(closing, 49 if vertical else 72, 36)
                 + editorial_text("106.8 FM · radioaudace.com", "kicker") + editorial_text(credits, "meta"))
     if kind == "subject" and motif in ("documentary", "phrase"):
@@ -718,7 +712,6 @@ def context(data: dict, found: list[dict], plan: dict) -> dict:
     return {"title": received["title"], "day": received["day"], "rubric": parts.get("rubric") or "La chronique du soir",
             "identity": resolve_identity(plan.get("identity")),
             "count": len(found), "question": adapted.get("question") or "", "closing": adapted.get("closing") or "",
-            "sources": sorted({u["source"] for u in found if u["source"]}),
             "credits": sorted({(u.get("image") or {}).get("credit") for u in found if (u.get("image") or {}).get("credit")})}
 
 

@@ -84,7 +84,12 @@ Rules:
   never a choice between two answers ("juillet ou décembre ?"), never a question the short itself should have
   answered, never a request to share, like, comment or subscribe: the engagement must come from the story. The
   setting comes before any outline hint about the ending.
-- Say where the facts come from once, where it matters most ("Selon Audace Magazine…"), not at every sentence.
+- Do not name the media outlet a fact comes from (newspaper, website, agency, radio): the links to the articles
+  go with the video. Name it, once, only when the information rests on that outlet alone AND is uncertain,
+  disputed or its own exclusive. A statement, a figure, an estimate or an accusation is attributed to the person
+  or institution behind it ("selon le ministère", "d'après la BEAC"), never to the outlet that reported it.
+  When nobody is named for an uncertain fact, keep the caution in the wording, without the outlet's name. An
+  outlet that is itself the subject of the story is named normally.
 - Spoken words, not the words of the file: say "les entreprises ne peuvent plus le déduire de leurs impôts" rather
   than "déduire de leur bénéfice imposable", "transformer les déchets" rather than "valorisation". Translate the
   jargon without adding anything the sources do not say.

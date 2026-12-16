@@ -25,6 +25,9 @@ for the ear, unless the exact figure is the point. Cut any sentence that only re
 Hold the closing line to the same truth as the rest: no restating of the resolution, no advantage turned into a
 requirement, no tendency turned into a rule. Keep projections, estimates and claims conditional and attributed
 ("auraient progressé", "selon ses projections"), never worded as a measured result ("a augmenté", "fait ses comptes").
+Attribute to the person or institution behind a statement, not to the media outlet that reported it: remove an
+outlet's name from the narration unless the information rests on that outlet alone and is uncertain, disputed or
+its own exclusive, or the outlet is itself the subject. Removing the name never removes the caution.
 Remove secondary facts and dates that do not explain the promise. Never add facts.
 Read the unresolved checks carefully: OMIT an unverified numerical claim or record when the sources supplied
 do not establish its method, date or scope. A quote in an article proves that the article said it, not that the

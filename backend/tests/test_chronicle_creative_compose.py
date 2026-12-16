@@ -9,7 +9,7 @@ class CreativeComposeTests(unittest.TestCase):
     def test_verified_comparison_links_opening_and_stills_to_spoken_figures(self):
         unit = {
             "id": "p1", "n": 1, "paragraphs": ["p1"], "grave": False, "label": "Routes", "place": "",
-            "source": "", "key_phrase": "", "figure": None, "image": None, "dropped": [],
+            "key_phrase": "", "figure": None, "image": None, "dropped": [],
             "figures": {"relation": "categories", "context": "le gouvernement prévoit", "items": [
                 {"value": "10 km", "label": "routes existantes", "when": "", "spoken": "dix kilomètres"},
                 {"value": "20 km", "label": "routes nouvelles", "when": "", "spoken": "vingt kilomètres"},

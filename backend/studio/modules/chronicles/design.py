@@ -250,7 +250,6 @@ def units(data: dict) -> list[dict]:
         u["spoken"] = " ".join(spoken[pid] for pid in u["paragraphs"])
         image = next((a.get("image") for a in u["articles"] if (a.get("image") or {}).get("own")), None)
         u["image"] = image if image and image.get("url") else None
-        u["source"] = next((a.get("source") for a in u["articles"] if a.get("source")), "")
     return out
 
 
