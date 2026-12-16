@@ -349,6 +349,8 @@ class DeclarationTests(Base):
         self.assertEqual([s["url"] for s in body["sources"]], ["https://www.radioaudace.com/kribi", "https://presse.example/convocation"])
         self.assertEqual(body["texts"]["facebook"], {"text": "La chronique du soir — Des pierres et des chemins\n\nEt vous ?",
                                                      "tags": ["ChroniqueDuSoir", "RadioAudace"]})
+        self.assertEqual(set(body["texts"]), set(received.PLATFORMS))
+        self.assertEqual(body["texts"]["tiktok"], body["texts"]["instagram"])
         self.assertIn("Le port vise trois millions de tonnes.", body["texts"]["youtube"]["text"])
         self.assertIn("106.8 FM · radioaudace.com\n\n#ChroniqueDuSoir #RadioAudace", body["texts"]["youtube"]["text"])
         # deux sujets seulement : YouTube n'afficherait pas de chapitres, aucun n'est écrit

@@ -40,7 +40,7 @@ from . import adapt, compose, design, produce, service, voice
 # les fichiers du dépôt : (format du contrat, fichier du rendu, type)
 UPLOADS = (("16x9", "video_16x9", "video/mp4"), ("9x16", "video_9x16", "video/mp4"),
            ("thumbnail_16x9", "thumbnail_16x9", "image/jpeg"), ("cover_9x16", "cover_9x16", "image/jpeg"))
-PLATFORMS = ("facebook", "instagram", "youtube")
+PLATFORMS = ("facebook", "instagram", "tiktok", "youtube")
 REMARKS = 30
 SIGNATURE = "106.8 FM · radioaudace.com"
 NO_PICTURE = "ce studio ne sait pas encore changer une image ou la vignette sur demande"
@@ -423,7 +423,7 @@ def description(data: dict) -> str:
 
 def texts(data: dict, credits: list[str]) -> dict:
     """Le texte publié avec la vidéo. Facebook porte déjà la chronique en texte : la vidéo y part avec son titre
-    et la question du soir, comme sur Instagram. YouTube reçoit le titre du jour, puis sa description."""
+    et la question du soir, comme sur Instagram et TikTok. YouTube reçoit le titre du jour, puis sa description."""
     from ..projects import voiceover_deposit
 
     received = data["received"]
@@ -439,7 +439,7 @@ def texts(data: dict, credits: list[str]) -> dict:
         title = f"{received['title']} · {rubric} du {d.day} {compose.MONTHS[d.month - 1]} {d.year}"
     except ValueError:
         title = head
-    return {"facebook": short, "instagram": short,
+    return {"facebook": short, "instagram": short, "tiktok": short,
             "youtube": voiceover_deposit._youtube({"title": title, "text": description(data), "tags": tags}, credits)}
 
 
