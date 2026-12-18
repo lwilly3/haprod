@@ -33,7 +33,9 @@ Thumbs.db
 /.claude/skills/hyperframes-animation/examples/assets/*.mp4
 
 # notes internes, scripts personnels et kits tiers (gardés en local, non publiés)
-/docs/
+/docs/*
+# sauf les pages qui expliquent le projet (architecture, briques techniques)
+!/docs/topics/
 /backend/scripts/compare_stt.py
 /editing-os-starter/
 
