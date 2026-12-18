@@ -35,7 +35,7 @@ These are installed or downloaded by you, under their own terms:
 | Component | License | How it is used |
 | --- | --- | --- |
 | [HyperFrames](https://github.com/heygen-com/hyperframes) CLI | Apache-2.0 | Renders motion design and the final video, run with `npx` |
-| [GSAP](https://gsap.com) | GSAP standard license | Loaded from jsDelivr by the motion design compositions |
+| [GSAP](https://gsap.com) | GSAP standard license | Loaded from jsDelivr by the motion design compositions; each studio keeps its own downloaded copy for rendering, the repository does not ship it |
 | [FFmpeg](https://ffmpeg.org) | LGPL / GPL, depending on the build | Installed by you, called from the command line |
 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and the Whisper models | MIT | Local transcription |
 | [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) and its voice models (Kyutai) | MIT (code), CC BY 4.0 (models) | Local synthetic voice; cloning a voice requires that person's consent and accepting the model terms on Hugging Face |

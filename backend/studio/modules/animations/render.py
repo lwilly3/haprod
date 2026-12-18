@@ -4,6 +4,8 @@ sous-titres, assembles dans une composition racine (index.html) puis rendus en M
 par le CLI (Chrome headless + ffmpeg).
 
 Le CLI passe par npx, a une version figee : il est telecharge au premier rendu.
+GSAP, que les compositions citent par une adresse Internet, est lu sur le disque pendant le rendu
+(voir gsap.py) : une coupure du reseau a ce moment ne fait plus echouer la video.
 """
 import json
 import os
@@ -15,7 +17,7 @@ from typing import Callable
 
 from ...core.system import MAC_BIN_DIRS, stop_tree, tool
 from ..settings.service import language
-from . import captions
+from . import captions, gsap
 
 HYPERFRAMES = "hyperframes@0.8.111"
 INDEX_FILE = "index.html"
@@ -120,42 +122,44 @@ def render(directory: Path, output: Path, on_progress: Callable[[float, str], No
     # au-dela de ~4 workers, le tas de node par defaut (4 Go) ne suffit plus
     env = {**os.environ, "NO_COLOR": "1", "FORCE_COLOR": "0", "NODE_OPTIONS": "--max-old-space-size=8192",
            "PATH": os.pathsep.join([*dirs, os.environ.get("PATH", "")])}
-    proc = subprocess.Popen([npx, "-y", HYPERFRAMES, "render", str(directory), "-o", str(output),
-                             *RENDER_OPTIONS, *([] if "--format" in (extra or []) else GPU_OPTIONS),
-                             *(extra or [])],
-                            cwd=directory, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, encoding="utf-8", errors="replace")
-    tail: list[str] = []
-    # une composition dont le script plante n'enregistre pas sa timeline : le CLI rend quand même, image figée
-    page_errors: list[str] = []
-    unregistered = False
-    try:
-        # le CLI redessine sa barre avec \r : le mode texte en fait des lignes
-        for line in proc.stdout:
-            check_cancel()
-            line = line.strip()
-            if not line:
-                continue
-            tail = (tail + [line])[-40:]
-            failed = _SCRIPT_ERROR.search(line)
-            if failed:
-                page_errors.append((failed.group(1) or failed.group(2)).strip())
-            if _UNREGISTERED.search(line):
-                unregistered = True
-            found = _PERCENT.search(line)
-            if found:
-                label = found.group(2)
-                stage = next((v for k, v in STAGES.items() if label.startswith(k)), label)
-                on_progress(min(int(found.group(1)) / 100, 1.0), stage)
-        if proc.wait() != 0 or not output.is_file():
-            # les dernieres lignes hors traces techniques : c'est la que le CLI explique l'echec
-            errors = [t for t in tail if not t.startswith("[INFO]")] or tail
-            raise RuntimeError("le rendu HyperFrames a échoué : " + " | ".join(errors[-5:])[-800:])
-        if unregistered:
-            output.unlink(missing_ok=True)
-            why = " | ".join(dict.fromkeys(page_errors))[-800:] or "aucune erreur de script remontée"
-            raise RuntimeError(f"une composition n'a pas enregistré sa timeline (son script a planté ?), "
-                               f"le rendu serait figé : {why}")
-    finally:
-        if proc.poll() is None:
-            _kill_tree(proc)
+    # tous les rendus du studio passent ici : c'est le seul endroit ou GSAP devient local
+    with gsap.local(directory):
+        proc = subprocess.Popen([npx, "-y", HYPERFRAMES, "render", str(directory), "-o", str(output),
+                                 *RENDER_OPTIONS, *([] if "--format" in (extra or []) else GPU_OPTIONS),
+                                 *(extra or [])],
+                                cwd=directory, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, encoding="utf-8", errors="replace")
+        tail: list[str] = []
+        # une composition dont le script plante n'enregistre pas sa timeline : le CLI rend quand même, image figée
+        page_errors: list[str] = []
+        unregistered = False
+        try:
+            # le CLI redessine sa barre avec \r : le mode texte en fait des lignes
+            for line in proc.stdout:
+                check_cancel()
+                line = line.strip()
+                if not line:
+                    continue
+                tail = (tail + [line])[-40:]
+                failed = _SCRIPT_ERROR.search(line)
+                if failed:
+                    page_errors.append((failed.group(1) or failed.group(2)).strip())
+                if _UNREGISTERED.search(line):
+                    unregistered = True
+                found = _PERCENT.search(line)
+                if found:
+                    label = found.group(2)
+                    stage = next((v for k, v in STAGES.items() if label.startswith(k)), label)
+                    on_progress(min(int(found.group(1)) / 100, 1.0), stage)
+            if proc.wait() != 0 or not output.is_file():
+                # les dernieres lignes hors traces techniques : c'est la que le CLI explique l'echec
+                errors = [t for t in tail if not t.startswith("[INFO]")] or tail
+                raise RuntimeError("le rendu HyperFrames a échoué : " + " | ".join(errors[-5:])[-800:])
+            if unregistered:
+                output.unlink(missing_ok=True)
+                why = " | ".join(dict.fromkeys(page_errors))[-800:] or "aucune erreur de script remontée"
+                raise RuntimeError(f"une composition n'a pas enregistré sa timeline (son script a planté ?), "
+                                   f"le rendu serait figé : {why}")
+        finally:
+            if proc.poll() is None:
+                _kill_tree(proc)
